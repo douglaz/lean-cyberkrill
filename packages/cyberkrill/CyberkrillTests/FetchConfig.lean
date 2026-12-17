@@ -15,7 +15,7 @@ def fetchConfigOrdering : IO Unit := do
       throw (IO.userError "synthetic open failure")
     configRequest := fun _ => do
       events.modify (· ++ ["network"])
-      return .error (.connect 7 "unexpected network") }
+      throw (IO.userError "unexpected network request") }
   let (status, out, err) ← runCase services ["fm-fetch-config", "malformed", "-o", "unused"]
   check "config writer before invite decode" (status == 1 && out.isEmpty && err.startsWith "outputFailure:")
   check "config no action before writer" ((← events.get) == ["open"])

@@ -13,6 +13,7 @@ import Bitcoin.DecideExcept
 import Bitcoin.Hex
 import Bitcoin.Psbt.Proofs
 import Bitcoin.Slip132
+import Bitcoin.TransactionProofs
 
 /-! # Published vectors and witnesses, checked by the kernel
 
@@ -78,9 +79,8 @@ private def raw58 (hex encoded : String) : Bool :=
 example : ∀ v ∈ rawVectors.extract 0 13, raw58 v.1 v.2 = true := by decide +kernel
 example : Base58.base58Decode "20g" = none := by decide +kernel
 
-example : Address.decodeScript .mainnet "1FsSia9rv4NeEwvJ2GvXrX7LyxYspbN2mo" =
-    .ok (Address.p2pkhScript ((Hex.decode "a31c06bd463e3923bc1aadbde48b16976c080717").getD default)) := by
-  decide +kernel
+example : ∀ v ∈ CoreAddressVectors.legacy.extract 0 2,
+    (Address.decodeScript .mainnet v.1).map Hex.encode = .ok v.2.1 := by decide +kernel
 example : Address.decode .testnet "1FsSia9rv4NeEwvJ2GvXrX7LyxYspbN2mo" = .error .networkMismatch := by
   decide +kernel
 example : Address.decode .mainnet "1FsSia9rv4NeEwvJ2GvXrX7LyxYspbN2mp" =
@@ -101,6 +101,7 @@ private def xpub : String :=
   "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8"
 
 example : (Slip132.decode xpub).map (·.1) = .ok .xpub := by decide +kernel
+example : Slip132.convert xpub .xpub = .ok xpub := by decide +kernel
 example : Slip132.convert "3QJmnh" .zpub = .error (.wrongLength 0) := by decide +kernel
 
 /-! ## Transactions and PSBT -/
@@ -109,6 +110,14 @@ private def noCurve : Psbt.PubkeyCapability := ⟨fun _ => false, fun _ => none,
 private def noHashes : Psbt.PreimageHashes := ⟨id, id⟩
 private def spend : Transaction :=
   ⟨2, #[⟨⟨⟨Array.replicate 32 1⟩, 0⟩, ByteArray.empty, 0xffffffff⟩], #[⟨1000, ⟨#[0x51]⟩⟩], 0⟩
+example : spend.WellFormed [[]] := by constructor <;> decide +kernel
+example : ¬ spend.WellFormed [] := by
+  intro h
+  have count := h.witnessesLength
+  simp [spend] at count
+
+example : (parseTransaction ByteArray.empty).isOk = false := by decide +kernel
+
 private def unsigned : Psbt.Psbt := ⟨[⟨⟨#[0]⟩, serializeTransaction spend⟩], [[]], [[]]⟩
 
 example : Psbt.valid noCurve noHashes unsigned := by decide +kernel

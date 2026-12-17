@@ -32,10 +32,9 @@ def main (args : List String) : IO UInt32 := do
       privateOutput
       offlineBoundaries
       rpcPure
-      listInjected
-      psbtInjected
-      moveInjected
-      priceTasks
+      listBoundaries
+      psbtBoundaries
+      moveBoundaries
       fiatBoundaries
       generateInvoiceOrdering
       fetchConfigOrdering

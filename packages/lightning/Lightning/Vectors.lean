@@ -49,6 +49,14 @@ private def published : Curve where
   sign _ := some signature
   isValidPubkey _ := false
 
+example : RepresentableField published (.description "coffee") := by
+  unfold RepresentableField
+  decide +kernel
+
+example : ¬ RepresentableField published (.paymentHash ByteArray.empty) := by
+  unfold RepresentableField
+  decide +kernel
+
 private def donation : String :=
     "lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwz" ++
     "qfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus" ++
@@ -92,6 +100,12 @@ private def refused : List (String × Error) := [
 example : ∀ v ∈ refused, (decode published v.1).map (·.payeeKey) = .error v.2 := by decide +kernel
 
 /-! ## LNURL -/
+
+private def lnurlData : List Symbol :=
+  Bitcoin.Bech32.convertbits8to5 "https://example.com/".toUTF8
+
+example : Bitcoin.Bech32.decode 1023 (Bitcoin.Bech32.encode "lnurl" lnurlData .bech32) =
+    .ok ("lnurl", lnurlData, .bech32) := by decide +kernel
 
 example : decodeLnurl "lnurl1q" = .error (.bech32 .shortChecksum) := by decide +kernel
 example : decodeLnurl "not_an_lnurl" = .error .wrongPrefix := by decide +kernel

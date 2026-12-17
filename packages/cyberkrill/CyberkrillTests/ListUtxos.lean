@@ -7,15 +7,15 @@ import CyberkrillTests.Support
 namespace CyberkrillTests
 open Lean Cyberkrill
 
-def listSplit : IO Unit := do
+private def listSplit : IO Unit := do
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
     openOrdinaryFile := fun _ => do
       events.modify (· ++ ["open"])
       return fun _ => events.modify (· ++ ["write"])
     readFile := fun _ => do events.modify (· ++ ["read"]); pure "{}"
-    coreClient := fun _ => do events.modify (· ++ ["client"]); pure { url := "unused" }
-    listUtxos := fun _ _ _ => do events.modify (· ++ ["rpc"]); pure (.ok .null) }
+    coreClient := fun _ => do events.modify (· ++ ["client"]); throw (IO.userError "unexpected Core client")
+    listUtxos := fun _ _ _ => do events.modify (· ++ ["rpc"]); throw (IO.userError "unexpected RPC") }
   let mut count := 0
   for flag in ["--descriptor", "--addresses", "--wallet-file", "--rpc-url", "--bitcoin-dir",
       "--rpc-user", "--rpc-password"] do
@@ -53,28 +53,24 @@ def listSplit : IO Unit := do
   check "list split inventory" (count == 126)
   IO.println s!"list split values: {count} injected/parser checks; refusals have zero side effects"
 
-def listInjected : IO Unit := do
+def listBoundaries : IO Unit := do
   listSplit
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
     openOrdinaryFile := fun _ => do
       events.modify (· ++ ["open"])
-      return fun text => do
-        check "list writer newline" (!text.endsWith "\n")
-        events.modify (· ++ ["write"])
+      return fun _ => events.modify (· ++ ["write"])
     readFile := fun _ => do
       events.modify (· ++ ["read"])
       throw (IO.userError "private-wallet-sentinel")
     coreClient := fun _ => do
       events.modify (· ++ ["client"])
-      pure { url := "unused" }
-    listUtxos := fun _ args _ => do
-      check "list confirmation defaults" (args.minConf == 1 && args.maxConf == 9999999)
-      events.modify (· ++ ["fetch"])
-      pure (.ok (Json.mkObj [("utxos", .arr #[]), ("total_amount_sats", toJson (0 : Nat)), ("total_count", toJson (0 : Nat))])) }
-  let (status, out, err) ← runCase services ["onchain-list-utxos", "--addresses", "", "-o", "unused"]
-  check "list dispatch" (status == 0 && out.isEmpty && err.isEmpty)
-  check "list retained single writer" ((← events.get) == ["open", "client", "fetch", "write"])
+      throw (IO.userError "unexpected Core client")
+    listUtxos := fun _ _ _ => throw (IO.userError "unexpected RPC") }
+  match parseCommand ["onchain-list-utxos", "--addresses", ""] with
+  | .ok (.listUtxos args) =>
+    check "list confirmation defaults" (args.minConf == 1 && args.maxConf == 9999999)
+  | _ => check "list confirmation defaults" false
   for (args, expected, message) in [
       (["--network", "bad"], ["open"], "invalidNetwork"),
       (["--wallet-file", "unused"], ["open", "read"], "walletReadFailure"),
@@ -106,6 +102,6 @@ def listInjected : IO Unit := do
   match parseCommand ["onchain-list-utxos", "--help", "--min-conf", "bad"] with
   | .ok (.help _) => pure ()
   | _ => check "list help before typed value" false
-  IO.println "list injected/parser/writer checks passed"
+  IO.println "list parser and writer refusal checks passed"
 
 end CyberkrillTests

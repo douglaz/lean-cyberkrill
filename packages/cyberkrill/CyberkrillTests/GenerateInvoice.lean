@@ -15,10 +15,10 @@ def generateInvoiceOrdering : IO Unit := do
       throw (IO.userError "synthetic open failure")
     price := fun _ => do
       events.modify (· ++ ["price"])
-      return ⟨.error "unexpected price", ""⟩
+      throw (IO.userError "unexpected price request")
     lnurlRequest := fun _ => do
       events.modify (· ++ ["network"])
-      return .error (.curl 43 "unexpected network") }
+      throw (IO.userError "unexpected network request") }
   for amount in ["invalid", "1USD", "1sat"] do
     events.set []
     let (status, out, err) ← runCase service ["ln-generate-invoice", "user@127.0.0.1:19443", amount, "-o", "unused"]
