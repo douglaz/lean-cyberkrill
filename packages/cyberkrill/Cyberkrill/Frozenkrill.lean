@@ -196,8 +196,10 @@ private def checkSyntax (text : String) (single : Bool) : Except String Unit := 
           else
             let _ ← checkObject item ["address", "derivation_path", "index"]
 
-/-- Reimplementation of the Reference's export detector and its two deserialization
-schemas (`cyberkrill-core/src/frozenkrill.rs`). -/
+/-- Reimplementation, with no copied code, of the export detector in
+https://github.com/planktonlabs/frozenkrill at c6883ec2daf9886f96106815528b7052eecaf5b4
+(`frozenkrill-core/src/wallet_export.rs`) and the Reference's two deserialization schemas
+(`cyberkrill-core/src/frozenkrill.rs`). -/
 def parse (text : String) : Except String Wallet := do
   let _ ← Json.parse text
   let j ← Json.parse (String.ofList (schemaNumbers text.toList))
