@@ -118,9 +118,9 @@ Seven checks are mechanical and block a change:
 | Warning-free build | `lake build --wfail`, and `warningAsError` in every lakefile |
 | Standard axioms only, and kernel replay | `lake check` from the app. Lean resolves the import closure during the source checks. |
 | No unlisted `partial`, `unsafe`, `extern`, `csimp`, `native_decide`, `sorry` and the like | `scripts/check-proof-bar.sh` against `scripts/proof-bar-allowlist.txt` |
-| Witnesses that conditional theorems apply, and that refusals refuse | `Vectors` module of each library (`ProofPin` in `sha256`) |
+| Witnesses that conditional theorems apply, and that refusals refuse | `Vectors` module of each library (`ProofPin` in `sha256`); beside the theorems in the app |
 | Published vectors in the kernel | `Vectors` module of each library (`ProofPin` in `sha256`) |
-| Exact statements of headline theorems | `ProofPin` module of each library |
+| Exact statements of headline theorems | `ProofPin` module of each library and of the app |
 | Core lints | `lake lint --builtin-lint`, with `linter.extra` on |
 
 `lake check` runs without its own sandbox, because that sandbox hides the neighbouring packages a
@@ -129,7 +129,7 @@ has a sandbox around the whole check.
 
 ## What is proved
 
-The `ProofPin` module of each library states its headline theorems in full.
+The `ProofPin` module of each library and of the app states its headline theorems in full.
 
 | Library | Headline theorems |
 |---|---|
@@ -137,16 +137,16 @@ The `ProofPin` module of each library states its headline theorems in full.
 | `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
 | `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
 | `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
-| `cyberkrill` | `onchain-move-utxos` spends only inputs it was given and loses no satoshi: the output plus the fee is the exact sum of the selected amounts, and a fee that leaves nothing to send is refused. With `--max-amount` it stops at the first total, largest input first, that reaches the threshold. |
+| `cyberkrill` | `onchain-move-utxos` spends only inputs it was given and loses no satoshi: the output plus the fee is the exact sum of the selected amounts, and a fee that leaves nothing to send is refused. With `--max-amount` it stops at the first total, largest input first, that reaches the threshold. A fiat amount converts exactly when the quote is in its currency with a positive price: the result is the exact quotient rounded half up to a millisatoshi, then as the command asks, and a zero price, a zero denominator, an amount below half a millisatoshi and a result past 64 bits are all refused. |
 
 Known limits:
 
 - The BIP173 guarantee that up to four substituted characters are always detected is not proved;
   [`packages/bitcoin/docs/bech32-4-error-plan.md`](packages/bitcoin/docs/bech32-4-error-plan.md) has
   the plan.
-- No theorem covers fiat conversion or the price median yet. `plan.md` requires those proofs for v1.
-  Nine parser functions in the app are `partial`, so nothing can be proved about them until they are
-  rewritten.
+- No theorem covers the price median yet, or the parsing of a fiat amount or a quote before it is
+  converted. `plan.md` requires the median proof for v1. Nine parser functions in the app are `partial`,
+  so nothing can be proved about them until they are rewritten.
 - Base58Check is proved sound (an accepted string has a matching checksum). It gives no guaranteed
   detection of typing errors, so none is claimed.
 

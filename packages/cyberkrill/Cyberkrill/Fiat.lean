@@ -144,22 +144,23 @@ def parseBitcoinOrFiat (input : String) : Except Error (Bitcoin.Amount ⊕ FiatA
   | .error e => if hasBitcoinUnit input || !recognizableFiat input then .error e
     else (parseFiat input).map Sum.inr
 
+/-- Written as one chain of checks, without `do`, so that each refusal is one branch. -/
 def convertFiat (fiat : FiatAmount) (currency : String) (price : Exact)
-    (precision : FiatConversionPrecision) : Except Error Bitcoin.Amount := do
-  unless currency == fiat.currency do throw (.onchain s!"BTC price currency mismatch: expected {fiat.currency}, got {currency}")
-  if price.numerator == 0 || price.denominator == 0 || fiat.amount.denominator == 0 then
-    throw (.onchain "Invalid BTC price")
+    (precision : FiatConversionPrecision) : Except Error Bitcoin.Amount :=
+  let outside := Error.onchain "Converted fiat amount is outside the supported range"
   let rounded := ((fiat.amount.div price).mul ⟨100000000000, 1⟩).round
-  if rounded > 18446744073709551615 then
-    throw (.onchain "Converted fiat amount is outside the supported range")
-  if fiat.amount.numerator != 0 && rounded == 0 then
-    throw (.onchain "Converted non-zero fiat amount is less than 1 msat")
-  let result ← match precision with
-    | .millisat => pure (Bitcoin.Amount.mk rounded)
-    | .wholeSat => wholeSat ⟨rounded⟩
-    | .floorSat => floorSat ⟨rounded⟩
-  if result.msat > 18446744073709551615 then
-    throw (.onchain "Converted fiat amount is outside the supported range")
-  return result
+  if currency != fiat.currency then
+    .error (.onchain s!"BTC price currency mismatch: expected {fiat.currency}, got {currency}")
+  else if price.numerator == 0 || price.denominator == 0 || fiat.amount.denominator == 0 then
+    .error (.onchain "Invalid BTC price")
+  else if rounded > 18446744073709551615 then .error outside
+  else if fiat.amount.numerator != 0 && rounded == 0 then
+    .error (.onchain "Converted non-zero fiat amount is less than 1 msat")
+  else
+    let result : Except Error Bitcoin.Amount := match precision with
+      | .millisat => .ok ⟨rounded⟩
+      | .wholeSat => wholeSat ⟨rounded⟩
+      | .floorSat => floorSat ⟨rounded⟩
+    result.bind fun result => if result.msat > 18446744073709551615 then .error outside else .ok result
 
 end Cyberkrill

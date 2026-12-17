@@ -12,6 +12,7 @@ import Cyberkrill.Capabilities
 import Cyberkrill.App
 import Cyberkrill.CoreRpc
 import Cyberkrill.MoveUtxosProofs
+import Cyberkrill.FiatProofs
 import Cyberkrill.ProofPin
 
 /-! # Cyberkrill
