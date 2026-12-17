@@ -11,6 +11,8 @@ import HttpCurl
 import Cyberkrill.Capabilities
 import Cyberkrill.App
 import Cyberkrill.CoreRpc
+import Cyberkrill.MoveUtxosProofs
+import Cyberkrill.ProofPin
 
 /-! # Cyberkrill
 

@@ -137,15 +137,16 @@ The `ProofPin` module of each library states its headline theorems in full.
 | `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
 | `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
 | `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
+| `cyberkrill` | `onchain-move-utxos` spends only inputs it was given and loses no satoshi: the output plus the fee is the exact sum of the selected amounts, and a fee that leaves nothing to send is refused. With `--max-amount` it stops at the first total, largest input first, that reaches the threshold. |
 
 Known limits:
 
 - The BIP173 guarantee that up to four substituted characters are always detected is not proved;
   [`packages/bitcoin/docs/bech32-4-error-plan.md`](packages/bitcoin/docs/bech32-4-error-plan.md) has
   the plan.
-- No theorem covers the app itself yet: coin selection, fees, fiat conversion and the price median.
-  `plan.md` requires those proofs for v1. Nine parser functions in the app are `partial`, so nothing
-  can be proved about them until they are rewritten.
+- No theorem covers fiat conversion or the price median yet. `plan.md` requires those proofs for v1.
+  Nine parser functions in the app are `partial`, so nothing can be proved about them until they are
+  rewritten.
 - Base58Check is proved sound (an accepted string has a matching checksum). It gives no guaranteed
   detection of typing errors, so none is claimed.
 
