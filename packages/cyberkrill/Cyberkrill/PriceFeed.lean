@@ -227,7 +227,7 @@ private def parseSelected (source currency : String) (j : Json) (numbers : Array
 /-- These are the fields consumed by the pinned reference, including the
 whole-body JSON checks and missing versus invalid selected values. Numeric
 selection records only tokens contributing to a returned quote; other tokens
-undergo the exact finite-range classification, with captured boundary deltas. -/
+undergo the exact finite-range classification. -/
 def parse (source currency body : String) : Except String (Option Exact) := do
   let label := (feeds.find? (·.source == source)).map (·.label) |>.getD source
   let invalid := "Invalid " ++ label ++ " JSON"

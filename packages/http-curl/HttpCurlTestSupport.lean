@@ -32,7 +32,7 @@ def Stub.readLog (stub : Stub) : IO String := IO.FS.readFile stub.logPath
 /-- Start, wait for READY, run the callback, then stop and reap the server and remove
 its private artifacts, even on exceptions. stderr is inherited, never an undrained pipe.
 The child also stops on stdin EOF if its launcher is killed. -/
-def withStub (config : Config) (action : Stub → IO α) : IO α := do
+def withStub {α : Type} (config : Config) (action : Stub → IO α) : IO α := do
   let dir ← IO.FS.createTempDir
   let cert := dir / "ca.crt"
   let key := dir / "server.key"

@@ -3,7 +3,6 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Sha256
-import Sha256Tests.AxiomGate
 
 private def check (name : String) (ok : Bool) : IO Unit :=
   unless ok do throw <| IO.userError s!"assertion failed: {name}"
@@ -106,7 +105,6 @@ private def genesisCases : IO (Array VectorCase) := do
   return #[⟨"genesis", header, displayed.data.toList.reverse.toByteArray⟩]
 
 def main : IO Unit := do
-  IO.println s!"SHA-256 axiom gate: {Sha256Tests.auditedTheoremCount} library theorems; 10 named; 0 offenders"
   let fips ← runSet "FIPS examples" 3 (← fipsCases) Sha256.hash
   let short ← runSet "CAVP ShortMsg" 65
     (← parseRsp (← IO.FS.readFile "testdata/SHA256ShortMsg.rsp")) Sha256.hash

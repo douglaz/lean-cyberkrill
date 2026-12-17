@@ -184,7 +184,7 @@ theorem readTransaction_witness (tx : Transaction) (witnesses : List (List ByteA
     List.take_of_length_le (by have := h.witnessesLength; omega)
   unfold serializeWitnessTransaction
   split
-  · simp_all <;> grind
+  · simp_all; grind
   simp only [ByteArray.data_append, Array.toList_append]
   rw [serializeWitnesses_data tx witnesses length]
   simp only [← Array.foldl_toList, serialize_foldl_data]
@@ -213,6 +213,6 @@ theorem parseTransaction_serializeWitnessTransaction (tx : Transaction)
     split
     · simp [parseTransaction, decodeAll, read,
         bind, Except.bind, pure, Except.pure]
-    · simp_all <;> grind
+    · simp_all; grind
 
 end Bitcoin

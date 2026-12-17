@@ -2,7 +2,6 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
-import BitcoinTests.AxiomGate
 import Bitcoin.Base58Vectors
 import Bitcoin.Bech32Vectors
 import Bitcoin.AddressVectors
@@ -304,7 +303,6 @@ private def addressTests : IO Unit := do
 end BitcoinTests
 
 def main : IO Unit := do
-  IO.println s!"Bitcoin axiom gate: {BitcoinTests.auditedTheoremCount} library theorems; {BitcoinTests.namedTheorems.length} named; 0 offenders"
   BitcoinTests.hexTests
   BitcoinTests.compactTests
   BitcoinTests.amountTests

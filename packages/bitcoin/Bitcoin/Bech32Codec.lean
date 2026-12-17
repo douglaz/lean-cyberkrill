@@ -261,13 +261,13 @@ theorem decode_encode (limit : Nat) (hrp : String) (data : List Symbol) (v : Var
     nonemptyList, hrpOk, Bool.not_true, readChars_chars, enough,
     String.ofList_toList, dataPart]
   cases v with
-  | bech32 => simp [checked, String.length_toList] <;> omega
+  | bech32 => (simp [checked, String.length_toList]; omega)
   | bech32m =>
     have other : verifyChecksum .bech32 hrp ds = false := by
       unfold verifyChecksum at checked ⊢
       have residue := beq_iff_eq.mp checked
       simp [residue, Variant.constant]
-    simp [other, checked, String.length_toList] <;> omega
+    simp [other, checked, String.length_toList]; omega
 
 set_option linter.unusedSimpArgs false
 
@@ -333,9 +333,5 @@ theorem decode_lower_prefix (limit : Nat) (s hrp : String) (data : List Symbol) 
   rw [List.append_assoc]
   rw [← String.length_toList (s := hrp)]
   rw [List.take_left]
-
-#print axioms decode_extractData
-#print axioms extractData_encode
-#print axioms decode_lower_prefix
 
 end Bitcoin.Bech32

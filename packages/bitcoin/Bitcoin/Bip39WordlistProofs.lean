@@ -26,7 +26,6 @@ private def stepsDec : (ns : List Nat) → Decidable (steps ns)
 private instance (ns : List Nat) : Decidable (steps ns) := stepsDec ns
 
 set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
 private theorem sorted_codes : steps (wordlist.map wordCode) := by
   decide +kernel
 

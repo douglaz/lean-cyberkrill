@@ -104,20 +104,19 @@
           root = ./.;
           fileset = pkgs.lib.fileset.unions [ ./lean-toolchain ./packages ./scripts ];
         };
-        nativeBuildInputs = [ lean pkgs.glibc.bin pkgs.binutils pkgs.python3 pkgs.openssl ];
+        # lake check refuses to start unless `which` finds git, though every dependency here is a path.
+        nativeBuildInputs = [ lean pkgs.glibc.bin pkgs.binutils pkgs.python3 pkgs.openssl pkgs.gitMinimal pkgs.which ];
         buildInputs = [ pkgs.secp256k1 pkgs.curl pkgs.openssl ];
         buildPhase = ''
-          export PATH=${pkgs.glibc.getent}/bin:$PATH
-          export LCK_RPC_SANDBOX=1
-          readlink /proc/self/ns/net > "$NIX_BUILD_TOP/rpc-network-namespace"
           export HOME=$TMPDIR
           mkdir -p packages/cyberkrill/.lake/packages
           cp -r ${lean4-cli} packages/cyberkrill/.lake/packages/Cli
           chmod -R u+w packages/cyberkrill/.lake/packages/Cli
           for p in ${pkgs.lib.concatStringsSep " " lakePackages}; do
-            (cd packages/$p && lake build && lake test)
+            (cd packages/$p && lake build --wfail && lake test)
           done
           bash scripts/check-link-spike.sh
+          bash scripts/check-proof-bar.sh
         '';
         installPhase = ''
           install -Dm755 packages/cyberkrill/.lake/build/bin/cyberkrill $out/bin/cyberkrill

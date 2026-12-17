@@ -101,7 +101,7 @@ def Client.call (client : Client) (method : String) (params : Array Json)
     return (decodeResponse response).map (fun value =>
       mapResult ((String.fromUTF8? response.body).getD "") value)
 
-private def shape (value : Except String α) : Except Error α := value.mapError (fun _ => .invalidResult)
+private def shape {α : Type} (value : Except String α) : Except Error α := value.mapError (fun _ => .invalidResult)
 def amount (value : Json) : Except Error Amount := do
   let .num n := value | throw .invalidAmount
   let some a := Amount.ofJsonNumber n | throw .invalidAmount

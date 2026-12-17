@@ -11,7 +11,7 @@ package lightning where
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩,
-    ⟨`warningAsError, true⟩]
+    ⟨`warningAsError, true⟩, ⟨`linter.extra, true⟩, ⟨`linter.extra.dupNamespace, false⟩]
 
 require bitcoin from ".." / "bitcoin"
 
@@ -19,7 +19,7 @@ require bitcoin from ".." / "bitcoin"
 lean_lib Lightning
 
 lean_lib LightningTestSupport where
-  roots := #[`LightningTests.Bolt11, `LightningTests.Lnurl, `LightningTests.AxiomGate]
+  roots := #[`LightningTests.Bolt11, `LightningTests.Lnurl]
 
 @[test_driver]
 lean_exe LightningTests

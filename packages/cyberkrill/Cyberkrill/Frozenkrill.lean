@@ -21,7 +21,7 @@ def u32 (j : Json) : Except String Nat := do
   let n ← j.getNat?
   if n ≤ 4294967295 then return n else throw "u32"
 
-private def optional (j : Json) (key : String) (check : Json → Except String α) : Except String Unit := do
+private def optional {α : Type} (j : Json) (key : String) (check : Json → Except String α) : Except String Unit := do
   match j.getObjVal? key with
   | .error _ | .ok .null => pure ()
   | .ok value => let _ ← check value; pure ()
@@ -196,8 +196,8 @@ private def checkSyntax (text : String) (single : Bool) : Except String Unit := 
           else
             let _ ← checkObject item ["address", "derivation_path", "index"]
 
-/-- Reimplementation of the pinned MIT export detector and two deserialization
-schemas; provenance is recorded in test/list-utxos-provenance.json. -/
+/-- Reimplementation of the Reference's export detector and its two deserialization
+schemas (`cyberkrill-core/src/frozenkrill.rs`). -/
 def parse (text : String) : Except String Wallet := do
   let _ ← Json.parse text
   let j ← Json.parse (String.ofList (schemaNumbers text.toList))
