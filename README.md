@@ -134,7 +134,7 @@ The `ProofPin` module of each library states its headline theorems in full.
 | Library | Headline theorems |
 |---|---|
 | `sha256` | The compiled `hash` equals the FIPS 180-4 specification, digests are 32 bytes, and `sha256d` is the specification applied twice. |
-| `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. |
+| `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
 | `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
 | `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
 
@@ -170,6 +170,8 @@ reason is one of these.
 **Amounts and JSON numbers**
 - Amounts are exact integers of millisatoshi and prices are exact decimals. The Reference rounds
   through binary64 and saturates at 64 bits, so its last digits can differ.
+- A fee from `--fee-rate` is the exact product of size and rate, rounded half up to a whole satoshi. The
+  Reference can land one satoshi lower: 110 vB at 1.15 sat/vB is 126.5, which is 127 here and 126 there.
 - Precision below one millisatoshi is refused, as are exponent forms and `inf`, `nan` and `infinity` in
   amounts.
 - `--fee-rate` and `--fee` need a unit, such as `15sats`; a bare number is refused with

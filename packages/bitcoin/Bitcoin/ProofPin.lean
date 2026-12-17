@@ -13,6 +13,7 @@ import Bitcoin.Psbt.Proofs
 import Bitcoin.TransactionProofs
 import Bitcoin.Bip39
 import Bitcoin.Slip132
+import Bitcoin.FeeProofs
 
 /-! # Statement pins
 
@@ -154,5 +155,24 @@ example : type_of% @Slip132.convert_roundtrip = (∀ (s s' : String) (v t : Slip
 example : type_of% @Slip132.convert_payload = (∀ (s s' : String) (v t : Slip132.Version)
     (body : ByteArray), Slip132.decode s = .ok (v, body) → Slip132.convert s t = .ok s' →
       Base58.base58CheckDecode s' = .ok (Slip132.versionBytes t ++ body)) := rfl
+
+/-! ## Fees -/
+
+example : type_of% @Fee.vbytes_spec = (∀ weight : Nat,
+    weight ≤ 4 * Fee.vbytes weight ∧ 4 * Fee.vbytes weight < weight + 4) := rfl
+
+example : type_of% @Fee.estimateWeight_eq = (∀ inputs outputs : Nat,
+    Fee.estimateWeight inputs outputs =
+      4 * (4 + (CompactSize.compactSize inputs).length + (CompactSize.compactSize outputs).length +
+        31 * outputs + 4) + (4 * 41 + 108) * inputs + if inputs > 0 then 2 else 0) := rfl
+
+example : type_of% @Fee.estimateFee_spec = (∀ (weight : Nat) (rate : Amount),
+    let s := (Fee.estimateFee weight rate).msat / 1000
+    Fee.estimateFee weight rate = Amount.ofSats s ∧
+      s * 1000 ≤ Fee.vbytes weight * rate.msat + 500 ∧
+      Fee.vbytes weight * rate.msat + 500 < (s + 1) * 1000) := rfl
+
+example : type_of% @Fee.estimateFee_zero_iff = (∀ (weight : Nat) (rate : Amount),
+    Fee.estimateFee weight rate = ⟨0⟩ ↔ Fee.vbytes weight * rate.msat < 500) := rfl
 
 end Bitcoin
