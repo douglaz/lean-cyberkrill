@@ -1,0 +1,158 @@
+/-
+Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
+Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
+-/
+import Bitcoin.Hex
+import Bitcoin.CompactSizeProofs
+import Bitcoin.AmountText
+import Bitcoin.Base58Check
+import Bitcoin.Bech32Codec
+import Bitcoin.ConvertBits
+import Bitcoin.Address
+import Bitcoin.Psbt.Proofs
+import Bitcoin.TransactionProofs
+import Bitcoin.Bip39
+import Bitcoin.Slip132
+
+/-! # Statement pins
+
+Each `rfl` fixes the exact elaborated statement of a headline theorem, so an
+edit that weakens, strengthens or redirects it fails the build. Definitions a
+statement depends on are pinned too where weakening them would weaken it. -/
+
+namespace Bitcoin
+
+example : type_of% @Hex.decode_encode = (∀ b : ByteArray, Hex.decode (Hex.encode b) = some b) := rfl
+
+/-! ## CompactSize -/
+
+example : type_of% @CompactSize.readCompactSize_compactSize = (∀ {value : Nat}, value < 2 ^ 64 →
+    ∀ rest : List UInt8, CompactSize.readCompactSize (CompactSize.compactSize value ++ rest) =
+      .ok (value, rest)) := rfl
+
+example : type_of% @CompactSize.readCompactSize_ok = (∀ {bytes rest : List UInt8} {value : Nat},
+    CompactSize.readCompactSize bytes = .ok (value, rest) →
+      bytes = CompactSize.compactSize value ++ rest ∧ value < 2 ^ 64) := rfl
+
+/-! ## Amounts -/
+
+example : type_of% @Amount.ofDecimal_iff = (∀ (d : Amount.Decimal) (k : Nat) (a : Amount),
+    Amount.ofDecimal d k = some a ↔ a.msat * 10 ^ d.exponent = d.mantissa * 10 ^ k) := rfl
+
+example : type_of% @Amount.parseBtc_exact = (∀ (s : String) (a : Amount), Amount.parseBtc s = some a →
+    ∃ d, Amount.parseDecimal s = some d ∧ a.msat * 10 ^ d.exponent = d.mantissa * 10 ^ 11) := rfl
+
+example : type_of% @Amount.parseBtc_submsat = (∀ (s : String) (d : Amount.Decimal),
+    Amount.parseDecimal s = some d → ¬ 10 ^ d.exponent ∣ d.mantissa * 10 ^ 11 →
+      Amount.parseBtc s = none) := rfl
+
+example : type_of% @Amount.parseBtc_printBtc = (∀ a : Amount,
+    Amount.parseBtc (Amount.printBtc a) = some a) := rfl
+
+example : type_of% @Amount.parseSats_printSats = (∀ a : Amount,
+    Amount.parseSats (Amount.printSats a) = some a) := rfl
+
+/-! ## Base58Check and bech32 -/
+
+example : type_of% @Base58.base58CheckDecode_encode = (∀ p : ByteArray,
+    Base58.base58CheckDecode (Base58.base58CheckEncode p) = .ok p) := rfl
+
+example : type_of% @Base58.base58CheckDecode_sound = (∀ (s : String) (p : ByteArray),
+    Base58.base58CheckDecode s = .ok p →
+      Base58.base58Decode s = some (p ++ (Sha256.sha256d p).extract 0 4)) := rfl
+
+example : type_of% @Bech32.decode_encode = (∀ (limit : Nat) (hrp : String)
+    (data : List Bech32.Symbol) (v : Bech32.Variant), hrp ≠ "" →
+    (∀ c ∈ hrp.toList, 33 ≤ c.toNat ∧ c.toNat ≤ 126) → (∀ c ∈ hrp.toList, c.isUpper = false) →
+    hrp.length ≤ 83 → hrp.length + data.length + 7 ≤ limit →
+      Bech32.decode limit (Bech32.encode hrp data v) = .ok (hrp, data, v)) := rfl
+
+example : type_of% @Bech32.decode_sound = (∀ (limit : Nat) (s hrp : String)
+    (data : List Bech32.Symbol) (v : Bech32.Variant), Bech32.decode limit s = .ok (hrp, data, v) →
+    ∃ chk, chk.length = 6 ∧
+      Bech32.lower s = hrp ++ "1" ++ String.ofList ((data ++ chk).map Bech32.charOf) ∧
+      Bech32.verifyChecksum v hrp (data ++ chk) = true) := rfl
+
+example : type_of% @Bech32.convertbits5to8_convertbits8to5 = (∀ b : ByteArray,
+    Bech32.convertbits5to8 (Bech32.convertbits8to5 b) = .ok b) := rfl
+
+/-! ## Addresses -/
+
+example : Address.validProgram = fun version program =>
+    version ≤ 16 ∧ 2 ≤ program.size ∧ program.size ≤ 40 ∧
+      (version = 0 → program.size = 20 ∨ program.size = 32) := rfl
+
+example : type_of% @Address.witness_string_roundtrip = (∀ (net : Address.Network) (version : Nat)
+    (program : ByteArray), Address.validProgram version program → ∃ text,
+      Address.encodeScript net (Address.witnessScript version program) = .ok text ∧
+      Address.decodeScript net text = .ok (Address.witnessScript version program)) := rfl
+
+example : type_of% @Address.p2pkh_string_roundtrip = (∀ (net : Address.Network) (hash : ByteArray),
+    hash.size = 20 → ∃ text, Address.encodeScript net (Address.p2pkhScript hash) = .ok text ∧
+      ((Address.decodeLegacy text).bind (Address.requireNetwork net)).map Address.Value.toScript =
+        .ok (Address.p2pkhScript hash)) := rfl
+
+example : type_of% @Address.p2sh_string_roundtrip = (∀ (net : Address.Network) (hash : ByteArray),
+    hash.size = 20 → ∃ text, Address.encodeScript net (Address.p2shScript hash) = .ok text ∧
+      ((Address.decodeLegacy text).bind (Address.requireNetwork net)).map Address.Value.toScript =
+        .ok (Address.p2shScript hash)) := rfl
+
+/-! ## Transactions and PSBT -/
+
+example : type_of% @Transaction.WellFormed.mk = (∀ {tx : Transaction}
+    {witnesses : List (List ByteArray)},
+    (∀ input ∈ tx.inputs, input.previousOutput.txid.size = 32) →
+    (∀ input ∈ tx.inputs, input.scriptSig.size < 2 ^ 64) →
+    (∀ output ∈ tx.outputs, output.scriptPubKey.size < 2 ^ 64) →
+    (∀ stack ∈ witnesses, ∀ item ∈ stack, item.size < 2 ^ 64) →
+    tx.inputs.size < 2 ^ 64 → tx.outputs.size < 2 ^ 64 →
+    (∀ stack ∈ witnesses, stack.length < 2 ^ 64) → witnesses.length = tx.inputs.size →
+    (tx.inputs.size > 0 ∨ tx.outputs.size = 0) → tx.WellFormed witnesses) := rfl
+
+example : type_of% @parseTransaction_serializeWitnessTransaction = (∀ (tx : Transaction)
+    (witnesses : List (List ByteArray)), tx.WellFormed witnesses →
+    parseTransaction (serializeWitnessTransaction tx witnesses) =
+      .ok ⟨tx, if witnesses.all List.isEmpty then tx.inputs.toList.map (fun _ => []) else witnesses⟩) := rfl
+
+example : @Psbt.valid = fun cap hashes p => p.WellFormed ∧ ∃ d, p.decode cap hashes = .ok d := rfl
+
+example : @Psbt.Psbt.WellFormed = fun p =>
+    ((∀ r ∈ p.global, 0 < r.key.size ∧ r.key.size < 2 ^ 64 ∧ r.value.size < 2 ^ 64) ∧
+      (p.global.map Psbt.Record.key).Nodup) ∧
+    (∀ m ∈ p.inputs, (∀ r ∈ m, 0 < r.key.size ∧ r.key.size < 2 ^ 64 ∧ r.value.size < 2 ^ 64) ∧
+      (m.map Psbt.Record.key).Nodup) ∧
+    ∀ m ∈ p.outputs, (∀ r ∈ m, 0 < r.key.size ∧ r.key.size < 2 ^ 64 ∧ r.value.size < 2 ^ 64) ∧
+      (m.map Psbt.Record.key).Nodup := rfl
+
+example : type_of% @Psbt.Psbt.roundtrip = (∀ (cap : Psbt.PubkeyCapability)
+    (hashes : Psbt.PreimageHashes) (p : Psbt.Psbt), Psbt.valid cap hashes p →
+      Psbt.Psbt.parse cap hashes p.serialize = .ok p) := rfl
+
+example : type_of% @Psbt.Psbt.unique_of_parse = (∀ {cap : Psbt.PubkeyCapability}
+    {hashes : Psbt.PreimageHashes} {bytes : ByteArray} {p : Psbt.Psbt},
+    Psbt.Psbt.parse cap hashes bytes = .ok p →
+      p.global.Unique ∧ (∀ m ∈ p.inputs, m.Unique) ∧ ∀ m ∈ p.outputs, m.Unique) := rfl
+
+example : type_of% @Psbt.Psbt.no_trailing_data = (∀ {cap : Psbt.PubkeyCapability}
+    {hashes : Psbt.PreimageHashes} {bytes extra : ByteArray} {p q : Psbt.Psbt},
+    Psbt.Psbt.parse cap hashes bytes = .ok p → Psbt.Psbt.parse cap hashes (bytes ++ extra) = .ok q →
+      extra = ByteArray.empty) := rfl
+
+/-! ## BIP39 and SLIP-132 -/
+
+example : type_of% @Bip39.mnemonicToEntropy_entropyToMnemonic = (∀ e : ByteArray,
+    Bip39.validEntropyLength e.size → ∃ ws, Bip39.entropyToMnemonic e = .ok ws ∧
+      ws.length = e.size * 3 / 4 ∧ Bip39.mnemonicToEntropy ws = .ok e) := rfl
+
+example : type_of% @Bip39.entropyToMnemonic_mnemonicToEntropy = (∀ (ws : List String)
+    (e : ByteArray), Bip39.mnemonicToEntropy ws = .ok e → Bip39.entropyToMnemonic e = .ok ws) := rfl
+
+example : type_of% @Slip132.convert_roundtrip = (∀ (s s' : String) (v t : Slip132.Version)
+    (body : ByteArray), Slip132.decode s = .ok (v, body) → Slip132.convert s t = .ok s' →
+      Slip132.convert s' v = .ok s) := rfl
+
+example : type_of% @Slip132.convert_payload = (∀ (s s' : String) (v t : Slip132.Version)
+    (body : ByteArray), Slip132.decode s = .ok (v, body) → Slip132.convert s t = .ok s' →
+      Base58.base58CheckDecode s' = .ok (Slip132.versionBytes t ++ body)) := rfl
+
+end Bitcoin

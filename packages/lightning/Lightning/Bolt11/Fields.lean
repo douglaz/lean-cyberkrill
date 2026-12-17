@@ -190,9 +190,8 @@ theorem integer_writeNat (tag : Symbol) (n : UInt64) :
 theorem strictBytes_encode (tag : Symbol) (bytes : ByteArray) :
     strictBytes tag (Bitcoin.Bech32.convertbits8to5 bytes) = .ok bytes := by
   unfold strictBytes
-  first
-  | rw [Bitcoin.Bech32.convertbits5to8_convertbits8to5]; rfl
-  | rw [Bitcoin.Bech32.fesToBytesLax_convertbits8to5]
+  rw [Bitcoin.Bech32.convertbits5to8_convertbits8to5]
+  rfl
 
 theorem string_utf8_roundTrip (s : String) : String.fromUTF8? s.toUTF8 = some s := by
   simp only [String.toUTF8_eq_toByteArray, String.fromUTF8?]
@@ -439,23 +438,5 @@ theorem decodeFields_encodeFields (cap : Curve) (fields : List Field)
     change (do pure (field :: (← decodeFields cap (encodeFields fields)))) = _
     rw [ih (fun f h => repr f (by simp [h]))]
     rfl
-
-#print axioms readNat_writeNat
-#print axioms writeNat_head
-#print axioms integer_writeNat
-#print axioms strictBytes_encode
-#print axioms string_utf8_roundTrip
-#print axioms keptRaw_iff_staysRaw
-#print axioms decodeField_keptRaw
-#print axioms readBytes_writeBytes
-#print axioms decodeHop_encodeHop
-#print axioms route_roundTrip
-#print axioms decodeField_fieldData
-#print axioms decodeFields_encodeFields
-
-#print axioms readNat_append
-#print axioms writeBytes_size
-#print axioms writeBytes_succ
-#print axioms encodeHop_size
 
 end Lightning.Bolt11

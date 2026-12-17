@@ -10,6 +10,8 @@ package «fedimint-invite» where
   description := "Fedimint invite codes"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
+  leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩,
+    ⟨`warningAsError, true⟩, ⟨`linter.extra, true⟩, ⟨`linter.extra.dupNamespace, false⟩]
 
 require bitcoin from ".." / "bitcoin"
 
@@ -17,10 +19,7 @@ require bitcoin from ".." / "bitcoin"
 lean_lib FedimintInvite
 
 lean_lib FedimintInviteTestSupport where
-  roots := #[`FedimintInviteTests.Runtime, `FedimintInviteTests.AxiomGate]
+  roots := #[`FedimintInviteTests.Runtime]
 
 @[test_driver]
 lean_exe FedimintInviteTests
-
-lean_exe inviteRuntime where
-  root := `RuntimeMain

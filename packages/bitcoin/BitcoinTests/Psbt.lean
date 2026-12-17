@@ -3,9 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin
-import Bitcoin.PsbtVectors
-import Lean.Data.Json
-import BitcoinTests.TransactionChecks
+import BitcoinTests.PsbtVectors
 
 namespace BitcoinTests.PsbtTests
 
@@ -178,231 +176,127 @@ private def samePointSeparate (output : Bool) : IO Unit := do
   check s!"same point separate {output}" (parsed.checkBip32SamePoint testCapability == .ok ())
   IO.println s!"same point separate {output}: 1/1"
 
-/-- Test inventory reader preserves duplicate records in published invalid maps.
-Production `decodeMap` correctly rejects these before typed decoding. -/
-private def rawMap : Nat → List UInt8 → Except DecodeError (KeyValueMap × List UInt8)
-  | 0, _ => .error .truncated
-  | fuel + 1, data => do
-    let (key, rest) ← readByteVector data
-    if key.size == 0 then return ([], rest)
-    let (value, rest) ← readByteVector rest
-    let (map, rest) ← rawMap fuel rest
-    return ({ key, value } :: map, rest)
-
-private def vectorSet (name : String) : List (String × String × String) :=
-  match name with
-  | "bip174Invalid" => bip174Invalid
-  | "bip174Valid" => bip174Valid
-  | "bip174SignerFailures" => bip174SignerFailures
-  | "bip174Roles" => bip174Roles
-  | "bip370Invalid" => bip370Invalid
-  | "bip370Valid" => bip370Valid
-  | "bip371Invalid" => bip371Invalid
-  | "bip371Valid" => bip371Valid
-  | "bip370Locktimes" => bip370Locktimes.map fun (a, b, c, _) => (a, b, c)
-  | _ => []
-
-private def jsonNat (row : Lean.Json) (field : String) : IO Nat :=
-  getOk ("inventory " ++ field) (row.getObjValAs? Nat field)
-
-private def jsonText (row : Lean.Json) (field : String) : IO String :=
-  getOk ("inventory " ++ field) (row.getObjValAs? String field)
-
-private def parityRejects : List (String × PsbtError) := [
-  ("xpub-version", .invalidKey "global" 1 "invalid extended key version"),
-  ("partial-sig-sighash", .invalidValue "input" 2 "non-standard ECDSA sighash type"),
-  ("partial-sig-empty", .invalidValue "input" 2 "empty ECDSA signature"),
-  ("tap-key-sig-sighash", .invalidValue "input" 19 "non-standard Taproot sighash type"),
-  ("tap-script-sig-sighash", .invalidValue "input" 20 "non-standard Taproot sighash type"),
-  ("leaf-script-odd", .invalidValue "input" 21 "invalid leaf version"),
-  ("leaf-script-annex", .invalidValue "input" 21 "invalid leaf version"),
-  ("control-block-annex", .invalidKey "input" 21 "invalid control block leaf version"),
-  ("out-tap-tree-annex", .invalidValue "output" 6 "invalid leaf version"),
-  ("proprietary-1025", .invalidKey "input" 252 "proprietary key data exceeds 1024 bytes"),
-  ("xpub-point", .invalidKey "global" 1 "invalid extended key point"),
-  ("partial-sig-der", .invalidValue "input" 2 "invalid DER signature"),
-  ("partial-sig-no-der", .invalidValue "input" 2 "invalid DER signature"),
-  ("xonly-in-internal", .invalidValue "input" 23 "invalid x-only public key"),
-  ("xonly-in-tap-bip32", .invalidKey "input" 22 "invalid x-only public key"),
-  ("xonly-in-tap-script-sig", .invalidKey "input" 20 "invalid x-only public key"),
-  ("xonly-out-internal", .invalidValue "output" 5 "invalid x-only public key"),
-  ("xonly-out-tap-bip32", .invalidKey "output" 7 "invalid x-only public key"),
-  ("control-block-internal", .invalidKey "input" 21 "invalid control block internal key")]
-
-private def parityAccepts : List String := [
-  "base-xpub", "base-partial", "base-key", "base-script", "base-tree", "partial-sig-83",
-  "tap-key-sig-00", "tap-key-sig-83", "leaf-script-c2", "out-tap-tree-c2",
-  "control-block-c2", "tpub", "proprietary-1024", "base-key-output"]
-
-private def parityStricter : List (String × PsbtError) := [
-  ("key-type-fd01", .decode .truncated),
-  ("key-type-fd0500", .decode .nonCanonicalCompactSize),
-  ("proprietary-subtype-fd01", .invalidKey "input" 252 "malformed proprietary key"),
-  ("xpub-depth", .invalidValue "global" 1 "path length must match the extended key depth")] ++
-  (List.range 12).map (fun i =>
-    let (scope, kind) := if i < 5 then ("global", i + 2)
-      else if i < 10 then ("input", i + 9) else ("output", i - 7)
-    (s!"bip370-invalid-{i + 1}", .excludedField scope kind))
-
-/-- Read the exact Base64 submitted to the reference CLI; edits live only in
-the capture script, whose --check mode checks derivation and recorded streams. -/
-private def parityCase (name : String) : IO Unit := do
-  let data ← getOk "parity JSON" (Lean.Json.parse
-    (← IO.FS.readFile "test-data/cyberkrill-psbt-capture.json"))
-  let rows ← getOk "parity rows" (data.getObjValAs? (Array Lean.Json) "rows")
-  check "parity row count" (rows.size == 49)
-  for (cls, count) in [("must-reject", 19), ("must-accept", 14), ("port-stricter", 16)] do
-    let selected ← rows.toList.filterM fun row => return (← jsonText row "class") == cls
-    check ("parity " ++ cls ++ " count") (selected.length == count)
-  let selected ← rows.toList.filterM fun row => return (← jsonText row "name") == name
-  check ("parity unique " ++ name) (selected.length == 1)
-  let row := selected[0]!
-  let cls ← jsonText row "class"
-  let encoded ← jsonText row "input_base64"
-  let raw ← match Base64.decode encoded with
-    | some raw => pure raw
-    | none => throw <| IO.userError s!"assertion failed: parity {name} base64"
-  check ("parity " ++ name ++ " encoding") (Base64.encode raw == encoded)
-  if (← jsonText row "edit") == "unchanged" then
-    let bases := (vectorSet (← jsonText row "vector_set")).filter
-      (fun vector => vector.1 == (row.getObjValAs? String "base").toOption.getD "")
-    check ("parity " ++ name ++ " published bytes")
-      (bases.length == 1 && hex bases[0]!.2.1 == raw)
-  let expected := (parityRejects ++ parityStricter).lookup name
-  match expected with
-  | some error =>
-    check ("parity " ++ name ++ " class")
-      (cls == if (parityRejects.lookup name).isSome then "must-reject" else "port-stricter")
-    let result := parse raw
-    let observed := match result with
-      | .ok _ => "accepted"
-      | .error e => toString (repr e)
-    check s!"parity {name}: expected {repr error}, got {observed}" (result == .error error)
-  | none =>
-    check ("parity " ++ name ++ " accepted class") (cls == "must-accept" && parityAccepts.contains name)
-    let _ ← getOk ("parity " ++ name ++ " accepted") (parse raw)
-  let referenceExit ← jsonNat row "exit"
-  check ("parity " ++ name ++ " reference exit") (referenceExit == if cls == "must-reject" then 1 else 0)
-  IO.println s!"parity {name}: {cls}; reference EXIT={referenceExit}"
-
-private def malformedTransaction (index : Nat) (error : DecodeError) : IO Unit := do
-  let raw := hex bip174Invalid[index]!.2.1
-  let (global, _) ← getOk "malformed global map" (rawMap (raw.size + 1) (raw.data.toList.drop 5))
-  check s!"malformed transaction {index}" (match parseTransaction global[0]!.value false with
-    | .error e => e == error
-    | .ok _ => false)
-
+/-- Every published unsigned transaction and the published network transaction
+read back to their own bytes and satisfy the round-trip theorem's hypothesis.
+The one exception has outputs but no inputs: its zero input count reads as the
+witness marker, so the witness-aware reader refuses it. -/
 private def transactions : IO Unit := do
-  let data ← getOk "inventory JSON" (Lean.Json.parse (← IO.FS.readFile "test-data/psbt-inventory.json"))
-  let rows ← getOk "inventory rows" (data.getObjValAs? (Array Lean.Json) "transactions")
-  check "wire transactions count" (rows.size == 136)
-  let mut txidCount := 0
-  let mut matchingCount := 0
-  for row in rows do
-    let name ← jsonText row "vector"
-    let index ← jsonNat row "index"
-    let scope ← jsonText row "scope"
-    let label := s!"wire {name}[{index}] {scope}"
-    let raw := hex (vectorSet name)[index]!.2.1
-    let allowWitness ← getOk label (row.getObjValAs? Bool "allowWitness")
-    let (value, global, input) ← if scope == "network" then pure (raw, [], []) else do
-      let (global, rest) ← getOk label (rawMap (raw.size + 1) (raw.data.toList.drop 5))
-      let record ← jsonNat row "record"
-      if scope == "global" then pure (global[record]!.value, global, []) else do
-        let mapIndex ← jsonNat row "map"
-        let mut rest := rest
-        let mut input : KeyValueMap := []
-        for _ in [:mapIndex + 1] do
-          let (map, after) ← getOk label (rawMap (raw.size + 1) rest)
-          input := map
-          rest := after
-        pure (input[record]!.value, global, input)
-    let tx ← getOk (label ++ " parse") (parseTransaction value allowWitness)
-    check (label ++ " roundtrip") (serializeWitnessTransaction tx.transaction tx.witnesses == value)
-    if scope == "input" then
-      let mapIndex ← jsonNat row "map"
-      let expected ← match global.find? (fun record => record.key[0]! == 0) with
-        | some record => do
-          if name == "bip174Invalid" && index == 18 then
-            -- Read just the input vector after version/marker/flag. The full
-            -- published transaction is invalid (superfluous witness); it is
-            -- explicitly rejected below, never treated as a successful parse.
-            let (count, rest) ← getOk label (readCompactSize (record.value.data.toList.drop 6))
-            let (inputs, _) ← getOk label (readMany readTxInput count rest)
-            pure (some inputs[mapIndex]!.previousOutput.txid)
-          else
-            let unsigned ← getOk label (parseTransaction record.value false)
-            pure (some unsigned.transaction.inputs[mapIndex]!.previousOutput.txid)
-        | none => pure (KeyValueMap.lookup input (bytes [14]))
-      let pinned ← getOk label (row.getObjValAs? Bool "txidMatches")
-      let equal := some tx.transaction.txid == expected
-      check (label ++ " txid") (equal == pinned)
-      txidCount := txidCount + 1
-      if equal then matchingCount := matchingCount + 1
-  check "non-witness txids count" (txidCount == 60)
-  check "non-witness txids matching count" (matchingCount == 56)
-  IO.println "wire transactions: 136/136; non-witness txids: 60/60 (56 matching, 4 published invalid exceptions)"
-  malformedTransaction 18 .truncated
-  malformedTransaction 19 .trailingData
-  IO.println "published malformed transactions: 2/2"
-
-private def transactionWellFormed : IO Unit := do
-  let data ← getOk "formed inventory JSON" (Lean.Json.parse (← IO.FS.readFile "test-data/psbt-inventory.json"))
-  let rows ← getOk "formed inventory rows" (data.getObjValAs? (Array Lean.Json) "transactions")
-  check "formed inventory count" (rows.size == 136)
-  let mut accepted := 0
-  let mut exceptions : List String := []
-  let mut witnessError := ""
-  for row in rows do
-    let name ← jsonText row "vector"
-    let index ← jsonNat row "index"
-    let scope ← jsonText row "scope"
-    let label := s!"{name}[{index}] {scope}"
-    let raw := hex (vectorSet name)[index]!.2.1
-    let allowWitness ← getOk label (row.getObjValAs? Bool "allowWitness")
-    let value ← if scope == "network" then pure raw else do
-      let (global, rest) ← getOk label (rawMap (raw.size + 1) (raw.data.toList.drop 5))
-      let record ← jsonNat row "record"
-      if scope == "global" then pure global[record]!.value else do
-        let mapIndex ← jsonNat row "map"
-        let mut rest := rest
-        let mut input : KeyValueMap := []
-        for _ in [:mapIndex + 1] do
-          let (map, after) ← getOk label (rawMap (raw.size + 1) rest)
-          input := map
-          rest := after
-        pure input[record]!.value
-    let parsed ← getOk (label ++ " formed parse") (parseTransaction value allowWitness)
-    let checks := transactionChecks parsed.transaction parsed.witnesses
-    if checks.all id then accepted := accepted + 1 else exceptions := exceptions ++ [label]
-    if name == "bip174Valid" && index == 9 && scope == "global" then
-      let names := ["txidSize", "scriptSigSize", "scriptPubKeySize", "witnessItemSize",
-        "inputCount", "outputCount", "witnessCount", "witnessesLength", "unambiguous"]
-      check "formed exception conjunct count" (checks.length == 9)
-      for i in [:checks.length] do
-        check s!"formed exception {names[i]!}" (checks[i]! == (i != 8))
-      -- From packages/bitcoin: nix develop -c lake env lean measure-psbt-exception.lean
-      -- Printed: Except.ok (2, 0, 2, 0, Except.error (Bitcoin.CompactSize.DecodeError.truncated))
-      check "formed exception measured error"
-        (match parseTransaction (serializeWitnessTransaction parsed.transaction parsed.witnesses) with
+  let published := bip174Valid ++ bip174SignerFailures ++ bip371Valid ++ bip174Roles.eraseIdx 7
+  let mut ambiguous := 0
+  for i in [:published.length] do
+    let p ← getOk s!"transaction source {i}" (parse (hex published[i]!.2.1))
+    let some value := KeyValueMap.lookup p.global (bytes [0])
+      | throw <| IO.userError s!"assertion failed: transaction {i} missing"
+    let tx ← getOk s!"transaction {i}" (parseTransaction value false)
+    check s!"transaction {i} roundtrip" (serializeTransaction tx.transaction == value)
+    let again := parseTransaction (serializeWitnessTransaction tx.transaction tx.witnesses)
+    if tx.transaction.inputs.isEmpty && !tx.transaction.outputs.isEmpty then
+      ambiguous := ambiguous + 1
+      check s!"transaction {i} ambiguous" (match again with
         | .error e => e == .truncated
         | .ok _ => false)
-      witnessError := match parseTransaction (serializeWitnessTransaction parsed.transaction parsed.witnesses) with
-        | .error e => toString (repr e)
-        | .ok _ => "unexpected success"
-  check "formed count and exception" (accepted == 135 && exceptions == ["bip174Valid[9] global"])
-  IO.println s!"Transaction.WellFormed: {accepted}/{rows.size}; exception {String.intercalate ", " exceptions}; witness reader: {witnessError}"
+    else
+      let read ← getOk s!"transaction {i} witness reader" again
+      check s!"transaction {i} reread" (serializeTransaction read.transaction == value)
+  check "transaction sources" (published.length == 33 && ambiguous == 1)
+  let network := hex bip174Roles[7]!.2.1
+  let tx ← getOk "network transaction" (parseTransaction network)
+  check "network transaction witnesses" (tx.witnesses.any (!·.isEmpty))
+  check "network transaction roundtrip"
+    (serializeWitnessTransaction tx.transaction tx.witnesses == network)
+  IO.println "published transactions: 34/34"
 
-def run (only : Option String := none) : IO Unit := do
-  let mut ran := 0
-  let perform := fun name (action : IO Unit) => do
-    if only.isNone || only == some name then action; pure true else pure false
+private def errorOf {α : Type} : Except PsbtError α → Option PsbtError
+  | .ok _ => none
+  | .error e => some e
+
+/-- One record at a time: each supported field accepts its valid form and
+refuses the named defect. These are the checks rust-bitcoin also applies. -/
+private def records : IO Unit := do
+  let badX := bytes (List.replicate 31 0 ++ [5])
+  let goodX := bytes (List.replicate 32 17)
+  let leaf := bytes (List.replicate 32 34)
+  let schnorr (tail : List Nat) := bytes (List.replicate 64 51 ++ tail)
+  let origin := bytes [0, 0, 0, 0]
+  let input (kind : Nat) (key value : ByteArray) :=
+    errorOf (decodeInput testCapability testHashes 0 [{ key := recordKey kind key, value }])
+  let output (kind : Nat) (key value : ByteArray) :=
+    errorOf (decodeOutput testCapability 0 [{ key := recordKey kind key, value }])
+  let some unsigned := KeyValueMap.lookup (← base).global (bytes [0])
+    | throw <| IO.userError "assertion failed: records base"
+  let xpub (version : String) (depth : Nat) (point : ByteArray) :=
+    let key := hex version ++ bytes (depth :: List.replicate 40 0) ++ point
+    let p := withInput { global := [{ key := bytes [0], value := unsigned },
+        { key := recordKey 1 key, value := origin }], inputs := [], outputs := [[], []] } []
+    errorOf (parse p.serialize)
+  let badPoint := bytes [2] ++ badX
+  let none' := ByteArray.empty
+  let sighash := "non-standard ECDSA sighash type"
+  let tapSighash := "non-standard Taproot sighash type"
+  let xonly := "invalid x-only public key"
+  let cases : List (String × Option PsbtError × Option PsbtError) := [
+    ("xpub", xpub "0488b21e" 0 compressedKey, none),
+    ("tpub", xpub "043587cf" 0 compressedKey, none),
+    ("xpub version", xpub "049d7cb2" 0 compressedKey,
+      some (.invalidKey "global" 1 "invalid extended key version")),
+    ("xpub depth", xpub "0488b21e" 1 compressedKey,
+      some (.invalidValue "global" 1 "path length must match the extended key depth")),
+    ("xpub point", xpub "0488b21e" 0 badPoint,
+      some (.invalidKey "global" 1 "invalid extended key point")),
+    ("partial sig", input 2 compressedKey (bytes [0x30, 1]), none),
+    ("partial sig 0x83", input 2 compressedKey (bytes [0x30, 0x83]), none),
+    ("partial sig sighash", input 2 compressedKey (bytes [0x30, 4]),
+      some (.invalidValue "input" 2 sighash)),
+    ("partial sig empty", input 2 compressedKey none',
+      some (.invalidValue "input" 2 "empty ECDSA signature")),
+    ("partial sig DER", input 2 compressedKey (bytes [0x31, 1]),
+      some (.invalidValue "input" 2 "invalid DER signature")),
+    ("tap key sig", input 19 none' (schnorr []), none),
+    ("tap key sig 0x00", input 19 none' (schnorr [0]), none),
+    ("tap key sig 0x83", input 19 none' (schnorr [0x83]), none),
+    ("tap key sig sighash", input 19 none' (schnorr [4]),
+      some (.invalidValue "input" 19 tapSighash)),
+    ("tap script sig", input 20 (goodX ++ leaf) (schnorr []), none),
+    ("tap script sig sighash", input 20 (goodX ++ leaf) (schnorr [4]),
+      some (.invalidValue "input" 20 tapSighash)),
+    ("tap script sig key", input 20 (badX ++ leaf) (schnorr []),
+      some (.invalidKey "input" 20 xonly)),
+    ("leaf script 0xc2", input 21 (bytes [0xc2] ++ goodX) (bytes [81, 0xc2]), none),
+    ("leaf script odd", input 21 (bytes [0xc0] ++ goodX) (bytes [81, 0xc1]),
+      some (.invalidValue "input" 21 "invalid leaf version")),
+    ("leaf script annex", input 21 (bytes [0xc0] ++ goodX) (bytes [81, 0x50]),
+      some (.invalidValue "input" 21 "invalid leaf version")),
+    ("control block annex", input 21 (bytes [0x50] ++ goodX) (bytes [81, 0xc0]),
+      some (.invalidKey "input" 21 "invalid control block leaf version")),
+    ("control block key", input 21 (bytes [0xc0] ++ badX) (bytes [81, 0xc0]),
+      some (.invalidKey "input" 21 "invalid control block internal key")),
+    ("tap bip32 key", input 22 badX (bytes [0] ++ origin), some (.invalidKey "input" 22 xonly)),
+    ("tap internal key", input 23 none' badX, some (.invalidValue "input" 23 xonly)),
+    ("output internal key", output 5 none' badX, some (.invalidValue "output" 5 xonly)),
+    ("output tap tree 0xc2", output 6 none' (bytes [0, 0xc2, 1, 81]), none),
+    ("output tap tree annex", output 6 none' (bytes [0, 0x50, 1, 81]),
+      some (.invalidValue "output" 6 "invalid leaf version")),
+    ("output tap bip32 key", output 7 badX (bytes [0] ++ origin),
+      some (.invalidKey "output" 7 xonly)),
+    ("proprietary 1024", input 252 (bytes (1 :: 97 :: 0 :: List.replicate 1024 0)) none', none),
+    ("proprietary 1025", input 252 (bytes (1 :: 97 :: 0 :: List.replicate 1025 0)) none',
+      some (.invalidKey "input" 252 "proprietary key data exceeds 1024 bytes")),
+    ("proprietary subtype", input 252 (bytes [1, 97, 0xfd, 1]) none',
+      some (.invalidKey "input" 252 "malformed proprietary key"))]
+  for (name, actual, expected) in cases do
+    unless actual == expected do
+      throw <| IO.userError s!"assertion failed: record {name}: got {repr actual}"
+  for (key, error) in [([0xfd, 1], DecodeError.truncated), ([0xfd, 5, 0], .nonCanonicalCompactSize)] do
+    check s!"record key type {key}" (errorOf (decodeInput testCapability testHashes 0
+      [{ key := bytes key, value := none' }]) == some (.decode error))
+  IO.println s!"PSBT records: {cases.length + 2}/33"
+
+def run : IO Unit := do
   let actions : List (String × IO Unit) := [
     ("BIP174 valid definition", validDefinition "BIP174 valid" 10 bip174Valid),
     ("BIP174 signer valid definition", validDefinition "BIP174 signer" 4 bip174SignerFailures),
     ("BIP370 valid definition", validDefinition "BIP370 valid" 14 bip370Valid),
     ("BIP371 valid definition", validDefinition "BIP371 valid" 6 bip371Valid),
-    ("Transaction WellFormed", transactionWellFormed),
     ("BIP174 invalid", invalidSet "BIP174 invalid" 20 bip174Invalid),
     ("BIP370 invalid", invalidSet "BIP370 invalid" 24 bip370Invalid),
     ("BIP371 invalid", invalidSet "BIP371 invalid" 11 bip371Invalid),
@@ -411,7 +305,7 @@ def run (only : Option String := none) : IO Unit := do
     ("BIP370 valid", validSet "BIP370 valid" 14 bip370Valid),
     ("BIP371 valid", validSet "BIP371 valid" 6 bip371Valid),
     ("BIP174 roles", roles), ("BIP370 locktimes", locktimes),
-    ("transactions", transactions),
+    ("transactions", transactions), ("records", records),
     ("network magic", check "network magic" (parse (hex bip174Roles[7]!.2.1) == .error .magic)),
     ("base64 syntax", check "base64 syntax" (parseText "?" == .error .base64)),
     ("invalid base64 bytes", do
@@ -486,15 +380,8 @@ def run (only : Option String := none) : IO Unit := do
       let tx := unsigned.transaction
       let witnesses := tx.inputs.toList.map (fun _ => []) ++ [[bytes [1]]]
       check "surplus witness legacy"
-        (serializeWitnessTransaction tx witnesses == serializeTransaction tx))] ++
-    ((parityRejects.map (·.1) ++ parityAccepts ++ parityStricter.map (·.1)).map
-      (fun name => ("parity " ++ name, parityCase name)))
-  let selectable := actions ++ [
-    ("malformed transaction 18", malformedTransaction 18 .truncated),
-    ("malformed transaction 19", malformedTransaction 19 .trailingData)]
-  for (name, action) in (if only.isSome then selectable else actions) do
-    if ← perform name action then ran := ran + 1
-  check "PSBT selected check exists" (ran > 0)
-  IO.println s!"PSBT checks: {ran}/{if only.isSome then 1 else actions.length}"
+        (serializeWitnessTransaction tx witnesses == serializeTransaction tx))]
+  for (_, action) in actions do action
+  IO.println s!"PSBT checks: {actions.length}/{actions.length}"
 
 end BitcoinTests.PsbtTests

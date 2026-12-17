@@ -86,7 +86,7 @@ def decodeLnurl (input : String) : Except Error String := do
     ("host", toJson value.host), ("base", toJson value.base), ("query", toJson value.query),
     ("query_params", Json.mkObj (value.queryParams.map fun (k, v) => (k, toJson v)))]).pretty
 
-private def jsonResult (value : Except String α) : Except Error α :=
+private def jsonResult {α : Type} (value : Except String α) : Except Error α :=
   value.mapError fun _ => .invalidInvoiceJson
 
 private def field (j : Json) (name : String) : Except Error Json :=
@@ -99,7 +99,7 @@ private def unsigned (j : Json) (bits : Nat) : Except Error Nat := do
   if n ≥ 2^bits then throw .invalidInvoiceJson
   return n
 
-private def optional (j : Json) (name : String) (parse : Json → Except Error α) :
+private def optional {α : Type} (j : Json) (name : String) (parse : Json → Except Error α) :
     Except Error (Option α) :=
   match j.getObjVal? name with
   | .error _ | .ok .null => pure none
@@ -117,7 +117,7 @@ private def pubkey (j : Json) : Except Error ByteArray := do
   let some key := Secp256k1.compressPubkey b | throw .badPublicKey
   return key
 
-private def list (j : Json) (parse : Json → Except Error α) : Except Error (List α) := do
+private def list {α : Type} (j : Json) (parse : Json → Except Error α) : Except Error (List α) := do
   let rows ← jsonResult j.getArr?
   rows.toList.mapM parse
 

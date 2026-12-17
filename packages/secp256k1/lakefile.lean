@@ -11,6 +11,8 @@ package secp256k1 where
   description := "libsecp256k1 bindings: pubkey parsing, ECDSA verify, recovery and signing"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
+  leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩,
+    ⟨`warningAsError, true⟩, ⟨`linter.extra, true⟩, ⟨`linter.extra.dupNamespace, false⟩]
 
 target secpShim (pkg) : FilePath := do
   let src ← inputFile (pkg.dir / "link_shim.c") true

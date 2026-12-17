@@ -71,9 +71,7 @@ copies exactly `LeanMiniscript/Psbt/Fixtures.lean` L8–70 and L95–178 into
 line. The route is lean-miniscript, but the vectors originate in bitcoin/bips
 at `927b6de9915c9262615a6399de51b200f81e5aa4`, under BSD-2-Clause; their notice
 is `Bitcoin/LICENSE-psbt-bips`. The secret-bearing intermediate fixture slice is
-excluded. `check-tx-psbt-copy.py` reconstructs all eight files from a separately
-fetched checkout and asserts exact equality after precisely these edits. It
-refuses a checkout with local changes.
+excluded.
 
 ### Transaction and PSBT proofs (Phase 4a, 3 of 3)
 
@@ -87,9 +85,6 @@ the statements that use validated parsing. No copied codec or field rule changes
 | `LeanMiniscript/Psbt/CodecProofs.lean` L73, L116, L147, L153 | Lean 4.35 reports deprecated `if_false` / `if_true`. | Replace the three `if_false` references by `ite_false` and the one `if_true` by `ite_true`. To send upstream. |
 | `LeanMiniscript/Psbt/ParseProofs.lean` L1–65 | The port's field decoder and validated parser take supplied operations. | Map imports and namespace to `Bitcoin.Psbt`; add implicit `cap : PubkeyCapability` and `hashes : PreimageHashes`, and thread them through each `decode` and `parse` call. Add the first-line MIT provenance comment. |
 
-`check-tx-psbt-copy.py` now reconstructs ten files, including both proof files,
-from a fresh checkout at `cb9bc5f2f80987ad18b696a9c660f90f4bc1b6bd`.
-Its `--write` mode creates absent destinations and checks existing ones.
 There are no additional Base64, error-constructor, or qualified SHA256 edits in
 these two proofs: they do not refer to those operations or match those errors.
 
@@ -97,10 +92,8 @@ these two proofs: they do not refer to those operations or match those errors.
 
 The source remains `febyeji/lean-miniscript` at
 `cb9bc5f2f80987ad18b696a9c660f90f4bc1b6bd`, `LeanMiniscript/Psbt/Fields.lean`
-L1–582, MIT. Only typed decoding changes. A pinned offline cyberkrill
-`onchain-decode-psbt` capture confirms each rejection on one-record edits of
-published BIP174/370/371 vectors. `check-tx-psbt-copy.py` reconstructs all edits
-as exact-count replacements, in addition to the earlier capability/hash edits.
+L1–582, MIT. Only typed decoding changes. The reference's
+`onchain-decode-psbt` refuses the same one-record edits.
 
 | Site | Problem | Fix and rust-bitcoin 0.32.8 reference |
 |---|---|---|
@@ -121,8 +114,6 @@ The changes above are candidates to send upstream.
 The same MIT `LeanMiniscript/Psbt/Fields.lean` slice now uses two additional
 supplied operations: x-only key parsing and strict DER signature parsing.
 The earlier field-parity row's deferred DER check is resolved here.
-`check-tx-psbt-copy.py` registers each change as an exact-count replacement,
-including the module comment's updated description of curve validation.
 
 | Site | Problem | Fix and source |
 |---|---|---|
@@ -133,8 +124,6 @@ including the module comment's updated description of curve validation.
 | `inputStep`, Taproot script-signature keys | Only length was checked. | Validate the first 32 bytes after the 64-byte check, before signature-value checks; rust-bitcoin 0.32.8 `src/psbt/serialize.rs:295-301`, `src/psbt/map/input.rs:331`; secp256k1 0.29.1 `src/key.rs:1162-1180`. |
 | `inputStep`, control blocks | Internal points were unchecked. | Validate bytes 1–32 after the existing size and both leaf-version checks; rust-bitcoin 0.32.8 `src/taproot/mod.rs:1105-1121`, `src/psbt/serialize.rs:310-313`; secp256k1 0.29.1 `src/key.rs:1162-1180`. |
 
-The pinned offline CLI capture confirms all nine new rejection vectors by
-their exact upstream error text, with the original 39 capture rows unchanged.
 Raw storage, serializers, framing, kept BIP rules and theorem statements stay
 unchanged. No proof repair was needed.
 

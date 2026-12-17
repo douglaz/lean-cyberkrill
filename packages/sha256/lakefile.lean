@@ -11,13 +11,10 @@ package sha256 where
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩,
-    ⟨`warningAsError, true⟩]
+    ⟨`warningAsError, true⟩, ⟨`linter.extra, true⟩, ⟨`linter.extra.dupNamespace, false⟩]
 
 @[default_target]
 lean_lib Sha256
-
-lean_lib Sha256TestSupport where
-  roots := #[`Sha256Tests.AxiomGate]
 
 @[test_driver]
 lean_exe Sha256Tests

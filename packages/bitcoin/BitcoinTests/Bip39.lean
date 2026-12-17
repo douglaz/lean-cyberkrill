@@ -164,20 +164,8 @@ def badEntropyLength : IO Unit := do
     check s!"bip39 bad-entropy-length case {i} rejected" (entropyToMnemonic cases[i]! == .error .badEntropyLength)
   IO.println "bip39 bad-entropy-length: 5/5"
 
-def run (selection : Option String := none) : IO Unit := do
-  match selection with
-  | none =>
-    wordlistFile; english; derived 20 15; derived 28 21; badChecksum
-    unknownWord; checkOrder; badWordCount; badEntropyLength
-  | some "wordlist" => wordlistFile
-  | some "english" => english
-  | some "derived-15" => derived 20 15
-  | some "derived-21" => derived 28 21
-  | some "bad-checksum" => badChecksum
-  | some "unknown-word" => unknownWord
-  | some "check-order" => checkOrder
-  | some "bad-word-count" => badWordCount
-  | some "bad-entropy-length" => badEntropyLength
-  | some _ => throw <| IO.userError "unknown bip39 test selection"
+def run : IO Unit := do
+  wordlistFile; english; derived 20 15; derived 28 21; badChecksum
+  unknownWord; checkOrder; badWordCount; badEntropyLength
 
 end BitcoinTests.Bip39Tests

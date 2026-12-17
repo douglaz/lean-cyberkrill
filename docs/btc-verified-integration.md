@@ -293,8 +293,8 @@ claim holds as written; anything else is a correction or an addition the plan re
       save the input and both observations, and reproduce only with injection enabled.
     - **CI.** CI fails on any observed disagreement.
 
-    That harness is C. This repository allows C only in `secp256k1` and `http-curl` (plan §1), so
-    Phase 11 keeps the method but uses a C-free, recorded Core oracle (plan §7 question 4).
+    Phase 11 applies the method by querying a throwaway regtest Core node and keeps the
+    suite itself in Lean (plan §7 question 4).
 - **N21. Core oracle facts** (from Core @ `fc6923c`), used by plan §7:
     - `decoderawtransaction <hex> true` tries only the witness-aware deserializer, and `false` only
       the non-witness one. Each must consume the whole input. With the argument omitted, a heuristic
@@ -334,10 +334,7 @@ Plan §7 holds the decisions. The owner answered all four of its questions on 20
   oracle, with the no-`sorry` check, the axiom gate and the 11b suite. Every other package stays in
   `nix flake check`, AGENTS.md names the exception, and "CI green" means both jobs pass. The job
   lands with the Phase 11 work.
-- **2026-10-23, Core oracle (§7 question 4): recorded answers.** Two independent technical reviews
-  came first, and both picked this option. A committed script runs a throwaway regtest node,
-  using the §6 #4 machinery, and records Core's `decoderawtransaction` answers on both paths for
-  the regression set and a fixed, bounded campaign. CI replays them, with no live node, no C and
-  no Core build. Core 31.1 from nixpkgs is the baseline (N21), the case over `MAX_SIZE` goes
-  through `bitcoin-tx` on stdin, the recording stays within a few MB, and a digest check forces a
-  re-record.
+- **December 2026, Core oracle (§7 question 4): throwaway regtest.** The suite asks Core 31.1
+  from nixpkgs directly during the run. It calls `decoderawtransaction` on both paths for the
+  regression set and a fixed, bounded campaign. The case over `MAX_SIZE` goes through
+  `bitcoin-tx` on stdin. The regression inputs are committed and CI compares fresh answers.

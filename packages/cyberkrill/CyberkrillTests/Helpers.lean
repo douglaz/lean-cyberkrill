@@ -6,31 +6,26 @@ import CyberkrillTests.Support
 namespace CyberkrillTests
 open Cyberkrill
 
-def helpers (only : String) : IO Unit := do
-  selected only "version" do
-    counted "package version" 1 1
+def helpers : IO Unit := do
+  do -- version
     let (status, out, err) ← runCase productionServices ["version"]
     let j ← getOk "version JSON" (Lean.Json.parse out)
     check "version package constant" (status == 0 && err.isEmpty &&
       j == Lean.Json.mkObj [("version", .str version)])
-  selected only "whole-round" do
-    counted "whole half-up" 2 2
+  do -- whole-round
     for (input, expected) in [(1500, 2000), (1499, 1000)] do
       check "wholeSat half-up" ((wholeSat ⟨input⟩).toOption.map (·.msat) == some expected)
-  selected only "whole-tiny" do
-    counted "whole tiny" 2 2
+  do -- whole-tiny
     check "wholeSat tiny" (match wholeSat ⟨499⟩ with | .error .lessThanOneSat => true | _ => false)
     check "wholeSat zero" ((wholeSat ⟨0⟩).toOption.map (·.msat) == some 0)
-  selected only "floor-tiny" do
-    counted "floor tiny" 3 3
+  do -- floor-tiny
     check "floorSat tiny" (match floorSat ⟨999⟩ with | .error .lessThanOneSat => true | _ => false)
     check "floorSat zero" ((floorSat ⟨0⟩).toOption.map (·.msat) == some 0)
     check "floorSat value" ((floorSat ⟨1999⟩).toOption.map (·.msat) == some 1000)
-  selected only "whole-exact" do
-    counted "whole exact" 2 2
+  do -- whole-exact
     check "exact wholeSat rejects" (match exactWholeSat ⟨1500⟩ with | .error .wholeSatRequired => true | _ => false)
     check "exact wholeSat accepts" ((exactWholeSat ⟨2000⟩).toOption.map (·.msat) == some 2000)
-  selected only "fee" do
+  do -- fee
     let unitless := ["15", "0", "+15", "-0", "+0.5", ".5", " 15 "]
     counted "unitless fee" unitless.length 7
     for input in unitless do
@@ -49,11 +44,9 @@ def helpers (only : String) : IO Unit := do
     counted "explicit fee" valid.length 6
     for (input, expected) in valid do
       check "fee exact value" ((parseFee input).toOption.map (·.msat) == some expected)
-    counted "invalid explicit fee" 3 3
     for input in ["0.0001sat", "1e3btc", "-1sat"] do
       check "fee amount validity" (parseFee input |>.toOption.isNone)
-  selected only "entropy-source" do
-    counted "production entropy" 1 1
+  do -- entropy-source
     let random ← productionServices.entropy 32
     check "entropy production length" (random.size == 32)
 end CyberkrillTests

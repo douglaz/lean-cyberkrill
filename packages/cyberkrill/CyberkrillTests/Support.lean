@@ -37,6 +37,4 @@ def runCase (services : Services) (args : List String) : IO (UInt32 × String ×
     stdout := fun s => out.modify (· ++ s), stderr := fun s => err.modify (· ++ s) } args
   return (code, ← out.get, ← err.get)
 
-def selected (only name : String) (action : IO Unit) : IO Unit :=
-  if only == "all" || only == name then action else pure ()
 end CyberkrillTests

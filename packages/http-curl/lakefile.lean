@@ -11,6 +11,8 @@ package «http-curl» where
   description := "HTTP(S) client over libcurl"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
+  leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩,
+    ⟨`warningAsError, true⟩, ⟨`linter.extra, true⟩, ⟨`linter.extra.dupNamespace, false⟩]
 
 target curlShim (pkg) : FilePath := do
   let src ← inputFile (pkg.dir / "link_shim.c") true

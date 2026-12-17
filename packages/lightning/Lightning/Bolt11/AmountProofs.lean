@@ -254,7 +254,6 @@ theorem parseHrp_spelling (currency : Currency) (n : UInt64) (m : Option Multipl
   | none =>
     simp [suffix, Currency.text, decimal_not_empty, read, rawBound,
       Pure.pure, Except.pure, Bind.bind, Except.bind, UInt64.ofNat_toNat]
-      <;> simp_all
   | some m =>
     cases m <;>
       simp [suffix, Currency.text, Multiplier.text, Multiplier.factor, decimal_not_empty,
@@ -300,17 +299,5 @@ theorem hrpFromMsat_roundTrip (currency : Currency) (a : Bitcoin.Amount)
       · contradiction
   obtain ⟨text, written, parsed⟩ := parseHrp_encodeHrp hrp repr
   exact ⟨hrp, text, built, written, parsed, amount⟩
-
-#print axioms parseHrp_encodeHrp
-#print axioms parseHrp_spelling
-#print axioms hrpFromMsat_roundTrip
-#print axioms encodeHrp_properties
-#print axioms checkPrecision_rejects
-#print axioms checkPrecision_accepts
-#print axioms checkPrecision_unavailable
-#print axioms hrpFromMsat_exact
-#print axioms hrpFromMsat_overflow
-#print axioms hrp_amount_canonical
-#print axioms hrp_amount_absent
 
 end Lightning.Bolt11

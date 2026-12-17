@@ -11,7 +11,7 @@ package bitcoin where
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩,
-    ⟨`warningAsError, true⟩]
+    ⟨`warningAsError, true⟩, ⟨`linter.extra, true⟩, ⟨`linter.extra.dupNamespace, false⟩]
 
 require sha256 from ".." / "sha256"
 
@@ -19,8 +19,8 @@ require sha256 from ".." / "sha256"
 lean_lib Bitcoin
 
 lean_lib BitcoinTestSupport where
-  roots := #[`BitcoinTests.AxiomGate, `BitcoinTests.Psbt, `BitcoinTests.Ripemd160, `BitcoinTests.Bip39,
-    `BitcoinTests.TransactionChecks, `BitcoinTests.Slip132, `BitcoinTests.Fee]
+  roots := #[`BitcoinTests.Psbt, `BitcoinTests.Ripemd160, `BitcoinTests.Bip39,
+    `BitcoinTests.PsbtVectors, `BitcoinTests.Slip132, `BitcoinTests.Fee]
 
 @[test_driver]
 lean_exe BitcoinTests

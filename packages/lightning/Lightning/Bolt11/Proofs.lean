@@ -215,19 +215,4 @@ theorem invoice_checksumSound (cap : Curve) (s : String) (inv : Invoice)
     Bitcoin.Bech32.decode_sound _ _ _ _ _ parsed
   exact ⟨hrp, data, chk, parsed, length, reconstruction, verified⟩
 
-#print axioms signingHash_spec
-#print axioms decode_trace
-#print axioms decode_signingHash_spec
-#print axioms decode_signature_check_spec
-#print axioms encode_signingHash_spec
-#print axioms sign_signingHash_spec
-#print axioms invoice_bech32_roundTrip
-#print axioms invoice_checksumSound
-
-#print axioms lower_idempotent
-#print axioms encodeData_hrp
-#print axioms encodeHrp_lower
-#print axioms signature_symbols_length
-#print axioms writer_specHash
-
 end Lightning.Bolt11

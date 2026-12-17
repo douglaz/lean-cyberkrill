@@ -10,7 +10,7 @@ open Lean
 private def check (name : String) (ok : Bool) : IO Unit :=
   unless ok do throw <| IO.userError s!"assertion failed: {name}"
 
-private def fromExcept (value : Except String α) : IO α :=
+private def fromExcept {α : Type} (value : Except String α) : IO α :=
   match value with
   | .ok x => pure x
   | .error e => throw <| IO.userError e

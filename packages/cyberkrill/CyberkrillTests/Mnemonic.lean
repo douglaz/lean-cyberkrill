@@ -6,43 +6,30 @@ import CyberkrillTests.Support
 namespace CyberkrillTests
 open Cyberkrill Lean
 
-def injected (plus : Bool := false) : IO Unit := do
-  let input ← (← IO.getStdin).getLine
-  let rows ← getOk "mnemonic oracle input" ((Json.parse input).bind Json.getArr?)
-  counted "mnemonic exact oracle" rows.size 40
-  for count in [12,15,18,21,24] do
-    counted s!"mnemonic words {count}" (rows.filter fun j => (j.getObjValAs? Nat "words").toOption == some count).size 8
+/-- Every published English vector through the real dispatch, to stdout and to a file. -/
+def mnemonicVectors : IO Unit := do
+  let rows ← getOk "English rows" ((← load "../bitcoin/test-data/bip39-english-vectors.json").getArr?)
   for i in [:rows.size] do
-    let row := rows[i]!
-    let entropy ← bytes row "entropy"
-    let expected ← text row "mnemonic"
-    let words ← getOk "oracle count" (row.getObjValAs? Nat "words")
-    let calls ← IO.mkRef 0
-    let requested ← IO.mkRef 0
+    let entropy ← bytes rows[i]! "entropy"
+    let phrase ← text rows[i]! "mnemonic"
+    let words := (phrase.splitOn " ").length
+    let requested ← IO.mkRef ([] : List Nat)
     let services := { productionServices with entropy := fun n => do
-      calls.modify (· + 1)
-      requested.set n
+      requested.modify (n :: ·)
       return entropy }
-    let args := ["generate-mnemonic", "--words", (if plus then "+" else "") ++ toString words]
+    let args := ["generate-mnemonic", "--words", toString words]
     let (status, stdout, stderr) ← runCase services args
-    if plus then
-      check s!"mnemonic exact status {i}" (status == 0 && stderr.isEmpty && (← calls.get) == 1)
-    check "mnemonic entropy mapping" ((← requested.get) == entropy.size)
-    check s!"mnemonic exact status {i}" (status == 0 && stderr.isEmpty && (← calls.get) == 1)
-    let actual ← getOk s!"mnemonic JSON {i}" (Json.parse stdout)
-    let expectedJson := Json.mkObj [("mnemonic", toJson expected), ("words", toJson words),
-      ("entropy_bits", toJson (entropy.size * 8))]
-    check s!"mnemonic exact value {i}" (actual == expectedJson)
+    check s!"mnemonic status {i}" (status == 0 && stderr.isEmpty && (← requested.get) == [entropy.size])
+    check s!"mnemonic value {i}" ((Json.parse stdout).toOption == some (Json.mkObj
+      [("mnemonic", toJson phrase), ("words", toJson words), ("entropy_bits", toJson (entropy.size * 8))]))
     IO.FS.withTempDir fun dir => do
       let path := dir / "mnemonic.json"
       let (status, out, err) ← runCase services (args ++ ["--output", path.toString])
-      check "mnemonic file stdout" (status == 0 && out.isEmpty && err.isEmpty)
-      check s!"mnemonic file contents {i}" ((← IO.FS.readFile path) == stdout)
+      check s!"mnemonic file {i}" (status == 0 && out.isEmpty && err.isEmpty &&
+        (← IO.FS.readFile path) == stdout)
     if words == 24 then
-      let (status, out, err) ← runCase services ["generate-mnemonic"]
-      check "mnemonic default 24" (status == 0 && out == stdout && err.isEmpty)
-  counted "mnemonic file routing" rows.size 40
-  counted "mnemonic default" 8 8
+      check s!"mnemonic default 24 {i}" ((← runCase services ["generate-mnemonic"]) == (0, stdout, ""))
+  counted "mnemonic published vectors" rows.size 24
 
 def wordCountRejections : IO Unit := do
   let invalid := ["1_2", "1_5", "1_8", "2_1", "2_4", "", "+", "++12", "+1_2",

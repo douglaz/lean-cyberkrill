@@ -8,3 +8,5 @@ import Lightning.Bolt11.Proofs
 import Lightning.Lnurl.Codec
 import Lightning.Lnurl.Models
 import Lightning.Lnurl.Proofs
+import Lightning.ProofPin
+import Lightning.Vectors

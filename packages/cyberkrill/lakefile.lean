@@ -10,6 +10,8 @@ package cyberkrill where
   description := "cyberkrill command-line tool"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
+  leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩,
+    ⟨`warningAsError, true⟩, ⟨`linter.extra, true⟩, ⟨`linter.extra.dupNamespace, false⟩]
 
 require sha256 from ".." / "sha256"
 require secp256k1 from ".." / "secp256k1"

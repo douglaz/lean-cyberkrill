@@ -3,7 +3,6 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Sha256
-import Sha256Tests.AxiomGate
 
 private def check (name : String) (ok : Bool) : IO Unit :=
   unless ok do throw <| IO.userError s!"assertion failed: {name}"
@@ -84,7 +83,8 @@ private def runSet (name : String) (expected : Nat) (cases : Array VectorCase)
 
 private def fipsCases : IO (Array VectorCase) := do
   -- NIST SHA256.pdf: one- and two-block samples; FIPS 180-2 Appendix B.3.
-  -- Published URLs for these expected digests are listed in README's Phase 2 section.
+  -- https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/SHA256.pdf
+  -- https://csrc.nist.gov/files/pubs/fips/180-2/final/docs/fips180-2.pdf
   return #[
     ⟨"abc", "abc".toUTF8,
       ← hex "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"⟩,
@@ -105,7 +105,6 @@ private def genesisCases : IO (Array VectorCase) := do
   return #[⟨"genesis", header, displayed.data.toList.reverse.toByteArray⟩]
 
 def main : IO Unit := do
-  IO.println s!"SHA-256 axiom gate: {Sha256Tests.auditedTheoremCount} library theorems; 10 named; 0 offenders"
   let fips ← runSet "FIPS examples" 3 (← fipsCases) Sha256.hash
   let short ← runSet "CAVP ShortMsg" 65
     (← parseRsp (← IO.FS.readFile "testdata/SHA256ShortMsg.rsp")) Sha256.hash

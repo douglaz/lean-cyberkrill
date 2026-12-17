@@ -29,7 +29,7 @@ input bytes, that is, the function FIPS 180-4 defines.
 **Trust base**: the FIPS 180-4 transcription in `Sha256.Spec`, whose fidelity
 to the published standard is a named human step
 (`test/contracts/sha256.contract.md`, C2); the Lean v4.35.0 kernel; and the
-allowlist audit in `Sha256Tests.AxiomGate`. No security
+axiom check in `scripts/check-proof-bar.sh`. No security
 property of any kind is claimed. -/
 def sha256 (msg : ByteArray) : Digest 32 := ⟨Fast.sha256 msg, Fast.size_sha256 msg⟩
 

@@ -41,7 +41,7 @@ def render (invite : Invite) : String :=
       Json.mkObj [("peer_id", toJson g.peerId.toNat), ("url", toJson g.url)])),
     ("api_secret", toJson invite.apiSecret)]).pretty
 
-private def jsonResult (value : Except String α) : Except Error α :=
+private def jsonResult {α : Type} (value : Except String α) : Except Error α :=
   value.mapError fun _ => .offline "invalidInviteJson"
 
 private def parseJson (input : String) : Except Error Invite := do

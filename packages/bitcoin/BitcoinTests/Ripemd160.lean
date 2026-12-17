@@ -44,11 +44,6 @@ def bip173 : IO Unit := do
     check "HASH160 BIP173 digest" (Bitcoin.hash160 publicKey == script.extract 2 22)
   IO.println s!"HASH160 BIP173: {cases.length}/1"
 
-def run (selection : Option String := none) : IO Unit := do
-  match selection with
-  | none => vectors; bip173
-  | some "vectors" => vectors
-  | some "bip173" => bip173
-  | some _ => throw <| IO.userError "unknown hash test selection"
+def run : IO Unit := do vectors; bip173
 
 end BitcoinTests.Ripemd160Tests

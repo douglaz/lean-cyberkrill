@@ -28,7 +28,4 @@ theorem bech32_checksumSound (s : String) (data : List Bitcoin.Bech32.Symbol)
       Bitcoin.Bech32.verifyChecksum v "lnurl" (data ++ chk) = true :=
   Bitcoin.Bech32.decode_sound 1023 s "lnurl" data v success
 
-#print axioms bech32_roundTrip
-#print axioms bech32_checksumSound
-
 end Lightning.Lnurl

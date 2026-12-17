@@ -108,7 +108,7 @@ def parseOutputs (s : String) : Except Error (Array (String × Amount)) := do
     | .inr _ => throw .fiatNotSupported
   return collapseOutputs outputs
 
-private def rpc (action : IO (Except CoreRpc.Error α)) : IO (Except Error α) := do
+private def rpc {α : Type} (action : IO (Except CoreRpc.Error α)) : IO (Except Error α) := do
   return (← action).mapError (fun e => .onchain e.message)
 
 def expand (client : CoreRpc.Client) (inputs : Array String) : IO (Except Error (Array CoreRpc.Input)) := do
