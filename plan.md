@@ -94,7 +94,8 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
 - **Local weight and fee estimation.** `onchain-create-psbt` and `onchain-move-utxos` compute fees
   locally. The estimate assumes every input is `P2WPKH_MAX` and every output script is 22 bytes
   (`bitcoin_rpc.rs:982-993`), rounded up to vbytes as in `calculate_fee_with_feerate` (`:997`). Port it
-  exactly. `move_utxos` selects inputs locally, largest first, when `--max-amount` is set (`:1329-1345`).
+  exactly. The fee itself is the exact product of vbytes and rate, rounded half up to a whole satoshi;
+  cyberkrill's binary64 product can be one satoshi lower (README, "Differences from the Reference"). `move_utxos` selects inputs locally, largest first, when `--max-amount` is set (`:1329-1345`).
   Only `onchain-create-funded-psbt` leaves coin selection to Core. The port keeps that selection, but its
   single output is the full selected total minus the fee, with no clamp to `--max-amount`. cyberkrill's
   Core path clamps the total (`:1354`) and so pays any excess to the miner (`:1390`, `:1401`); its BDK

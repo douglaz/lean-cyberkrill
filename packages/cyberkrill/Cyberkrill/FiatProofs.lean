@@ -273,6 +273,8 @@ theorem convertFiat_zero_fiat (fiat : FiatAmount) (price : Exact) (prec : FiatCo
 open scoped Bitcoin.DecideExcept
 
 example : (Exact.mk 5 2).round = 3 ∧ (Exact.mk 7 3).round = 2 := by decide
+/-- Without a denominator the bounds of `round_spec` fail, so `convertFiat` refuses one first. -/
+example : (Exact.mk 1 0).round = 0 := by decide
 example : (Exact.mk 1 2).lt ⟨2, 3⟩ = true ∧ (Exact.mk 2 3).lt ⟨1, 2⟩ = false := by decide
 
 private def usd (numerator denominator : Nat) : FiatAmount := ⟨⟨numerator, denominator⟩, "USD"⟩
