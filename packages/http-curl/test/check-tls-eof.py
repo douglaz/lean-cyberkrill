@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 # Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
-"""Hold a TLS handshake open while closing the replay server's launcher pipe."""
+"""Hold a TLS handshake open while closing the endpoint's launcher pipe."""
 from pathlib import Path
 import socket
 import subprocess
@@ -10,11 +10,10 @@ import time
 
 
 def main():
-    directory = Path(sys.argv[1])  # Private TLS artifacts owned by withStub.
+    directory = Path(sys.argv[1])  # Private TLS artifacts owned by withEndpoint.
     child = subprocess.Popen(
         ["python3", "-I", "../http-curl/test/responder.py", "--tls",
-         "--cert", str(directory / "ca.crt"), "--key", str(directory / "server.key"),
-         "--log", str(directory / "requests.jsonl"), "../http-curl/test/example.json"],
+         "--cert", str(directory / "ca.crt"), "--key", str(directory / "server.key")],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE)  # Inherit stderr.
     try:
         ready = child.stdout.readline().decode().split()
