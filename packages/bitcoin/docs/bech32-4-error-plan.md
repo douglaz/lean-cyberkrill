@@ -467,12 +467,6 @@ successful file has the profiler records and an allowed axiom report.
 An event sweep over start/end timestamps found a maximum of **4**
 simultaneous Lean processes. No other heavy check was started alongside it.
 
-The [per-chunk TSV](bech32-4-error-chunks.tsv) contains each index, relative
-filename, unit count, first and last tuple, start and end seconds relative
-to runner startup, wall seconds, exit, chunk kernel seconds, cumulative
-kernel seconds, axiom report and acceptance result. Runner-relative times
-exclude environment startup; the total scope wall includes it.
-
 | Measured quantity | Seconds |
 |---|---:|
 | Sum of per-chunk walls | 4762.876375 |
@@ -486,32 +480,6 @@ Kernel sums use the profiler's printed, rounded values. The wall sum counts
 concurrent files separately and is not the total four-way wall. No projection
 from representative slices or assumed per-file overhead enters the verdict.
 The remaining proof costs are unmeasured and excluded.
-
-The aggregate table and concurrency count can be recomputed from the TSV
-with this command (exit **0**):
-
-```bash
-python3 - "$REPO/packages/bitcoin/docs/bech32-4-error-chunks.tsv" <<'PY'
-import csv, sys
-with open(sys.argv[1]) as stream:
-    rows = list(csv.DictReader(stream, delimiter='\t'))
-assert len(rows) == 220 and sum(int(r['units']) for r in rows) == 109736
-assert all(r['exit'] == '0' and r['valid'] == 'True' for r in rows)
-for field in ['wall_s', 'chunk_kernel_s', 'cumulative_kernel_s']:
-    print(f"{field}: {sum(float(r[field]) for r in rows):.6f}")
-for label, choose in [('fastest', min), ('slowest', max)]:
-    row = choose(rows, key=lambda r: float(r['wall_s']))
-    print(f"{label}: {row['file']} {row['wall_s']}s")
-events = sorted([(float(r['start_s']), 1) for r in rows] +
-                [(float(r['end_s']), -1) for r in rows])
-active = peak = 0
-for _, delta in events:
-    active += delta
-    peak = max(peak, active)
-assert active == 0 and peak <= 4
-print(f"maximum simultaneous Lean processes: {peak}")
-PY
-```
 
 ## Rerunnable scratch sources and commands
 
@@ -832,68 +800,3 @@ journalctl --user -u "$unit.scope" --no-pager -o cat
 Use fresh unit names for any single-file repetition. Every Lean experiment
 except the complete four-way measurement above had its own 8 GiB scope.
 The full check was not sent through the sandbox or repeated.
-
-## Library and mutation evidence
-
-The following records describe the checksum residue lemma and its mutation
-checks. The library files are unchanged, so these mutation commands were not
-repeated.
-
-The lemma's profile command, from `packages/bitcoin`, was
-`nix develop -c lake env lean -Dprofiler=true Bitcoin/Bech32Detection.lean`:
-exit **0**, cumulative kernel checking **0.312 ms**.
-
-The named theorem has this output:
-
-```text
-'Bitcoin.Bech32.verifyChecksum_residue_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
-Bitcoin axiom gate: 503 library theorems; 43 named; 0 offenders
-```
-
-The new allowlist entry was tested by temporarily declaring
-`Bitcoin.Bech32.residue_eq_test` with exactly the theorem's arguments and result,
-then replacing only the proof with `exact residue_eq_test v hrp d d' valid valid'`.
-`nix develop -c lake test` exited **1** at the gate:
-
-```text
-BitcoinTests/AxiomGate.lean:67:0: Bitcoin axiom gate: Bitcoin.Bech32.verifyChecksum_residue_eq reaches disallowed axiom Bitcoin.Bech32.residue_eq_test
-```
-
-The axiom and temporary proof were removed; the same command exited **0**.
-The theorem kept its name throughout, so this failure exercised the allowlist
-rather than name resolution. No existing definition or theorem statement was
-mutated by this test.
-
-The four foreground commands below, from `$REPO/packages/bitcoin`, all
-exited **0**, in this order. Each final restored `lake test` exited **0**:
-
-| Command | Detected | Wall seconds |
-|---|---:|---:|
-| `nix develop -c python3 -I check-mutations.py` | 6/6 | 51.009 |
-| `nix develop -c python3 -I check-base58-mutations.py` | 6/6 | 51.852 |
-| `nix develop -c python3 -I check-bech32-mutations.py` | 18/18 | 218.586 |
-| `nix develop -c python3 -I check-address-mutations.py` | 20/20 | 153.553 |
-
-The only runner source edits are the pinned `42 named; 0 offenders` to
-`43 named; 0 offenders` literals in the bech32 and address scripts. Mutation
-targets, replacement strings, theorem names and expected assertions are
-unchanged. The new lemma still checks under the generator, variant-constant,
-charset, HRP and decoder runtime mutations, so their recorded assertions
-remain the detection point after a passing gate.
-
-Only one regenerated record moved: `test-data/mutations.json`, label `axiom`,
-`BitcoinTests/AxiomGate.lean:66:0` to **67:0**. Its axiom name, diagnostic text,
-exit and detection kind are identical. All other records in all four JSON
-files are unchanged, including the three complete other files.
-
-## Validation and cleanup
-
-README's Phase 3b section records the final package build/test, sandbox check,
-default build, final derivation log, six library hashes, unchanged-library
-comparison, hygiene checks and cleanup commands with their observed exits.
-The derivation is evaluated after the last edit to this document and the TSV,
-because `packages/` belongs to the flake source set. README is outside that set.
-
-No reference clone, Mathlib source, package or flake input was added.
-The scratch sources above preserve the experiment; chunk files are not
-committed. Gate wrappers remove their own private files by exact path.

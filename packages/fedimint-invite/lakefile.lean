@@ -21,6 +21,3 @@ lean_lib FedimintInviteTestSupport where
 
 @[test_driver]
 lean_exe FedimintInviteTests
-
-lean_exe inviteRuntime where
-  root := `RuntimeMain

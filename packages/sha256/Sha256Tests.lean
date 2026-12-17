@@ -84,7 +84,8 @@ private def runSet (name : String) (expected : Nat) (cases : Array VectorCase)
 
 private def fipsCases : IO (Array VectorCase) := do
   -- NIST SHA256.pdf: one- and two-block samples; FIPS 180-2 Appendix B.3.
-  -- Published URLs for these expected digests are listed in README's Phase 2 section.
+  -- https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/SHA256.pdf
+  -- https://csrc.nist.gov/files/pubs/fips/180-2/final/docs/fips180-2.pdf
   return #[
     ⟨"abc", "abc".toUTF8,
       ← hex "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"⟩,

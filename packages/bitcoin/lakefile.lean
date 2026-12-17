@@ -20,7 +20,7 @@ lean_lib Bitcoin
 
 lean_lib BitcoinTestSupport where
   roots := #[`BitcoinTests.AxiomGate, `BitcoinTests.Psbt, `BitcoinTests.Ripemd160, `BitcoinTests.Bip39,
-    `BitcoinTests.TransactionChecks, `BitcoinTests.Slip132, `BitcoinTests.Fee]
+    `BitcoinTests.PsbtVectors, `BitcoinTests.Slip132, `BitcoinTests.Fee]
 
 @[test_driver]
 lean_exe BitcoinTests

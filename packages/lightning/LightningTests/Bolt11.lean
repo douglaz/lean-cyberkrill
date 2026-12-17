@@ -91,9 +91,6 @@ private def expectedError (row : Lean.Json) : IO Error := do
   | "impreciseAmount" => return .impreciseAmount
   | other => throw (IO.userError s!"unknown fixture error {other}")
 
-private def selected (selector : Option String) (set name : String) : Bool :=
-  selector.isNone || selector == some set || selector == some (set ++ ":" ++ name)
-
 private def decoded (cap : Curve) (row : Lean.Json) (label : String) : IO Invoice := do
   getOk label (decode cap (← text row "invoice"))
 
@@ -343,15 +340,9 @@ private def amountBoundaries : IO Unit := do
       (checkPrecision unavailable).isOk && (parseHrp "lnbc20000000").toOption == some unavailable)]
 
 private def rawCounterexample (cap : Curve) : IO Unit := do
-  let raw : Field := .raw 1 (List.replicate 52 0)
-  let expected : List Field := [.paymentHash ⟨Array.replicate 32 0⟩]
-  let cases := #[raw]
-  check "KeptRaw counterexample loaded count" (cases.size == 1)
-  let mut executed := 0
-  for field in cases do
-    check "KeptRaw typed zero payment hash" ((decodeFields cap (encodeFields [field])).toOption == some expected)
-    executed := executed + 1
-  check "KeptRaw counterexample executed count" (executed == 1)
+  check "KeptRaw typed zero payment hash"
+    ((decodeFields cap (encodeFields [.raw 1 (List.replicate 52 0)])).toOption ==
+      some [.paymentHash ⟨Array.replicate 32 0⟩])
   IO.println "KeptRaw counterexample: 1/1"
 
 private def layers (cap : Curve) (json : Lean.Json) : IO Unit := do
@@ -402,17 +393,14 @@ private def layers (cap : Curve) (json : Lean.Json) : IO Unit := do
     check "signature bounds" (match decode cap invoice with | .error .malformedSignature => true | _ => false)
   IO.println "signature bounds: 3/3"
 
-def run (selector : Option String := none) : IO Unit := do
+def run : IO Unit := do
   let json ← getOk "fixture JSON" (Lean.Json.parse (← IO.FS.readFile "test-data/bolt11.json"))
   let cap ← capability json
   for (set, count) in [("valid",16), ("invalid",15), ("nfields",2), ("negative",20),
       ("positive",4), ("outside",3), ("small",3)] do
     let cases ← rows json set count
-    let mut executed := 0
     for row in cases do
       let name ← text row "name"
-      if !selected selector set name then continue
-      executed := executed + 1
       let label := s!"{set} {name}"
       if set == "valid" || set == "positive" || name == "n-low" then
         let inv ← accepted cap row label
@@ -441,34 +429,32 @@ def run (selector : Option String := none) : IO Unit := do
           check "nfields high passes preceding checks" ((checkFieldCounts fs).isOk &&
             (checkFeatures parts).isOk && validSignature (← hexField row "signature"))
         rejected cap row label
-    if executed > 0 then IO.println s!"{set}: {executed}/{count}"
-  if selector.isNone || selector == some "reencode" then
-    let cases := (← rows json "valid" 16) |>.push (← find json "invalid" 15 "L814")
-    check "re-encoding count" (cases.size == 17)
-    for row in cases do
-      let name ← text row "name"
-      let inv ← decoded cap row s!"reencode {name} decode"
-      check s!"reencode {name}" ((encode inv).toOption == some (Bitcoin.Bech32.lower (← text row "invoice")))
-    IO.println "re-encodings: 17/17"
-    let stale := #["amount-leading-zero", "n-amount-leading-zero"]
-    check "re-encoding refusal count" (stale.size == 2)
-    for name in stale do
-      let inv ← decoded cap (← find json "positive" 4 name) s!"reencode {name} decode"
-      check s!"reencode {name} refused"
-        (match encode inv with | .error .signingHashMismatch => true | _ => false)
-    IO.println "re-encoding refusals: 2/2"
-  if selector.isNone || selector == some "sign" then
-    let row ← find json "nfields" 2 "n-low"
-    let inv ← decoded cap row "sign decode"
-    check "encoder signing path" ((sign cap inv.toParts).toOption == some (← text row "invoice"))
-    IO.println "encoder signing path: 1/1"
-    check "signing hash cross-check" (inv.signingHash == (← hexField row "hash"))
-    IO.println "signing hash cross-check: 1/1"
-  if selector.isNone || selector == some "literals" then literals cap json
-  if selector.isNone || selector == some "limits" then limits cap json
-  if selector.isNone || selector == some "layers" then layers cap json
-  if selector.isNone || selector == some "spec-hashes" then specHashes cap json
-  if selector.isNone || selector == some "amount-boundaries" then amountBoundaries
-  if selector.isNone || selector == some "raw-counterexample" then rawCounterexample cap
+    IO.println s!"{set}: {count}/{count}"
+  let cases := (← rows json "valid" 16) |>.push (← find json "invalid" 15 "L814")
+  check "re-encoding count" (cases.size == 17)
+  for row in cases do
+    let name ← text row "name"
+    let inv ← decoded cap row s!"reencode {name} decode"
+    check s!"reencode {name}" ((encode inv).toOption == some (Bitcoin.Bech32.lower (← text row "invoice")))
+  IO.println "re-encodings: 17/17"
+  let stale := #["amount-leading-zero", "n-amount-leading-zero"]
+  check "re-encoding refusal count" (stale.size == 2)
+  for name in stale do
+    let inv ← decoded cap (← find json "positive" 4 name) s!"reencode {name} decode"
+    check s!"reencode {name} refused"
+      (match encode inv with | .error .signingHashMismatch => true | _ => false)
+  IO.println "re-encoding refusals: 2/2"
+  let row ← find json "nfields" 2 "n-low"
+  let inv ← decoded cap row "sign decode"
+  check "encoder signing path" ((sign cap inv.toParts).toOption == some (← text row "invoice"))
+  IO.println "encoder signing path: 1/1"
+  check "signing hash cross-check" (inv.signingHash == (← hexField row "hash"))
+  IO.println "signing hash cross-check: 1/1"
+  literals cap json
+  limits cap json
+  layers cap json
+  specHashes cap json
+  amountBoundaries
+  rawCounterexample cap
 
 end LightningTests.Bolt11
