@@ -3,8 +3,10 @@
 Bitcoin, Lightning and Fedimint libraries for Lean 4, and a Lean port of the
 [cyberkrill](https://github.com/douglaz/cyberkrill) command-line tool built on them.
 
-The libraries are pure Lean with machine-checked proofs about the code the commands run. The port is
-Equivalent to the Reference, cyberkrill at commit `27cad1faba86260b06665a89f0af5134d23525c2`.
+The pure Lean libraries contain proofs about the code the commands run. Two packages bind
+libsecp256k1 and libcurl.
+
+The port is Equivalent to the Reference, cyberkrill at commit `27cad1faba86260b06665a89f0af5134d23525c2`.
 [`CONTEXT.md`](CONTEXT.md) defines those words, and [`plan.md`](plan.md) holds the scope, the decisions
 and what is left before v1: proofs about the app's own money code, end-to-end tests against real
 services, `onchain-dca-report`, and a static binary.
@@ -77,8 +79,9 @@ between. There are no stand-in servers, no captured outputs and no committed rec
 
 - **Offline commands** rest on the library proofs and on Published vectors, valid and invalid: FIPS
   180-4 and CAVP, BIP32, BIP39, BIP173, BIP174, BIP340, BIP350, BIP370, BIP371, BOLT #1, BOLT #11,
-  Wycheproof and the RIPEMD-160 authors' messages. Light vectors are checked by the Lean kernel when
-  the library builds. Heavy ones, and those that need C, run in `lake test`.
+  and Wycheproof. RIPEMD-160 uses the authors' messages with expected digests from OpenSSL.
+  The Lean kernel checks lightweight vectors when the library builds. Heavy vectors and vectors
+  that need C run in `lake test`.
 - **Network commands** will be checked by a Local suite against a throwaway regtest Bitcoin Core node
   on every change, and by a Live suite against public services, daily and without blocking a change.
   Neither exists yet, so today those commands have pure tests of their parsing and arithmetic only.
@@ -113,7 +116,7 @@ Seven checks are mechanical and block a change:
 | Check | Where |
 |---|---|
 | Warning-free build | `lake build --wfail`, and `warningAsError` in every lakefile |
-| Standard axioms only, and kernel replay | `lake check` from the app, which imports every library module |
+| Standard axioms only, and kernel replay | `lake check` from the app. Lean resolves the import closure during the source checks. |
 | No unlisted `partial`, `unsafe`, `extern`, `csimp`, `native_decide`, `sorry` and the like | `scripts/check-proof-bar.sh` against `scripts/proof-bar-allowlist.txt` |
 | Witnesses that conditional theorems apply, and that refusals refuse | `Vectors` module of each library (`ProofPin` in `sha256`) |
 | Published vectors in the kernel | `Vectors` module of each library (`ProofPin` in `sha256`) |

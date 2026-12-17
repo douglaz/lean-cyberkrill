@@ -95,7 +95,9 @@ example : Bip39.mnemonicToEntropy (abandon "about") = .ok ⟨Array.replicate 16 
 example : Bip39.mnemonicToEntropy (abandon "abandon") = .error .badChecksum := by decide +kernel
 example : Bip39.entropyToMnemonic ⟨Array.replicate 15 0⟩ = .error .badEntropyLength := by decide +kernel
 
-/-! ## SLIP-132 (the BIP32 vector 1 master xpub) -/
+/-! ## SLIP-132 (the BIP32 vector 1 master xpub)
+
+The source and licence are in `test-data/bip32-public-vectors.json.provenance`. -/
 
 private def xpub : String :=
   "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8"

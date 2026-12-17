@@ -6,10 +6,10 @@
 # development shell; `nix flake check` runs it too.
 #
 #   check-proof-bar.sh           every check
-#   check-proof-bar.sh source    only the source checks, which need no build
+#   check-proof-bar.sh source    only the source checks, with no library build
 set -euo pipefail
 export LC_ALL=C
-cd "$(dirname "$0")/.."
+cd -P "$(dirname "$0")/.."
 
 packages=(sha256 secp256k1 bitcoin lightning fedimint-invite http-curl cyberkrill)
 allowlist=scripts/proof-bar-allowlist.txt

@@ -7,8 +7,9 @@ import FedimintInvite.Proofs
 
 /-! # Published vectors and witnesses, checked by the kernel
 
-The BigSize values are from BOLT #1, Appendix A: lightning/bolts contributors, CC-BY-4.0,
-commit 191462825ae341f0a27098765c075f01ca9bc6c2, `01-messaging.md`, extracted and reformatted.
+The BigSize values are extracted and reformatted from Appendix A of
+https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/01-messaging.md
+(lightning/bolts contributors, CC-BY-4.0).
 The invite is the first in `test-data/primary.json`, whose source is in the README there. -/
 
 namespace FedimintInvite.Vectors

@@ -10,8 +10,9 @@ import Lightning.Lnurl.Codec
 
 /-! # Published vectors and witnesses, checked by the kernel
 
-The invoices are BOLT #11 examples: lightning/bolts contributors, CC-BY-4.0, commit
-191462825ae341f0a27098765c075f01ca9bc6c2, `11-payment-encoding.md`, extracted and reformatted.
+The invoices are BOLT #11 examples, extracted and reformatted from
+https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/11-payment-encoding.md
+(lightning/bolts contributors, CC-BY-4.0).
 The whole published set, with curve operations, runs in `lake test`. -/
 
 namespace Lightning.Vectors

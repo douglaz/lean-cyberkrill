@@ -15,7 +15,7 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
-      # Manual disposable-regtest capture tools; never part of release/check inputs.
+      # Tools for disposable regtest nodes, separate from the release and default checks.
       recordingPkgs = import nixpkgs {
         inherit system;
         config = { permittedInsecurePackages = []; allowInsecurePredicate = _: false; };
@@ -154,7 +154,10 @@
               chmod -R u+w "$_cli_root/packages/cyberkrill/.lake/packages/Cli"
             fi
           '';
-          packages = [ lean pkgs.glibc.bin pkgs.binutils pkgs.python3 pkgs.openssl pkgs.util-linux pkgs.iproute2 ];
+          packages = [
+            lean pkgs.glibc.bin pkgs.binutils pkgs.python3 pkgs.openssl pkgs.util-linux pkgs.iproute2
+            pkgs.gitMinimal pkgs.which
+          ];
           buildInputs = [ pkgs.secp256k1 pkgs.curl pkgs.openssl ];
         });
         # Phase 10 probe: build the Lean toolchain against musl. See nix/musl/build-lean-musl.sh.

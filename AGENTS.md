@@ -11,8 +11,8 @@ vector) and avoid the ones it lists.
 - Seven Lake packages under `packages/` (see `README.md`), one flake, one toolchain (Lean v4.35.0,
   official release packaged in `flake.nix`). Every lakefile is `lakefile.lean`.
 - Per package: `cd packages/<pkg> && nix develop -c lake build --wfail && nix develop -c lake test`.
-- Proof bar: `nix develop -c bash scripts/check-proof-bar.sh`; add `source` for the part that needs no
-  build.
+- Proof bar: `nix develop -c bash scripts/check-proof-bar.sh`; add `source` for the checks that run before
+  building the libraries.
 - Whole repo: `nix flake check` builds and tests every package in the nix sandbox, checks the
   linking and the proof bar, then runs the app. A new package must be added to `lakePackages` in
   `flake.nix` and to `packages` in `scripts/check-proof-bar.sh`, or the checks skip it.
@@ -36,8 +36,8 @@ vector) and avoid the ones it lists.
   run the test offline inside `unshare -rn sh -c 'ip link set lo up && …'` with `HOME` set to a temp
   dir. What it prints answers a question; it is not a Published vector and is never committed.
 - **Package boundaries.** Pure packages never import `secp256k1` or `http-curl`. Curve operations reach
-  pure code as a supplied structure of functions. C code lives only in those two packages. Proofs
-  that need Mathlib go in a separate `<pkg>-proofs` package.
+  pure code as a supplied structure of functions. The two bindings and the app's private-file
+  writer are the only C code. Proofs that need Mathlib go in a separate `<pkg>-proofs` package.
 - **How behaviour is checked.** By a Proof, or by an End-to-end test against a Real service. Offline
   commands rest on library proofs and Published vectors. No Stubs: nothing plays back recorded or
   synthetic service responses. The localhost endpoint in `packages/http-curl/test` stands for no
@@ -70,7 +70,7 @@ vector) and avoid the ones it lists.
      files may use `native_decide`.
   4. Non-vacuity witnesses: an accepted and a refused `example` for a conditional headline theorem.
   5. Published vectors, valid and invalid, checked by the kernel with `decide` in each library's
-     `Vectors` module. Heavy ones stay in `lake test`.
+     `Vectors` module (`ProofPin` in `sha256`). Heavy ones stay in `lake test`.
   6. Statement pins for headline theorems in each library's `ProofPin` module.
   7. Core lints: `lake lint --builtin-lint`, with `linter.extra` on.
 
