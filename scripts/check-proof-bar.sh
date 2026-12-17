@@ -24,93 +24,128 @@ fail() { echo "FAIL: $*" >&2; failed=1; }
 find packages -name .lake -prune -o -name '*.lean' -print | sort > "$work/files"
 [[ -s $work/files ]] || { echo 'no Lean sources found' >&2; exit 2; }
 
-# Test-only sources: the test drivers, their modules, and the link check's program.
-tests='(Tests|TestSupport|LinkSpike)(/|[.]lean$)'
-
-# Print `file:line<TAB>code` with comments and string contents blanked, so that prose
-# and literals never match.
-code() {
-    awk '
-    function ended() {
-        if (!depth && !string) return
-        print "unterminated comment or string in " name > "/dev/stderr"; bad = 1; exit 1
-    }
-    FNR == 1 { ended(); name = FILENAME; depth = 0; string = 0 }
-    {
-        out = ""; n = length($0)
-        for (i = 1; i <= n; i++) {
-            c = substr($0, i, 1); two = substr($0, i, 2)
-            if (string) {
-                if (c == "\\") i++
-                else if (c == "\"") { string = 0; out = out c }
-            } else if (two == "/-") { depth++; i++ }
-            else if (depth) { if (two == "-/") { depth--; i++; out = out " " } }
-            else if (two == "--") break
-            else if (substr($0, i, 3) == "\047\"\047") i += 2
-            else if (substr($0, i, 4) == "\047\\\"\047") i += 3
-            else { out = out c; if (c == "\"") string = 1 }
-        }
-        if (out !~ /^[ \t]*$/) printf "%s:%d\t%s\n", FILENAME, FNR, out
-    }
-    END { if (!bad) ended(); exit bad }' "$@"
-}
+# Only these test targets may use native evaluation.
+tests='^packages/[^/]+/((Bitcoin|Cyberkrill|FedimintInvite|HttpCurl|Lightning|Secp256k1|Sha256)Tests(/[A-Za-z0-9_/]+)?|HttpCurlTestSupport|LinkSpike)[.]lean$'
 
 echo '== forbidden constructs against the allow-list'
 mapfile -t files < "$work/files"
-code "${files[@]}" > "$work/code"
-# A hit is recorded as `file<TAB>source line`, with the line trimmed.
-awk -F '\t' -v tests="$tests" '
+awk -v tests="$tests" '
     BEGIN {
         word = "partial|unsafe[A-Za-z]*|implemented_by|extern|csimp|bv_decide|axiom|sorry|sorryAx" \
             "|admit|skipKernelTC|ofReduceBool|ofReduceNat|trustCompiler"
-        native = "native_decide|native"
-        edge = "[^A-Za-z0-9_]"
+        edge = "[^A-Za-z0-9_\047]"
+    }
+    function endFile() {
+        if (!comment && !level) return
+        print "unterminated comment or literal in " name > "/dev/stderr"
+        bad = 1
+        exit 1
+    }
+    function hit(line) {
+        sub(/^[[:space:]]+/, "", line)
+        sub(/[[:space:]]+$/, "", line)
+        print FILENAME "\t" line
+    }
+    FNR == 1 {
+        endFile()
+        name = FILENAME
+        previous = ""
+        test = FILENAME ~ tests
     }
     {
-        place = $1; file = place; sub(/:[0-9]+$/, "", file)
-        line = $0; sub(/^[^\t]*\t/, "", line)
-        test = file ~ tests
-        text = " " line " "
-        if (text ~ (edge "(" word ")" edge) || text ~ /(exact|apply|simp|simp_all|dsimp|rw|decide)\?/ ||
-            text ~ /maxHeartbeats[ \t]+0[^0-9]/ || text ~ /[^A-Za-z0-9_]Fact[ \t]*\(/ ||
-            (!test && text ~ (edge "(" native ")" edge))) print place
-    }' "$work/code" |
-while IFS= read -r place; do
-    file=${place%:*}
-    printf '%s\t%s\n' "$file" "$(sed -n "${place##*:}p" "$file" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-done | sort > "$work/hits"
-{ grep -v '^#' "$allowlist" || true; } | { grep . || true; } | sort > "$work/allowed"
-while IFS= read -r line; do fail "not on the allow-list: $line"; done < <(comm -23 "$work/hits" "$work/allowed")
-while IFS= read -r line; do fail "stale allow-list entry: $line"; done < <(comm -13 "$work/hits" "$work/allowed")
+        # Keep interpolation terms as code. A stack tracks their braces and any literals inside.
+        out = ""
+        for (i = 1; i <= length($0); i++) {
+            c = substr($0, i, 1)
+            two = substr($0, i, 2)
+            mode = modes[level]
+            if (mode == "raw") {
+                if (substr($0, i, length(closeRaw[level])) == closeRaw[level]) {
+                    i += length(closeRaw[level]) - 1
+                    level--
+                }
+            } else if (mode == "string" || mode == "interpolation") {
+                if (c == "\\") i++
+                else if (c == "\"") level--
+                else if (mode == "interpolation" && c == "{") {
+                    modes[++level] = "term"
+                    braces[level] = 1
+                    out = out "{"
+                }
+            } else if (two == "/-") {
+                comment++
+                i++
+                out = out " "
+            } else if (comment) {
+                if (two == "-/") { comment--; i++ }
+            } else if (two == "--") break
+            else if (c == "\047" && match(substr($0, i), /^\047(\\.|[\300-\377][\200-\277]+|[^\047\\])\047/)) {
+                i += RLENGTH - 1
+                out = out "\""
+            } else if (substr($0, i, 2) == "«" && match(substr($0, i + 2), /»/)) {
+                out = out " " substr($0, i + 2, RSTART - 1) " "
+                i += RSTART + 2
+            } else if (c == "r" && (i == 1 || substr($0, i-1, 1) ~ edge) &&
+                       match(substr($0, i), /^r#*"/)) {
+                modes[++level] = "raw"
+                closeRaw[level] = "\"" substr($0, i + 1, RLENGTH - 2)
+                i += RLENGTH - 1
+                out = out "\""
+            } else if (c == "\"") {
+                modes[++level] = (i > 2 && substr($0, i-2, 2) ~ /[A-Za-z]!/) ? "interpolation" : "string"
+                out = out "\""
+            } else {
+                out = out c
+                if (mode == "term") {
+                    if (c == "{") braces[level]++
+                    if (c == "}" && --braces[level] == 0) level--
+                }
+            }
+        }
+
+        if (out ~ /^[[:space:]]*$/) next
+        text = " " out " "
+        # These constructs permit comments and line breaks between their tokens.
+        pattern = edge "(maxHeartbeats[[:space:]]+0([xXoObB]0)?0*(" edge "|$)|Fact[[:space:]]*\\()"
+        matched = text ~ (edge "(" word ")" edge) ||
+            text ~ (edge "(exact|apply|simp|simp_all|dsimp|rw|decide)\\?") ||
+            (!test && text ~ (edge "(native_decide|native)" edge))
+        if ((previous " " text) ~ pattern || matched) hit($0)
+        previous = ""
+        if (match(text, edge "(maxHeartbeats|Fact)[[:space:]]*$")) previous = substr(text, RSTART)
+    }
+    END { if (!bad) endFile() }' "${files[@]}" | sort > "$work/hits"
+awk '!/^#/ && NF' "$allowlist" | sort > "$work/allowed"
+comm -23 "$work/hits" "$work/allowed" > "$work/unlisted"
+comm -13 "$work/hits" "$work/allowed" > "$work/stale"
+while IFS= read -r line; do fail "not on the allow-list: $line"; done < "$work/unlisted"
+while IFS= read -r line; do fail "stale allow-list entry: $line"; done < "$work/stale"
 echo "$(wc -l < "$work/hits") listed constructs in $(wc -l < "$work/files") files"
 
-# The build, the lints and the kernel replay see only what the app imports, so
-# a library module outside that closure would be unchecked.
+# Ask Lean to parse and resolve import headers using the app workspace's source path.
+# Traverse only this project's modules, keeping the visited set keyed by source path.
 echo '== every library module is reached from the app'
-awk -F '\t' '
-    { place = $1; sub(/:[0-9]+$/, "", place); line = $2 }
-    line ~ /^(public |private |meta )*import / {
-        sub(/^(public |private |meta )*import (all )?/, "", line); sub(/[ \t]+$/, "", line)
-        print place "\t" line
-    }' "$work/code" > "$work/imports"
-awk -F '\t' '
-    function module(path) {
-        sub(/^packages\/[^\/]*\//, "", path); sub(/\.lean$/, "", path); gsub("/", ".", path)
-        return path
-    }
-    NR == FNR { deps[module($1)] = deps[module($1)] " " $2; next }
-    { file[module($1)] = $1 }
-    END {
-        queue[1] = "Main"; seen["Main"] = 1; last = 1
-        for (i = 1; i <= last; i++) {
-            n = split(deps[queue[i]], next_, " ")
-            for (j = 1; j <= n; j++) if (!(next_[j] in seen)) { seen[next_[j]] = 1; queue[++last] = next_[j] }
-        }
-        for (m in file) if (!(m in seen)) print file[m]
-    }' "$work/imports" "$work/files" | sort > "$work/unreached"
-while IFS= read -r file; do
-    [[ $file =~ $tests ]] || [[ $file == */lakefile.lean ]] || fail "not imported by the app: $file"
-done < "$work/unreached"
+src_path=$(cd packages/cyberkrill && lake env printenv LEAN_SRC_PATH)
+queue=(packages/cyberkrill/Main.lean)
+declare -A reached=(["${queue[0]}"]=1)
+for ((i = 0; i < ${#queue[@]}; i++)); do
+    file=${queue[i]}
+    if [[ $file =~ $tests ]]; then
+        fail "test module imported by the app: $file"
+    fi
+    LEAN_SRC_PATH=$src_path lean --src-deps "$file" > "$work/imports"
+    while IFS= read -r dep; do
+        [[ $dep == "$PWD"/packages/* && $dep != */.lake/* ]] || continue
+        dep=${dep#"$PWD"/}
+        [[ -z ${reached[$dep]+yes} ]] || continue
+        reached[$dep]=1
+        queue+=("$dep")
+    done < "$work/imports"
+done
+for file in "${files[@]}"; do
+    [[ ${reached[$file]+yes} || $file =~ $tests || $file == */lakefile.lean ]] ||
+        fail "not imported by the app: $file"
+done
 
 if [[ $mode == source || $failed != 0 ]]; then
     [[ $failed == 0 ]] && echo 'proof bar, source checks: PASS'
@@ -126,9 +161,9 @@ done
 
 echo '== core lints'
 for package in "${packages[@]}"; do
-    module=()
-    [[ $package != cyberkrill ]] || module=(Cyberkrill)
-    (cd "packages/$package" && lake lint --builtin-lint "${module[@]}") || fail "lint: $package"
+    modules=()
+    [[ $package != cyberkrill ]] || modules=(Main Cyberkrill)
+    (cd "packages/$package" && lake lint --builtin-lint "${modules[@]}") || fail "lint: $package"
 done
 
 # One replay from the app covers every module reached above, and core. The default
