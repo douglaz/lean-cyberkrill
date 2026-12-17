@@ -2,15 +2,20 @@
 
 Lean 4 port of [cyberkrill](https://github.com/douglaz/cyberkrill) as reusable Bitcoin, Lightning and
 Fedimint libraries plus the CLI. `plan.md` is the source of truth for scope, decisions and phase
-definitions of done; the beads tracker (`br`) holds the executable work.
+definitions of done; the beads tracker (`br`) holds the executable work. `CONTEXT.md` is the glossary:
+use its words (Reference, Equivalent, End-to-end test, Local suite, Live suite, Proof, Published
+vector) and avoid the ones it lists.
 
 ## Layout and commands
 
 - Seven Lake packages under `packages/` (see `README.md`), one flake, one toolchain (Lean v4.35.0,
   official release packaged in `flake.nix`). Every lakefile is `lakefile.lean`.
-- Per package: `cd packages/<pkg> && nix develop -c lake build && nix develop -c lake test`.
-- Whole repo: `nix flake check` builds and tests every package in the nix sandbox, then runs the
-  app. A new package must be added to `lakePackages` in `flake.nix`, or the check skips it.
+- Per package: `cd packages/<pkg> && nix develop -c lake build --wfail && nix develop -c lake test`.
+- Proof bar: `nix develop -c bash scripts/check-proof-bar.sh`; add `source` for the part that needs no
+  build.
+- Whole repo: `nix flake check` builds and tests every package in the nix sandbox, checks the
+  linking and the proof bar, then runs the app. A new package must be added to `lakePackages` in
+  `flake.nix` and to `packages` in `scripts/check-proof-bar.sh`, or the checks skip it.
   - One exception (owner decision, 2026-10-23; `plan.md` §7 question 3): the two Phase 11 packages
     that depend on Mathlib, the btc-verified bridge and the 11b btc-verified oracle, stay out of
     `lakePackages`. A second CI job on every PR fetches Mathlib's prebuilt files
@@ -22,34 +27,63 @@ definitions of done; the beads tracker (`br`) holds the executable work.
 
 ## Rules for this codebase
 
-- **Reference only.** cyberkrill @ `27cad1f` is read, never modified. Golden outputs and derived
-  expectations come from
-  `nix build --no-link github:douglaz/cyberkrill/27cad1faba86260b06665a89f0af5134d23525c2`, or from
-  a throwaway clone of that commit in a temp dir built with that commit's own `nix develop`, never
-  from a local working checkout. A clone only gains a temporary test that calls the pure functions
-  its bead names, never one that opens a connection. Fetch its dependencies first (network allowed
-  for that step only), then run the test offline inside `unshare -rn sh -c 'ip link set lo up && …'`
-  with `HOME` set to a temp dir. Commit the script and its output. If the clone does not build, use
-  the cross-check the bead names and mark the expectation hand-derived in README.
+- **Reference only.** cyberkrill @ `27cad1f` is read, never modified. The port is Equivalent to it as
+  `CONTEXT.md` defines. To see what it does, run
+  `nix build --no-link github:douglaz/cyberkrill/27cad1faba86260b06665a89f0af5134d23525c2`, or a
+  throwaway clone of that commit in a temp dir built with that commit's own `nix develop`, never a
+  local working checkout. A clone only gains a temporary test that calls pure functions, never one
+  that opens a connection. Fetch its dependencies first (network allowed for that step only), then
+  run the test offline inside `unshare -rn sh -c 'ip link set lo up && …'` with `HOME` set to a temp
+  dir. What it prints answers a question; it is not a Published vector and is never committed.
 - **Package boundaries.** Pure packages never import `secp256k1` or `http-curl`. Curve operations reach
   pure code as a supplied structure of functions. C code lives only in those two packages. Proofs
   that need Mathlib go in a separate `<pkg>-proofs` package.
-- **Evidence records.** Commit only the latest completed run in each evidence record.
-  Replace the record on refresh; never nest or pin copies of earlier runs. Keep current
-  results, source bindings, commands, detecting assertions and statuses. Reference fixtures
-  and their provenance remain pinned independently of mutation-run evidence.
-- **Proof hygiene.** No `sorry` anywhere. No `native_decide` in library or proof modules (test files
-  may use it). `#print axioms` on every theorem a phase lists shows only `propext`,
-  `Classical.choice` and `Quot.sound`. Never weaken a theorem the plan states; stop and report.
+- **How behaviour is checked.** By a Proof, or by an End-to-end test against a Real service. Offline
+  commands rest on library proofs and Published vectors. No Stubs: nothing plays back recorded or
+  synthetic service responses. The localhost endpoint in `packages/http-curl/test` stands for no
+  service; it only exercises the C binding's transport.
+- **No evidence records.** Never commit a log, transcript or record that a check once ran: no mutation
+  records, red/green logs, captures of the Reference or timings. The gate runs the checks again
+  instead. A one-off experiment is reported in one line of the pull request and discarded.
+- **Proof bar.** Write a theorem only when it pins the code a command runs. The reviewer reads the
+  elaborated statement (`#check @name`), not the theorem's name, and asks ten questions:
+
+  | # | Question | Passes when |
+  |---|---|---|
+  | 1 | What wrong answer does this rule out, and in which command? | One sentence names lost money or accepted bad data. Otherwise the theorem is not written. |
+  | 2 | Does the statement name the function the command calls? | No copy, wrapper, model, or `Nat` version of code that runs on `UInt64`. |
+  | 3 | Is that function what the compiler runs? | Nothing on the call path is `partial`, `unsafe`, `@[implemented_by]` or `@[extern]`. A `@[csimp]` swap carries its equality proof. |
+  | 4 | Has the command already established every hypothesis? | The caller checks each one on every path. None hides in an instance, a `Fact` or a section variable. One `example` shows they can hold together. |
+  | 5 | What does it say about refused input? | It covers the `none` or error branch. One witness for acceptance, one for refusal. |
+  | 6 | Does the arithmetic mean what it looks like? | No `Nat` subtraction in the statement, no division without a stated zero case, no `UInt64` sum or product without a no-wrap bound, no `Float`. |
+  | 7 | Does exactly one answer satisfy the conclusion? | It is an equation or an "if and only if", and it rules out a plausible wrong implementation the reviewer names. |
+  | 8 | What outside the code anchors it? | A Published vector, valid and invalid, or a separately written specification. |
+  | 9 | What does it trust? | Only `propext`, `Classical.choice` and `Quot.sound`. The module is in the default build. |
+  | 10 | What changed? | The pull request says in one line whether a touched statement is stronger, weaker or different, and whether a failed proof meant wrong code, a wrong statement or only tactic work. |
+
+  Seven mechanical checks run in `scripts/check-proof-bar.sh` and the default builds:
+  1. Warning-free build: `lake build --wfail`, with `warningAsError` in every lakefile.
+  2. Axioms and kernel replay: `lake check` from the app, which imports every library module.
+  3. Source scan for `partial`, `unsafe`, `implemented_by`, `extern`, `csimp`, `native_decide`,
+     `bv_decide`, `axiom`, `sorry`, search tactics, `maxHeartbeats 0` and `Fact (`. Every hit is listed
+     in `scripts/proof-bar-allowlist.txt`; an unlisted hit and a stale entry both fail. Test-only
+     files may use `native_decide`.
+  4. Non-vacuity witnesses: an accepted and a refused `example` for a conditional headline theorem.
+  5. Published vectors, valid and invalid, checked by the kernel with `decide` in each library's
+     `Vectors` module. Heavy ones stay in `lake test`.
+  6. Statement pins for headline theorems in each library's `ProofPin` module.
+  7. Core lints: `lake lint --builtin-lint`, with `linter.extra` on.
+
+  Never weaken a theorem the plan states; stop and report. A new allow-list entry needs its reason in
+  the pull request.
 - **Safety.** Tests use only published vectors, published test mnemonics, the BOLT #11
-  specification's published example private key (tests only), recordings from a throwaway regtest
-  node, and synthetic or script-generated fixtures under the third-party rule (for example
-  cyberkrill's captured outputs on those inputs, synthetic provider responses, our own LNURL and LUD
-  JSON, values a committed script derives from published inputs). Never anything from the owner's
-  node, wallets or devices. Tests never reach the internet, port 8332 or `~/.bitcoin`. Nothing
-  committed contains private keys, seeds, xprvs, tprvs or WIF keys, or real addresses, xpubs or
-  device dumps, apart from that BOLT #11 example key. No hardware wallets, no signing outside test
-  vectors, no broadcast, no mainnet funds.
+  specification's published example private key (tests only), a throwaway regtest node's own data,
+  and inputs written out in the test itself. Never anything from the owner's node, wallets or
+  devices. Tests never reach port 8332 or `~/.bitcoin`. Nothing in `lake test`, `nix flake check` or
+  the Local suite reaches the internet; only the Live suite does, on demand and on its schedule, and
+  it never sends funds. Nothing committed contains private keys, seeds, xprvs, tprvs or WIF keys, or
+  real addresses, xpubs or device dumps, apart from that BOLT #11 example key. No hardware wallets,
+  no signing outside test vectors, no broadcast, no mainnet funds.
 - **Licence.** New Lean, C and script files we write start with (third-party and copied files follow
   the rule below; JSON and other formats without comments need none):
   ```
@@ -65,7 +99,7 @@ definitions of done; the beads tracker (`br`) holds the executable work.
     sidecar). Material offered under a choice that includes MIT (such as fedimint-lite's
     `MIT OR Apache-2.0`) is taken under MIT.
   - Kept out of the tree: Apache-2.0-only, share-alike (CC-BY-SA) and unlicensed material. Use a
-    pinned non-flake input read at test time, or replace it with vectors we generate ourselves.
+    pinned non-flake input read at test time, or replace it with inputs we write ourselves.
   - Copied code whose upstream file has no header gets a provenance comment (upstream repo, commit,
     path, "MIT") with the upstream MIT notice in a file beside it, never the dual-licence header.
 - **Git.** Work on a feature branch; never commit or push to `master`; the owner merges PRs.
@@ -106,11 +140,7 @@ definitions of done; the beads tracker (`br`) holds the executable work.
   and mode, and observed result; capture stdout and stderr separately when the
   distinction matters. Label unmeasured claims and distinguish an observed result
   from a cause established by a controlled comparison or documentation.
-- For a bug regression test, demonstrate that it catches the bug on unfixed code
-  and passes with the fix. Check the failure is the intended assertion, rather
-  than setup or an unrelated error. Use a disposable environment for a deliberate
-  break that could affect live systems or funds; otherwise report that the red
-  run was not performed.
+- A bug fix comes with the Proof, Published vector or End-to-end test that would have caught the bug.
 
 Gate for this repo: `nix flake check`
 <!-- end-agent-discipline -->

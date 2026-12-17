@@ -5,7 +5,12 @@ cyberkrill CLI on top of them. Reference implementation: `github.com/douglaz/cyb
 (read-only; all `file:line` references below are at that commit).
 
 Status: approved by the owner on 2026-10-19, with all eight defaults in section 6 (default #4 as
-amended there). Phase 0 bootstrapped this repository.
+amended there). Phase 0 bootstrapped this repository. The owner's decisions of 2026-12-11, 2026-12-12 and
+2026-12-17 changed how the port is checked (section 1, "Checking"); where an older passage below speaks of
+goldens, captures, recordings, localhost stubs or mutation runs, those decisions replace it.
+
+Words such as Reference, Equivalent, Proof, Published vector, Local suite and Live suite have the meaning
+`CONTEXT.md` gives them.
 
 ## 1. Decisions
 
@@ -14,7 +19,7 @@ amended there). Phase 0 bootstrapped this repository.
 | v1 scope | Offline libraries and commands **plus** the network commands (Bitcoin Core RPC, price feeds, LNURL-pay, Fedimint config fetch, DCA report). |
 | Out of v1 | Hardware wallets (Coldcard, Trezor, Jade, Tapsigner, Satscard); BDK (Electrum, Esplora, BDK bitcoind backend, BDK coin selection). |
 | MCP server | Never ported. |
-| Proof level | **M**: published test vectors for every library; proofs of encode/decode round-trips, of checksums catching what their spec says they catch, and of exact BTC/sats/msats conversions. No verified crypto. |
+| Proof level | **M**: published test vectors for every library; proofs of encode/decode round-trips, of checksums catching what their spec says they catch, and of exact BTC/sats/msats conversions. No verified crypto. Since 2026-12-12 every proof also meets the proof bar, and v1 adds proofs about the app ("Checking" below). |
 | HTTPS | Our own ~100-line C wrapper over libcurl (OpenSSL backend) behind a small Lean interface that Lean core's HTTP client can replace later. Bitcoin Core RPC uses it too. |
 | Curve ops | libsecp256k1 (nixpkgs 0.8.0, recovery module on) for verify, recover and sign, behind one small Lean interface so a verified implementation can replace it after v1. |
 | SHA-256 | Copied from `pure-algebra/lean4-hash` @ `ab7eda4` (v4.33.1, MIT; `sha256_spec` proven against FIPS 180-4), ported to v4.35.0, attributed, spec reviewed. |
@@ -27,6 +32,26 @@ amended there). Phase 0 bootstrapped this repository.
 | frozenkrill | `--wallet-file` is in v1 for `onchain-list-utxos` only: a `Lean.Json` reader for both export shapes (single-sig, multisig; `cyberkrill-core/src/frozenkrill.rs:10-104`). `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos` reject the flag until BDK lands (in cyberkrill it only feeds the BDK route: `cyberkrill/src/main.rs:1617-1638`). Fixtures come from a published test mnemonic; the fixture at `frozenkrill.rs:243` is not copied. |
 | Licence | Dual **MIT OR Apache-2.0**, as cyberkrill. Detection details in section 5. |
 | Tracker and runs | beads (`br`) tracker; work runs in work sessions on feature branches; the owner merges PRs. |
+
+### Checking (owner decisions, 2026-12-11, 2026-12-12 and 2026-12-17)
+
+- **Glossary.** `CONTEXT.md` fixes the words used for how the port is checked. The port is Equivalent to the
+  Reference: same commands, flags, defaults, JSON field names and values for valid input, and the same success
+  or failure. Wording, layout, key order, malformed input and the Reference's bugs are not part of it.
+- **Stub and evidence layer deleted.** The replay servers, recorded and synthetic responses, captures of the
+  Reference, mutation campaigns and every committed record of a past run are gone and do not come back. A
+  behaviour is checked by a Proof or by an End-to-end test, and nothing in between. Offline commands rest on
+  library proofs and Published vectors.
+- **Proof bar.** The ten review questions and seven mechanical checks in `AGENTS.md`. The checks run in
+  `scripts/check-proof-bar.sh`, inside `nix flake check`.
+- **App proofs required for v1.** The code where a wrong answer loses money: coin selection, fees and change in
+  `MoveUtxos`; the fee arithmetic in `Fee`; fiat conversion and the price median in `Fiat`; and four total
+  parsers, so that the nine `partial def`s in `CoreRpc`, `Frozenkrill` and `InvoiceJson` leave the allow-list.
+- **Local suite.** End-to-end tests of the built binary against a throwaway regtest Bitcoin Core node from nix,
+  with no internet. It runs on every change.
+- **Live suite, required for v1.** End-to-end tests against the public price feeds, LNURL services and Fedimint
+  guardians. It runs daily and on demand, checks sanity rather than exact output, sends no funds and never
+  blocks a change.
 
 ## 2. Packages and dependency order
 
@@ -49,8 +74,8 @@ the libraries stay Mathlib-free.
 | `bitcoin` | hex; CompactSize and consensus serialization; base58 and Base58Check (own); bech32/bech32m (own); RIPEMD-160 and HASH160 (own, for the PSBT preimage checks); scriptPubKey ↔ address (P2PKH, P2SH, P2WPKH, P2WSH, P2TR) per network; exact `Amount` in msat with BTC/sats/msats parse and print; BIP39 entropy ↔ English words; tx and PSBT codec subset from lean-miniscript, with `validPublicKey` (`Psbt/Fields.lean:206`, which called `ECDSA.parsePublicKey`) taking the supplied curve checks (the strict one for `partial_sigs` keys and global xpub points, `compressPubkey` for bip32 keys, x-only validation for Taproot internal, BIP32 and script-signature keys and the control-block internal key, DER validation for partial signatures) and `Psbt.checkBip32SamePoint` on bip32 maps (section 3); SLIP-132 version-byte table and conversion (see defaults, section 6); P2WPKH weight and fee estimation ported from cyberkrill (section 3). | BIP173/BIP350 valid/invalid strings and segwit addresses; lean-miniscript's base58 vectors; the RIPEMD-160 authors' 9 test messages (digests generated with nix openssl); BIP174/370/371 vectors; Trezor BIP39 `vectors.json` (English); BIP32 test vectors 1 and 2's public `xpub` strings converted to each SLIP-132 prefix, with cyberkrill-core's conversion back as goldens (SLIP-0132 is CC-BY-SA and cited only); cyberkrill's weight test (`cyberkrill-core/src/bitcoin_rpc.rs:1928`). | bech32/m: `decode (encode hrp data v) = some (hrp, data, v)` for each variant `v`; `decode s = some _ → checksum s verifies`; for a string valid under variant v (bech32 or bech32m) whose data part is at most 89 characters, any substitution of 1 to 4 data characters yields a string that variant v's checksum verification rejects (BIP173 "Checksum", BIP350); cross-variant acceptance and the segwit address decoder's witness-version rules are not covered. Base58: bytes ↔ string round-trip including leading zeros. Base58Check: round-trip plus soundness (decode succeeds only when the 4-byte SHA-256d checksum matches). It gives no error-detection guarantee, so none is claimed. CompactSize and serialization: round-trip; non-canonical CompactSize rejected. Address ↔ script round-trip per type. Amounts: parse/print round-trip; BTC ↔ sats ↔ msats exact; sub-msat precision rejected. PSBT: `parse (serialize p) = .ok p` for valid `p`; parser rejects duplicate keys and trailing data (upstream `Psbt/ParseProofs.lean` already proves `parse (serialize p) = .ok p` for well-formed PSBTs that decode; it is copied and built on). BIP39: words ↔ entropy round-trip; decode rejects a bad checksum. SLIP-132: conversion round-trip. |
 | `lightning` | BOLT11 decode and encode: hrp (currency, amount multiplier), timestamp, tagged fields, signing hash (SHA-256 over the hrp bytes plus the data part as written, BOLT #11 L117-119; section 3), named errors for non-canonical padding and for leading zero symbols in `x`/`c`/`9`, with a leading-zero hrp amount accepted (section 3), 65-byte recoverable signature as bytes (recover, verify and sign through the supplied capability; with a valid `n` field the signature is verified against it and high-S is rejected); LNURL bech32 decode (LUD-01); Lightning address → LNURL-pay URL (LUD-16); LNURL-pay response models (LUD-06). | BOLT #11 spec examples (published key and invoices); cyberkrill's own LNURL test string, LNURLs a committed script encodes from our own URLs, and our own LUD-06/LUD-16 JSON (the LUDs carry no licence and are cited only). | Tagged-field round-trip; hrp amount ↔ msat exact round-trip with rejection of invalid pico amounts; signing hash equals its spec definition; bech32 round-trip and checksum soundness. Invoices exceed 90 characters, so the 4-error theorem does not apply. |
 | `fedimint-invite` | `fed1…` bech32m invite codes with Fedimint consensus encoding (peers, API URLs, federation id, optional API secret; `--skip-api-secret` compatibility with fedimint-cli). | The one `fed1…` string in `fedimint-lite/src/lib.rs` tests (`:659`), plus its with-secret and three-guardian struct cases (`:710-777`) encoded by cyberkrill's own `fm-encode-invite` (review each before committing). | Invite encode/decode round-trip; consensus-encoding round-trip. |
-| `http-curl` | ~100-line C wrapper over nix libcurl (OpenSSL backend) plus a Lean interface: GET/POST, headers, basic auth, bounded response size, connect and total timeouts, structured errors. CA fix: probe a fixed list of common CA bundle paths, listed in the README (Lean 4.35 core has no such list), or embed nix's cacert bundle, and always honour `SSL_CERT_FILE`. | Localhost stub server only (plain HTTP plus TLS with a self-signed cert via `SSL_CERT_FILE`); no internet in tests. | None (FFI). |
-| `cyberkrill` | CLI (lean4-cli if it has a v4.35-compatible release, else a small hand-written parser); entropy; capability wiring; Core JSON-RPC client (cookie or user/password); price feeds and median; DCA report; LNURL-pay flow; Fedimint config fetch (rewrites guardian `wss://` to `https://`, GET/POST); frozenkrill reader; JSON output. | Golden outputs (offline commands); for network commands, RPC responses recorded from a throwaway regtest node and synthetic HTTPS response fixtures in each provider's response shape (no provider body is committed). | None beyond what its libraries carry. |
+| `http-curl` | ~100-line C wrapper over nix libcurl (OpenSSL backend) plus a Lean interface: GET/POST, headers, basic auth, bounded response size, connect and total timeouts, structured errors. CA fix: probe a fixed list of common CA bundle paths, listed in the README (Lean 4.35 core has no such list), or embed nix's cacert bundle, and always honour `SSL_CERT_FILE`. | A localhost endpoint that exercises the C binding only (plain HTTP plus TLS with a self-signed cert via `SSL_CERT_FILE`); no internet in `lake test`. | None (FFI). |
+| `cyberkrill` | CLI (lean4-cli if it has a v4.35-compatible release, else a small hand-written parser); entropy; capability wiring; Core JSON-RPC client (cookie or user/password); price feeds and median; DCA report; LNURL-pay flow; Fedimint config fetch (rewrites guardian `wss://` to `https://`, GET/POST); frozenkrill reader; JSON output. | Published vectors through the offline commands; the Local suite for Core RPC commands and the Live suite for HTTPS commands. | The app proofs required for v1 (section 1): `MoveUtxos`, `Fee`, `Fiat` and four total parsers. |
 
 v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-invoice`,
 `ln-decode-lnurl`, `ln-encode-invoice`, `ln-generate-invoice`, `fm-decode-invite`, `fm-encode-invite`,
@@ -202,24 +227,24 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   `-l` flags) plus a `LEAN_CC` wrapper ending in `-Wl,-Bstatic`. The probe recipe is committed under
   `nix/musl/` in Phase 0. Mixing the official glibc runtime with musl also links, but it is not shipped.
 - **Safety.** Tests use only published vectors, published test mnemonics, the BOLT #11
-  specification's published example private key (tests only), recordings from a throwaway regtest
-  node, and synthetic or script-generated fixtures under the third-party rule (for example
-  cyberkrill's captured outputs on those inputs, synthetic provider responses, our own LNURL and LUD
-  JSON, values a committed script derives from published inputs). Never anything from the owner's
-  node, wallets or devices. Tests never reach the internet, port 8332 or `~/.bitcoin`. Nothing
-  committed contains private keys, seeds, xprvs, tprvs or WIF keys, or real addresses, xpubs or
-  device dumps, apart from that BOLT #11 example key. No hardware wallets, no signing outside test
-  vectors, no broadcast, no mainnet funds. (cyberkrill's root `trezor_address.json` and `test.psbt`
+  specification's published example private key (tests only), a throwaway regtest node's own data,
+  and inputs written out in the test itself. Never anything from the owner's node, wallets or
+  devices. Tests never reach port 8332 or `~/.bitcoin`. Nothing in `lake test`, `nix flake check` or
+  the Local suite reaches the internet; only the Live suite does, on demand and on its schedule, and
+  it never sends funds. Nothing committed contains private keys, seeds, xprvs, tprvs or WIF keys, or
+  real addresses, xpubs or device dumps, apart from that BOLT #11 example key. No hardware wallets,
+  no signing outside test vectors, no broadcast, no mainnet funds.
+  (cyberkrill's root `trezor_address.json` and `test.psbt`
   are not copied.)
 
 ## 4. Phases (one work session each unless noted)
 
 Every work session's definition of done (DoD) includes:
 - `nix build` and `nix flake check` exit 0;
-- each touched package's `lake build` and `lake test` exit 0;
-- no `sorry` (`grep -rnw sorry --include='*.lean' --exclude-dir=.lake packages` is empty);
-- `#print axioms` on every listed theorem shows only `propext`, `Classical.choice` and `Quot.sound`;
-- the stated vector counts pass;
+- each touched package's `lake build --wfail` and `lake test` exit 0;
+- `scripts/check-proof-bar.sh` exits 0: no `sorry`, only the three standard axioms, no unlisted construct;
+- new theorems answer the ten questions in `AGENTS.md`, and headline ones are pinned;
+- the stated published vectors pass;
 - README updated.
 
 | # | Phase | Depends on | DoD (beyond the common one) |
@@ -234,9 +259,9 @@ Every work session's definition of done (DoD) includes:
 | 5 | `lightning` | 3a | BOLT #11 vectors decode and re-encode, including signatures through a test capability; obligations proven. |
 | 6 | `fedimint-invite` | 3a | fedimint-lite vectors round-trip; obligations proven. |
 | 7 | App, offline commands: `ln-decode-invoice`, `ln-decode-lnurl`, `ln-encode-invoice`, `fm-decode-invite`, `fm-encode-invite`, `onchain-decode-psbt`, `convert-amount` (units only), `generate-mnemonic`, `version` | 1a, 4, 5, 6 | Goldens captured from cyberkrill @ `27cad1f` (`nix build --no-link github:douglaz/cyberkrill/27cad1faba86260b06665a89f0af5134d23525c2`) on the published inputs match as JSON values (v0 PSBTs; v2 decode is tested against the BIP370 vectors, section 3); mnemonic tested with injected entropy and the BIP39 vectors. |
-| 8 | App, Core RPC commands: `onchain-list-utxos` (incl. `--wallet-file`), `onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos` | 1b, 4, 7 | Recording generator committed (throwaway nix regtest `bitcoind`, published test mnemonics; section 6 #4) and its recordings checked in; every RPC call in section 3 exercised against those recorded responses on a localhost stub; cookie and user/password auth; local fee and selection match cyberkrill on fixtures (the `--max-amount` output excepted, section 3); BDK combinations and `--wallet-file` rejections tested. |
-| 9 | App, HTTPS commands: price feeds and median (`convert-amount` fiat, fiat output amounts), `ln-generate-invoice`, `fm-fetch-config`, `onchain-dca-report` | 1b, 5, 6, 7; 9a (2 of 2) also needs both 8c beads; 9b and 9d also need 9a (1 of 2); 9b and 9c also need 8a (2 of 2); 9d also needs both 8a beads | A synthetic response fixture for every feed and endpoint (no provider body committed), plus regtest RPC recordings for the DCA report, all served by the localhost stub; feed count settled; `wss://`→`https://` rewrite tested. |
-| 10 | v1 release: static musl toolchain and static binary; licence and Reservoir checks; per-package split decisions; upstream fixes to lean-miniscript and lean4-hash | all | Static binary runs on a non-nix host; the owner decides splits and Reservoir publication (the repo went public on 2026-10-22 by owner decision). |
+| 8 | App, Core RPC commands (its recordings and stub tests are deleted, section 1; the Local suite replaces them): `onchain-list-utxos` (incl. `--wallet-file`), `onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos` | 1b, 4, 7 | Recording generator committed (throwaway nix regtest `bitcoind`, published test mnemonics; section 6 #4) and its recordings checked in; every RPC call in section 3 exercised against those recorded responses on a localhost stub; cookie and user/password auth; local fee and selection match cyberkrill on fixtures (the `--max-amount` output excepted, section 3); BDK combinations and `--wallet-file` rejections tested. |
+| 9 | App, HTTPS commands (its response fixtures and stub tests are deleted, section 1; the Live suite replaces them): price feeds and median (`convert-amount` fiat, fiat output amounts), `ln-generate-invoice`, `fm-fetch-config`, `onchain-dca-report` | 1b, 5, 6, 7; 9a (2 of 2) also needs both 8c beads; 9b and 9d also need 9a (1 of 2); 9b and 9c also need 8a (2 of 2); 9d also needs both 8a beads | A synthetic response fixture for every feed and endpoint (no provider body committed), plus regtest RPC recordings for the DCA report, all served by the localhost stub; feed count settled; `wss://`→`https://` rewrite tested. |
+| 10 | v1 release: the app proofs, Local suite and Live suite of section 1 in place; static musl toolchain and static binary; licence and Reservoir checks; per-package split decisions; upstream fixes to lean-miniscript and lean4-hash | all | Static binary runs on a non-nix host; the owner decides splits and Reservoir publication (the repo went public on 2026-10-22 by owner decision). |
 
 Order: 0 → 1a → 1b → 2 → 3a → {3b, 4, 5, 6} → 7 → 8 → 9 → 10. A work session holds one checked-out branch
 at a time, so phases run one after another unless separate worktrees and branches are set up for
@@ -299,14 +324,13 @@ this table.
    (`HashTest/Audit/AxiomGate.lean`). lean-miniscript's PSBT proof files are clean, but its
    `Psbt/CodecExamples.lean` (22) and `Psbt/FieldsExamples.lean` (3) use `native_decide`. Those vectors
    become `lake test` checks, and `native_decide` stays allowed in test-only files.
-4. Network tests replay regtest RPC recordings and synthetic HTTPS response fixtures on a localhost
-   stub only; no test needs a live `bitcoind`
-   or the internet. (Amended on approval.) The Core RPC recordings are generated by a committed
-   script that runs a throwaway regtest `bitcoind` from nix in a temporary directory, with wallets
-   restored from published test mnemonics. Never record from the owner's own node or wallets.
+4. Network commands are tested against Real services, with no Stub (section 1, "Checking", replacing the
+   recordings and fixtures approved here before). Core RPC commands run in the Local suite against a throwaway
+   regtest `bitcoind` from nix in a temporary directory, with wallets restored from published test mnemonics.
+   HTTPS commands run in the Live suite, which never blocks a change. Never use the owner's own node or wallets.
 5. `--descriptor` + `--bitcoin-dir` (the BDK route in cyberkrill) is rejected in v1 with a clear
    message, as is `--wallet-file` on the three PSBT commands.
-6. Golden parity compares JSON values, not bytes; any exact-amount differences from cyberkrill's `f64`
+6. Equivalence is about JSON values, not bytes; any exact-amount differences from cyberkrill's `f64`
    are documented.
 7. Lakefile licence string `MIT OR Apache-2.0`; copyright holder "lean-cyberkrill developers".
 8. Fall back to a hand-written CLI parser if lean4-cli has no v4.35-compatible release.
@@ -317,7 +341,8 @@ Status: proposed on 2026-10-23 from an external analysis. The analysis and its v
 are in `docs/btc-verified-integration.md`, and "N1"–"N21" in this section refer to those notes.
 Nothing here changes v1. Phase 11's beads are deferred, and they start after Phase 10b unless the
 owner brings them forward. The owner answered all four questions at the end on 2026-10-23: 1
-(toolchain route), 2 (licence footing), 3 (Mathlib and CI placement) and 4 (Core oracle).
+(toolchain route), 2 (licence footing), 3 (Mathlib and CI placement) and 4 (Core oracle). Question 4's answer changed with
+the December decisions (section 1): the oracle is a real throwaway regtest Core, not recorded answers.
 
 **Goal.** Prove that `bitcoin`'s production transaction serialization agrees with an independently
 formalized model, [`ProofOfKeags/btc-verified`](https://github.com/ProofOfKeags/btc-verified) @
@@ -360,10 +385,8 @@ amount modules. Nothing from btc-verified is copied into the tree.
 - **Core's RPC body limit.** Core takes at most 32 MiB per HTTP request body (N21). So
   `decoderawtransaction` cannot see a container just over `MAX_SIZE` (N12); its hex alone is over
   64 MiB. `bitcoin-tx` reads hex from stdin with no such limit (N21).
-- **No live node in tests.** §6 #4 says tests replay recordings and none needs a live `bitcoind`.
-  A campaign generated from a recorded seed and budget by a pinned mutator is fixed before any test
-  runs, so Core's answers to it can be recorded like any other §6 #4 recording. *Since question 4
-  was answered:* they are, and §6 #4 holds unchanged.
+- **A real node in tests.** §6 #4 runs Core RPC tests against a throwaway regtest `bitcoind` in a temporary
+  directory, with no internet. The 11b suite asks that node directly; nothing is recorded or replayed.
 
 **Package and CI** (question 3's answer):
 - The bridge is its own package, `btc-verified-bridge` (a working name), not `bitcoin-proofs`. That
@@ -380,21 +403,15 @@ amount modules. Nothing from btc-verified is copied into the tree.
 **Core oracle** (question 4's answer):
 - Core is nixpkgs' `bitcoind` 31.1, from this repo's pinned nixpkgs, not `fc6923c`, the commit
   btc-verified pins. The transaction deserializer and `DecodeTx` are identical at the two (N21).
-- A committed script, using the §6 #4 machinery, runs a throwaway regtest node in a temporary
-  directory. For every input it records Core's answer to `decoderawtransaction <hex> true` and
-  `<hex> false`: acceptance, `txid`, `hash` (the wtxid) and `size`. The inputs are the regression
-  set plus a fixed, bounded campaign that a pinned mutator generates from a recorded seed and
-  budget. The case over `MAX_SIZE` goes through `bitcoin-tx -` on stdin instead, and its rejection
-  is recorded.
-- The recording is committed and kept to a few MB. CI replays it, so neither CI job runs a node,
-  builds Core or adds C. A digest over the inputs, every recorded answer, the mutator version and
-  Core's version binds the recording. The recording script writes it to a separate committed
-  manifest, never into the recording itself, and replay compares the recording's computed digest
-  with it. So an answer edited by hand fails like a stale input, and a real re-record changes both
-  files in review. A mismatch fails the suite and forces a re-record, and so does an input with no
-  recorded answer; replay never invents a rejection.
-- This gives up a fresh campaign on every run and coverage guidance. Core's transaction-check
-  verdicts stay out of scope, as an 11b non-goal.
+- The second CI job starts a throwaway regtest node in a temporary directory, using the Local suite's
+  machinery, and asks it directly. For every input it compares Core's answer to
+  `decoderawtransaction <hex> true` and `<hex> false`: acceptance, `txid`, `hash` (the wtxid) and `size`. The
+  inputs are the regression set plus a bounded campaign that a pinned mutator generates from a seed the run
+  prints. The case over `MAX_SIZE` goes through `bitcoin-tx -` on stdin instead.
+- No answer is committed, so there is no recording, digest or manifest to keep. A disagreement fails the run and
+  prints the input, the seed and both observations; the input then joins the regression set.
+- Core comes prebuilt from nixpkgs, so the job builds no Core and adds no C. Coverage guidance and Core's
+  transaction-check verdicts stay out of scope, as 11b non-goals.
 
 **Deliverables, in order.** The common definition of done in section 4 applies to every package
 a deliverable touches. The second CI job (question 3's answer) must also be green. For the bridge
@@ -405,7 +422,7 @@ and the oracle it stands in for section 4's `nix build` and `nix flake check`, a
 |---|---|---|---|
 | 11a (1 of 2) | **Mismatch inventory**, `docs/btc-verified-mismatches.md`: every difference between our transaction types and codec and btc-verified's at the pinned commits (field types and names, accepted domain, error model, hash representation, byte and container types). It starts from N5–N17. Each row gives source lines on both sides and a predicted differential outcome. | Phase 10b | Every field of `OutPoint`, `TxInput`, `TxOutput`, `Transaction` and `WitnessTransaction`, and of btc-verified's `OutPoint`, `TxIn`, `TxOut`, `TxBody`, `SegwitInput` and `Tx`, is mapped or marked as having no counterpart. Every row predicts one of: agree, ours-only accept, btc-verified-only accept, Core-only reject, unrepresentable. |
 | 11a (2 of 2) | **Our upgraded copy of btc-verified** (question 1's answer). Upgrade btc-verified @ `2fdeb40` to Lean v4.35.0 and Mathlib `v4.35.0` in a separate repository, never in this tree, and pin the result by commit. The copy keeps btc-verified's Apache-2.0 licence and marks every file it changes. Where it is hosted (a new repository or a fork) is outward-facing, so the owner names it before the work starts. Nothing is sent to btc-verified's maintainers. Maintenance: when btc-verified moves and Phase 11 needs the newer commit, the upgrade is redone on that commit, and the new pin lands here through a PR. | Phase 10b | Upstream's own build and tests pass on v4.35.0. Every upstream theorem statement is unchanged, including `decodeTx_encodeTx`, `decodeTx_canonical`, `Tx.txid_binding`, `Tx.wtxid_binding` and the packed-codec equivalences; if one has to change, the work session stops and reports. Upstream's two `bv_decide` steps (N7) are re-proved without native certificates, statements unchanged, so `#print axioms` on those theorems shows only `propext`, `Classical.choice` and `Quot.sound`, as AGENTS.md requires of anything 11c builds on. The upstream base commit and our commit are recorded side by side. |
-| 11b | **Three-way differential suite**, following the method of btc-verified's October update ([Delving Bitcoin, 2026-10-19](https://delvingbitcoin.org/t/btc-verified-october-update-connecting-map-to-territory/2964); N20): give the same bytes to each implementation and compare what each observably does. The three implementations are: ours (`parseTransaction` on both paths, `serializeWitnessTransaction`, `txid`, and a new `Transaction.wtxid`); btc-verified (packed `decodeTx`/`encodeTx`, `Tx.txid`, `Tx.wtxid`, and on the non-witness path its packed `TxBody` codec and `TxBody.txid`, N17), as a small test-only oracle built from our upgraded copy (11a, 2 of 2) on v4.35.0; and Core through `decoderawtransaction` with `iswitness` true and false, recorded from a throwaway regtest node and replayed (question 4's answer, "Core oracle" above). That pins Core to one deserializer per call with no heuristic (N21). Observations: acceptance on each path, re-serialized bytes (ours and btc-verified), Core's `size` and `hash`, txid and wtxid. Inputs: a committed regression set and a fixed, bounded mutation campaign whose seed and budget are recorded, both replayed on every run. The regression set covers published legacy and SegWit transactions, the `00 00` empty object, zero-input bodies on the non-witness path, a superfluous witness flag, unknown flags, truncation at every field, CompactSize boundaries and non-canonical forms, and a container length of 0x02000001, one over `MAX_SIZE` (N12). That last case cannot pass the RPC body limit, so Core's answer to it is recorded through `bitcoin-tx` on stdin, where both deserializers reject it at `ReadCompactSize`'s range check. Each disagreement is matched to an inventory row, or else becomes a fix bead (ours) or an upstream report (btc-verified or Core; outward-facing, so it needs the owner's go-ahead). | 11a (1 of 2), 11a (2 of 2) | The regression set and the campaign finish with zero unexplained disagreements. An injected disagreement makes the run fail, naming the input and both observations. A recording whose digest does not match, or an input with no recorded answer, makes the run fail. Tests never reach the internet. `wtxid` has vectors. |
+| 11b | **Three-way differential suite**, following the method of btc-verified's October update ([Delving Bitcoin, 2026-10-19](https://delvingbitcoin.org/t/btc-verified-october-update-connecting-map-to-territory/2964); N20): give the same bytes to each implementation and compare what each observably does. The three implementations are: ours (`parseTransaction` on both paths, `serializeWitnessTransaction`, `txid`, and a new `Transaction.wtxid`); btc-verified (packed `decodeTx`/`encodeTx`, `Tx.txid`, `Tx.wtxid`, and on the non-witness path its packed `TxBody` codec and `TxBody.txid`, N17), as a small test-only oracle built from our upgraded copy (11a, 2 of 2) on v4.35.0; and Core through `decoderawtransaction` with `iswitness` true and false, asked on a throwaway regtest node during the run (question 4's answer, "Core oracle" above). That pins Core to one deserializer per call with no heuristic (N21). Observations: acceptance on each path, re-serialized bytes (ours and btc-verified), Core's `size` and `hash`, txid and wtxid. Inputs: a committed regression set and a bounded campaign of mutated inputs whose seed the run prints. The regression set covers published legacy and SegWit transactions, the `00 00` empty object, zero-input bodies on the non-witness path, a superfluous witness flag, unknown flags, truncation at every field, CompactSize boundaries and non-canonical forms, and a container length of 0x02000001, one over `MAX_SIZE` (N12). That last case cannot pass the RPC body limit, so Core answers it through `bitcoin-tx` on stdin, where both deserializers reject it at `ReadCompactSize`'s range check. Each disagreement is matched to an inventory row, or else becomes a fix bead (ours) or an upstream report (btc-verified or Core; outward-facing, so it needs the owner's go-ahead). | 11a (1 of 2), 11a (2 of 2) | The regression set and the campaign finish with zero unexplained disagreements. A disagreement makes the run fail, naming the input and both observations. Tests never reach the internet. `wtxid` has vectors. |
 | 11c (1 of 3) | **Bridge package and encoding equivalence.** `toVerified tx w (h : tx.WellFormed w) : Tx` picks `legacy`, `empty` or `segwit` by the rule our serializer uses (N6, N15). It proves `(serializeWitnessTransaction tx w).data.toList = encodeTx (toVerified tx w h)`, built up in order: outpoint and fixed-width fields, then per-input witness bundling, then the whole transaction. | 11b; 11a (2 of 2); Phase 4a (3 of 3) | The theorem is proven with no extra hypotheses beyond `WellFormed`. If it needs more, the work session stops and reports. |
 | 11c (2 of 3) | **Parser equivalence** on the witness path: `parseTransaction bytes` accepts exactly when `decodeTx bytes.toList = some (t, [])`, and then `toVerified` of our value is `t`. This needs a new canonicality lemma on our side (accepted bytes are the serialization of a `WellFormed` value). Error names are not compared. Every acceptance difference the inventory lists is either excluded by name in the statement, and listed in README, or the work session stops and reports. The non-witness path is out of scope: its btc-verified counterpart is the `TxBody` codec, not `Tx` (N17), and README records that. | 11c (1 of 3) | Both directions are proven. Every exclusion matches an inventory row and a differential observation. |
 | 11c (3 of 3) | **TXID and WTXID.** First a SHA-256 bridge: btc-verified's `sha256` equals lean4-hash's `Spec.sha256_bytes`, the specification `sha256_spec` targets (N18). Then our `txid` and `wtxid` equal btc-verified's on `toVerified`. Finally `Tx.txid_binding` and `Tx.wtxid_binding` carry over to our ids: equal ids mean equal bodies, or an explicit collision (N8). | 11c (1 of 3) | All three steps are proven, and the carried-over binding statements are listed in README. |
@@ -437,14 +454,10 @@ and the oracle it stands in for section 4's `nix build` and `nix flake check`, a
    with Mathlib built from source inside `nix flake check` as §6 #2 assumed, at several hours per
    run; (c) the bridge in a separate repository. Sharing `bitcoin-proofs` and one Mathlib pin with
    the bech32 route was set aside: it names the package, but still needs (a) or (b).
-4. **Core oracle. Decided (owner, 2026-10-23): recorded answers.** Two independent technical
-   reviews came first, and both picked this option. Core's `decoderawtransaction` answers on both
-   paths, for the regression set and a fixed, bounded campaign, are recorded from a throwaway
-   regtest node with the §6 #4 machinery and replayed in CI ("Core oracle" above). Core 31.1 from
-   nixpkgs is the baseline, the case over `MAX_SIZE` goes through `bitcoin-tx` on stdin, the
-   recording stays within a few MB, and a digest check forces a re-record. No C, no live node in
-   CI, and section 1 and §6 #4 stand unchanged. The options were: (a) `decoderawtransaction` on a
-   live regtest node in the CI job, a departure from §6 #4; (b) libbitcoinkernel through
-   libFuzzer, as the October update does, which needs C and a Core build from source, and whose
-   transaction constructor at `fc6923c` reads only the witness format and accepts a valid prefix
-   with trailing bytes (N21); (c) recorded answers, the one chosen.
+4. **Core oracle. Decided (owner, December 2026): a real throwaway regtest Core.** This replaces the answer
+   of 2026-10-23, recorded answers replayed in CI, because the project keeps no recordings. The 11b suite starts
+   nixpkgs' Core 31.1 on regtest in a temporary directory and asks `decoderawtransaction` on both paths, for
+   the regression set and a bounded campaign; the case over `MAX_SIZE` goes through `bitcoin-tx` on stdin
+   ("Core oracle" above). No C and no Core build from source. The option not taken either time is
+   libbitcoinkernel through libFuzzer, as the October update does, which needs both, and whose transaction
+   constructor at `fc6923c` reads only the witness format and accepts a valid prefix with trailing bytes (N21).

@@ -294,7 +294,7 @@ claim holds as written; anything else is a correction or an addition the plan re
     - **CI.** CI fails on any observed disagreement.
 
     That harness is C. This repository allows C only in `secp256k1` and `http-curl` (plan §1), so
-    Phase 11 keeps the method but uses a C-free, recorded Core oracle (plan §7 question 4).
+    Phase 11 keeps the method but uses a C-free Core oracle, a throwaway regtest node (plan §7 question 4).
 - **N21. Core oracle facts** (from Core @ `fc6923c`), used by plan §7:
     - `decoderawtransaction <hex> true` tries only the witness-aware deserializer, and `false` only
       the non-witness one. Each must consume the whole input. With the argument omitted, a heuristic
@@ -340,4 +340,5 @@ Plan §7 holds the decisions. The owner answered all four of its questions on 20
   the regression set and a fixed, bounded campaign. CI replays them, with no live node, no C and
   no Core build. Core 31.1 from nixpkgs is the baseline (N21), the case over `MAX_SIZE` goes
   through `bitcoin-tx` on stdin, the recording stays within a few MB, and a digest check forces a
-  re-record.
+  re-record. *Replaced in December 2026:* the suite asks a throwaway regtest Core directly and nothing is
+  recorded (plan §7 question 4).
