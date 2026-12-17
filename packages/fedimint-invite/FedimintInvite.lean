@@ -5,3 +5,5 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 
 import FedimintInvite.Codec
 import FedimintInvite.Proofs
+import FedimintInvite.ProofPin
+import FedimintInvite.Vectors
