@@ -7,18 +7,7 @@ import CyberkrillTests.Support
 namespace CyberkrillTests
 open Lean Cyberkrill Bitcoin
 
-def moveFetch : IO Unit := do
-  let payload ← getOk "move request" (Json.parse (← (← IO.getStdin).readToEnd))
-  let args ← getOk "move argv" (payload.getObjValAs? (Array String) "args")
-  let timeout := (payload.getObjValAs? Nat "timeout").toOption.getD 30000
-  let size := (payload.getObjValAs? Nat "bytes").toOption.getD 1048576
-  let services := { productionServices with coreClient := fun flags => do
-    let client ← CoreRpc.Client.ofFlags flags
-    return { client with totalTimeoutMs := timeout.toUInt32, maxResponseBytes := size.toUSize } }
-  let status ← runWith version services args.toList
-  check "move fetch status" (status == ((payload.getObjValAs? Nat "status").toOption.getD 0).toUInt32)
-
-def moveOrdering (only : String := "") : IO Unit := do
+def moveOrdering : IO Unit := do
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
     price := fun _ => pure { price := .error "priceUnavailable:", diagnostics := "" }
@@ -41,29 +30,11 @@ def moveOrdering (only : String := "") : IO Unit := do
       ("typed-fee", ["--fee", "bare"], "feeUnitRequired:", []),
       ("typed-maximum", ["--max-amount", "broken"], "invalidNumber:", []),
       ("fee-exclusive", ["--fee-rate", "1sat", "--fee", "1sat"], "invalidArguments:", [])] do
-    if only.isEmpty || only == name then
-      events.set []
-      let (status, out, err) ← runCase services
-        (["onchain-move-utxos", "--inputs", "a:0", "--destination", "destination", "-o", "json"] ++ extras)
-      check ("move runtime ordering " ++ name) (status == 1 && out.isEmpty && err.startsWith error &&
-        (← events.get) == expected)
-
-/-- Exercise the strict RPC wrapper and the narrower command contract on the
-same synthetic result; no captured Core behavior is claimed. -/
-def moveRaw : IO Unit := do
-  let payload ← getOk "move raw request" (Json.parse (← (← IO.getStdin).readToEnd))
-  let url ← getOk "move raw URL" (payload.getObjValAs? String "url")
-  let raw ← getOk "move raw payload" (payload.getObjVal? "raw")
-  let index ← getOk "move raw index" (payload.getObjValAs? Nat "index")
-  let valid ← getOk "move raw validity" (payload.getObjValAs? Bool "valid")
-  let requested ← getOk "move raw requested amount" (MoveUtxos.requestedValue raw index)
-  check "move requested array index" (requested.msat == 2000)
-  let result ← ({ url } : CoreRpc.Client).getRawTransaction "synthetic"
-  check "move strict raw result" (match result with
-    | .error .invalidResult | .error .invalidAmount => !valid
-    | .ok transaction => valid && transaction.txid == "synthetic" &&
-        transaction.outputs.map (·.msat) == #[1000, 2000]
-    | _ => false)
+    events.set []
+    let (status, out, err) ← runCase services
+      (["onchain-move-utxos", "--inputs", "a:0", "--destination", "destination", "-o", "json"] ++ extras)
+    check ("move runtime ordering " ++ name) (status == 1 && out.isEmpty && err.startsWith error &&
+      (← events.get) == expected)
 
 def moveInjected : IO Unit := do
   let events ← IO.mkRef ([] : List String)

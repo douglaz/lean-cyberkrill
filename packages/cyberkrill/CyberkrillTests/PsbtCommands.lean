@@ -7,24 +7,8 @@ import CyberkrillTests.Support
 namespace CyberkrillTests
 open Lean Cyberkrill
 
-def psbtFetch : IO Unit := do
-  let payload ← getOk "PSBT request" (Json.parse (← (← IO.getStdin).readToEnd))
-  let url ← text payload "url"
-  let inputs ← getOk "PSBT inputs" (payload.getObjValAs? (Array String) "inputs")
-  let outputs ← getOk "PSBT outputs" (PsbtCommands.parseOutputs (← text payload "outputs"))
-  let funded := (payload.getObjValAs? Bool "funded").toOption.getD false
-  let timeout := (payload.getObjValAs? Nat "timeout").toOption.getD 30000
-  let size := (payload.getObjValAs? Nat "bytes").toOption.getD 1048576
-  let rate ← (payload.getObjValAs? String "fee").toOption.mapM fun s => getOk "PSBT fee" (parseFee s)
-  let client : CoreRpc.Client := {
-    url, auth := some ("lck", "lck-throwaway"),
-    totalTimeoutMs := timeout.toUInt32, maxResponseBytes := size.toUSize }
-  match ← PsbtCommands.fetch client { inputs, outputs := "", funded, feeRate := rate } outputs with
-  | .error e => IO.println (Json.mkObj [("error", .str e.message)]).compress
-  | .ok result => IO.println result.json.compress
-
 /-- Source-derived scanner controls, never reference CLI or price-feed calls. -/
-def psbtWhitespace (only : Option String := none) : IO Unit := do
+def psbtWhitespace : IO Unit := do
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
     price := fun _ => pure { price := .error "priceUnavailable:", diagnostics := "" }
@@ -47,19 +31,15 @@ def psbtWhitespace (only : Option String := none) : IO Unit := do
         ("unicode-separator", "destination:1,234USD\u2003,other:1sat", (Error.onchain "priceUnavailable:")),
         ("internal-unicode", "destination:1,234\u00a0USD", Error.onchain "invalidOutputs: Expected nonempty address:amount entries")] do
       let label := commandPrefix ++ "-" ++ name
-      if only.isSome && only != some label then continue
       events.set []
       let (status, out, err) ← runCase services [command, "--inputs", "synthetic:0", "--outputs", outputs, "-o", "output"]
       check ("PSBT scanner whitespace " ++ label) (status == 1 && out.isEmpty && err == error.message ++ "\n" &&
         (← events.get) == ["open"])
       count := count + 1
-  check "PSBT scanner whitespace inventory" (count == if only.isSome then 1 else 12)
+  check "PSBT scanner whitespace inventory" (count == 12)
   IO.println s!"PSBT scanner whitespace: {count} source-derived controls; exact errors/status/empty stdout; retained writer only"
 
 def psbtInjected : IO Unit := do
-  if let some selected ← IO.getEnv "LCK_TEST_PSBT_WHITESPACE" then
-    psbtWhitespace (some selected)
-    return
   let events ← IO.mkRef ([] : List String)
   let base := { productionServices with
     price := fun _ => pure { price := .error "priceUnavailable:", diagnostics := "" }

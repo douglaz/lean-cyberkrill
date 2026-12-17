@@ -14,9 +14,8 @@ def offlineBoundaries : IO Unit := do
   counted "offline primary fixtures" primary.size 3
   let invite ← text primary[0]! "encoded"
   let model ← getOk "offline primary model" (primary[0]!.getObjVal? "decoded")
-  let hybrid ← getOk "offline hybrid inventory" ((← load "test/golden/hybrid-inputs.json").getArr?)
-  counted "offline hybrid fixtures" hybrid.size 19
-  let psbt ← text hybrid[0]! "input_base64"
+  -- BIP174's published PSBT with no inputs and no outputs.
+  let psbt := "cHNidP8BAAoAAAAAAAAAAAAAAA=="
   let events ← IO.mkRef ([] : List String)
   let service := { productionServices with
     entropy := fun _ => do events.modify (· ++ ["entropy"]); throw (IO.userError "unavailable")

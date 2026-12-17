@@ -6,31 +6,31 @@ import CyberkrillTests.Support
 namespace CyberkrillTests
 open Cyberkrill
 
-def helpers (only : String) : IO Unit := do
-  selected only "version" do
+def helpers : IO Unit := do
+  do -- version
     counted "package version" 1 1
     let (status, out, err) ← runCase productionServices ["version"]
     let j ← getOk "version JSON" (Lean.Json.parse out)
     check "version package constant" (status == 0 && err.isEmpty &&
       j == Lean.Json.mkObj [("version", .str version)])
-  selected only "whole-round" do
+  do -- whole-round
     counted "whole half-up" 2 2
     for (input, expected) in [(1500, 2000), (1499, 1000)] do
       check "wholeSat half-up" ((wholeSat ⟨input⟩).toOption.map (·.msat) == some expected)
-  selected only "whole-tiny" do
+  do -- whole-tiny
     counted "whole tiny" 2 2
     check "wholeSat tiny" (match wholeSat ⟨499⟩ with | .error .lessThanOneSat => true | _ => false)
     check "wholeSat zero" ((wholeSat ⟨0⟩).toOption.map (·.msat) == some 0)
-  selected only "floor-tiny" do
+  do -- floor-tiny
     counted "floor tiny" 3 3
     check "floorSat tiny" (match floorSat ⟨999⟩ with | .error .lessThanOneSat => true | _ => false)
     check "floorSat zero" ((floorSat ⟨0⟩).toOption.map (·.msat) == some 0)
     check "floorSat value" ((floorSat ⟨1999⟩).toOption.map (·.msat) == some 1000)
-  selected only "whole-exact" do
+  do -- whole-exact
     counted "whole exact" 2 2
     check "exact wholeSat rejects" (match exactWholeSat ⟨1500⟩ with | .error .wholeSatRequired => true | _ => false)
     check "exact wholeSat accepts" ((exactWholeSat ⟨2000⟩).toOption.map (·.msat) == some 2000)
-  selected only "fee" do
+  do -- fee
     let unitless := ["15", "0", "+15", "-0", "+0.5", ".5", " 15 "]
     counted "unitless fee" unitless.length 7
     for input in unitless do
@@ -52,7 +52,7 @@ def helpers (only : String) : IO Unit := do
     counted "invalid explicit fee" 3 3
     for input in ["0.0001sat", "1e3btc", "-1sat"] do
       check "fee amount validity" (parseFee input |>.toOption.isNone)
-  selected only "entropy-source" do
+  do -- entropy-source
     counted "production entropy" 1 1
     let random ← productionServices.entropy 32
     check "entropy production length" (random.size == 32)

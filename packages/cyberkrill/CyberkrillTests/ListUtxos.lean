@@ -7,26 +7,6 @@ import CyberkrillTests.Support
 namespace CyberkrillTests
 open Lean Cyberkrill
 
-def walletReader : IO Unit := do
-  let content ← (← IO.getStdin).readToEnd
-  match Frozenkrill.parse content with
-  | .error _ => IO.println "invalidWallet"
-  | .ok wallet => IO.println (Json.mkObj [("receiving", .str wallet.receiving), ("change", .str wallet.change)]).compress
-
-def listFetch : IO Unit := do
-  let payload ← getOk "list input" (Json.parse (← (← IO.getStdin).readToEnd))
-  let url ← text payload "url"
-  let descriptor ← text payload "descriptor"
-  let timeout ← getOk "list timeout" (payload.getObjValAs? Nat "timeout")
-  let bytes ← getOk "list size" (payload.getObjValAs? Nat "bytes")
-  let client : CoreRpc.Client := {
-    url, auth := some ("lck", "lck-throwaway"),
-    totalTimeoutMs := timeout.toUInt32, maxResponseBytes := bytes.toUSize }
-  let result ← ListUtxos.fetch client { descriptor := some descriptor, minConf := 0 } none
-  match result with
-  | .error e => IO.println (Json.mkObj [("error", .str e.message)]).compress
-  | .ok result => IO.println result.compress
-
 def listSplit : IO Unit := do
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with

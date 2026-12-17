@@ -7,13 +7,41 @@ import CyberkrillTests.Support
 namespace CyberkrillTests
 open Cyberkrill Lean
 
-/-- Exercise the production writer using published entropy, without printing a phrase. -/
-def privateOutput (path : String) (nul : Bool := false) : IO Unit := do
+private def generateTo (path : String) : IO (UInt32 × String × String) := do
   let rows ← getOk "private output fixture" ((← load "../bitcoin/test-data/bip39-english-vectors.json").getArr?)
   let entropy ← bytes rows[0]! "entropy"
-  let (status, out, err) ← runCase { productionServices with entropy := fun _ => pure entropy }
-    ["generate-mnemonic", "-w", "12", "-o", if nul then path ++ String.singleton (Char.ofNat 0) ++ "suffix" else path]
-  IO.println (Json.mkObj [("status", toJson status.toNat),
-    ("stdout_empty", toJson out.isEmpty), ("stderr", toJson err)]).compress
+  runCase { productionServices with entropy := fun _ => pure entropy }
+    ["generate-mnemonic", "-w", "12", "-o", path]
+
+/-- Child entry: write published entropy through the production writer, printing no phrase. -/
+def privateOutputChild (path : String) : IO UInt32 := return (← generateTo path).1
+
+/-- The C writer creates owner-only files whatever the umask, and never touches an
+existing leaf or follows a link. -/
+def privateOutput : IO Unit := IO.FS.withTempDir fun dir => do
+  let created := (dir / "created.json").toString
+  let child ← IO.Process.output { cmd := "sh", args := #["-c",
+    "umask 000; exec \"$0\" --private-output \"$1\"", (← IO.appPath).toString, created] }
+  check "private output created" (child.exitCode == 0 && child.stdout.isEmpty && child.stderr.isEmpty)
+  let mode ← IO.Process.output { cmd := "stat", args := #["-c", "%a", created] }
+  check "private output mode under umask 000" (mode.stdout.trimAscii.toString == "600")
+  let phrase ← getOk "private output JSON" (Json.parse (← IO.FS.readFile created))
+  check "private output contents" ((phrase.getObjValAs? Nat "words").toOption == some 12)
+  let existing := dir / "existing"
+  IO.FS.writeFile existing "unchanged"
+  IO.FS.createDir (dir / "directory")
+  for (target, link) in [("existing", "link"), ("absent", "dangling")] do
+    let made ← IO.Process.output { cmd := "ln", args := #["-s", target, (dir / link).toString] }
+    check "private output link fixture" (made.exitCode == 0)
+  for leaf in ["existing", "link", "dangling", "directory"] do
+    let (status, out, err) ← generateTo (dir / leaf).toString
+    check s!"private output refuses {leaf}" (status == 1 && out.isEmpty &&
+      err == Error.outputPathExists.message ++ "\n")
+  check "private output keeps existing contents" ((← IO.FS.readFile existing) == "unchanged")
+  check "private output never follows a dangling link" (!(← (dir / "absent").pathExists))
+  let (status, out, err) ← generateTo ((dir / "nul").toString ++ "\x00suffix")
+  check "private output refuses NUL" (status == 1 && out.isEmpty && err == Error.outputFailure.message ++ "\n")
+  check "private output NUL creates nothing" (!(← (dir / "nul").pathExists))
+  IO.println "private output: owner-only creation, 4 existing-leaf refusals, NUL refusal"
 
 end CyberkrillTests

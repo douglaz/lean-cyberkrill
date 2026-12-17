@@ -11,11 +11,10 @@ import HttpCurl
 import Cyberkrill.Capabilities
 import Cyberkrill.App
 import Cyberkrill.CoreRpc
-import Cyberkrill.TestEntry
 
 /-! # Cyberkrill
 
-Reusable app services, command execution and guarded test URL entry points. -/
+Reusable app services and command execution. -/
 
 namespace Cyberkrill
 
