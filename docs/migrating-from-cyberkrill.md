@@ -32,8 +32,9 @@ below. [README.md](../README.md#differences-from-the-reference) gives the reason
 - **The MCP server** (`mcp-server`) is absent.
 - **Electrum, Esplora and the BDK routes**: `--electrum` and `--esplora` on `onchain-dca-report`,
   and `--descriptor` together with `--bitcoin-dir`, are refused with `unsupportedBackend`. The
-  three commands that create PSBTs refuse `--wallet-file` for the same reason. Every on-chain
-  command talks to Bitcoin Core over RPC.
+  three commands that create PSBTs refuse `--wallet-file` for the same reason. The five on-chain commands that talk to a node (`onchain-list-utxos`,
+  `onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos`, and
+  `onchain-dca-report`) use Bitcoin Core over RPC; `onchain-decode-psbt` runs offline.
 
 ## Differences a user or a script will meet
 

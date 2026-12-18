@@ -4,7 +4,7 @@
 #
 # Runs the offline commands of the port and of the Reference on the same inputs and compares
 # them: parsed JSON values (or the printed text when a command prints no JSON) and success or
-# failure. Every row is EQUAL, DOCUMENTED_DIFF (a difference README.md "Differences from the
+# refusal (rejecting signal deaths). Every row is EQUAL, DOCUMENTED_DIFF (a difference README.md "Differences from the
 # Reference" lists, named in the row) or MISMATCH. The script exits 1 on any MISMATCH.
 #
 #   bash scripts/equivalence-run.sh [<lean-binary> [<rust-binary>]]
@@ -32,14 +32,6 @@ export LC_ALL=C
 usage_error() { echo "usage error: $*" >&2; exit 2; }
 reference_commit=27cad1faba86260b06665a89f0af5134d23525c2
 
-if [[ ${1:-} == --inside ]]; then
-    # Second stage, inside the network namespace.
-    work=$2
-    export HOME=$work/home
-    mkdir -p "$HOME"
-    exec python3 -I "$work/compare.py" "$work"
-fi
-
 (( $# <= 2 )) || usage_error "equivalence-run.sh [<lean-binary> [<rust-binary>]]"
 for tool in python3 unshare ip; do
     command -v "$tool" >/dev/null || usage_error "required tool missing: $tool"
@@ -65,6 +57,7 @@ done
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/home" 
 cp "$repo/packages/lightning/test-data/bolt11.json" "$work/bolt11.json"
 cp "$repo/packages/fedimint-invite/test-data/primary.json" "$work/invites.json"
 cp "$repo/packages/bitcoin/BitcoinTests/PsbtVectors.lean" "$work/PsbtVectors.lean"
@@ -103,13 +96,31 @@ def write(name, data):
 rows = []
 
 
+def json_equal(a, b):
+    """Strict JSON value equality: bool never equals int/float."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(json_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def val_equal(lv, rv):
+    return lv[0] == rv[0] and json_equal(lv[1], rv[1])
+
+
 def row(command, case, lean_r, rust_r, documented=None):
     """documented(lean_exit, lean_value, ref_exit, ref_value) names the README difference a
     mismatch is, or returns None."""
     (lc, lo), (rc, ro) = lean_r, rust_r
     lv, rv = parse(lo), parse(ro)
+    if lc < 0 or rc < 0:
+        rows.append(("MISMATCH", command, case, lc, rc, "process killed by signal"))
+        return lv, rv
     same_outcome = (lc == 0) == (rc == 0)
-    same_value = lc != 0 or lv == rv
+    same_value = lc != 0 or val_equal(lv, rv)
     if same_outcome and same_value:
         verdict, why = "EQUAL", ""
     else:
@@ -128,14 +139,17 @@ def diff_keys(lv, rv):
     if lv[0] != "json" or rv[0] != "json" or not isinstance(lv[1], dict) or not isinstance(rv[1], dict):
         return None
     keys = set(lv[1]) | set(rv[1])
-    return {k for k in keys if lv[1].get(k, None) != rv[1].get(k, None) or (k in lv[1]) != (k in rv[1])}
+    return {k for k in keys if (k in lv[1]) != (k in rv[1]) or not json_equal(lv[1][k], rv[1][k])}
 
 
 # version ----------------------------------------------------------------------------------
 version_doc = ("Files and flags: version prints the port's own version, 0.1.0; the Reference at "
                "this commit prints 0.2.0")
 row("version", "-", *both(["version"]),
-    lambda lc, lv, rc, rv: version_doc if lc == 0 and rc == 0 and diff_keys(lv, rv) == {"version"} else None)
+    lambda lc, lv, rc, rv: version_doc if (
+        lc == 0 and rc == 0 and diff_keys(lv, rv) == {"version"}
+        and lv[1].get("version") == "0.1.0" and rv[1].get("version") == "0.2.0"
+    ) else None)
 
 # convert-amount: unit amounts only (a fiat amount makes a request) ------------------------
 precision = "Amounts and JSON numbers: precision below one millisatoshi is refused, as are exponent forms and inf, nan and infinity"
@@ -245,7 +259,10 @@ for set_name, n in expected.items():
                 return v2_doc
             if set_name == "bip370Invalid" and lc != 0 and rc == 0 and title.startswith("PSBTv0"):
                 return v2_fields_doc
-            if lc == 0 and rc == 0 and title == "PSBT with 0 inputs" and diff_keys(lv, rv) == {"fee"}:
+            if (lc == 0 and rc == 0 and title == "PSBT with 0 inputs"
+                    and diff_keys(lv, rv) == {"fee"}
+                    and lv[1].get("fee") is None
+                    and type(rv[1].get("fee")) is int and rv[1].get("fee") == 0):
                 return fee_doc
             return None
         row("onchain-decode-psbt", f"{set_name}: {title[:60]}", *both(["onchain-decode-psbt", b64]), documented)
@@ -256,18 +273,33 @@ def mnemonic(binary, args):
                        env={"HOME": os.environ["HOME"], "PATH": "/nonexistent"})
     try:
         j = json.loads(p.stdout)
-        shape = (len(j["mnemonic"].split()), j.get("words"), j.get("entropy_bits"))
+        if (isinstance(j, dict) and isinstance(j.get("mnemonic"), str)
+                and type(j.get("words")) is int and type(j.get("entropy_bits")) is int):
+            shape = (len(j["mnemonic"].split()), j["words"], j["entropy_bits"])
+        else:
+            shape = None
     except Exception:
-        shape = (0, None, None)
+        shape = None
     return p.returncode, shape
 
 
-for args in [[], ["-w", "12"], ["-w", "15"], ["-w", "18"], ["-w", "21"], ["-w", "24"], ["-w", "13"]]:
+for args, exp_w in [([], 24), (["-w", "12"], 12), (["-w", "15"], 15), (["-w", "18"], 18),
+                    (["-w", "21"], 21), (["-w", "24"], 24), (["-w", "13"], None)]:
     (lc, ls), (rc, rs) = mnemonic(lean, args), mnemonic(rust, args)
-    ok = (lc == 0) == (rc == 0) and (lc != 0 or ls == rs)
     case = " ".join(args) or "(default)"
-    rows.append(("EQUAL" if ok else "MISMATCH", "generate-mnemonic", f"{case}: words {ls[0]} / {rs[0]}",
-                 lc, rc, "" if ok else "word count, words or entropy_bits differ"))
+    lw = ls[0] if ls is not None else "invalid"
+    rw = rs[0] if rs is not None else "invalid"
+    if lc < 0 or rc < 0:
+        ok, why = False, "process killed by signal"
+    elif exp_w is None:
+        ok = lc > 0 and rc > 0
+        why = "" if ok else "expected refusal from both binaries"
+    else:
+        exp_shape = (exp_w, exp_w, exp_w * 32 // 3)
+        ok = lc == 0 and rc == 0 and ls == exp_shape and rs == exp_shape
+        why = "" if ok else "unexpected exit status, word count, words or entropy_bits"
+    rows.append(("EQUAL" if ok else "MISMATCH", "generate-mnemonic", f"{case}: words {lw} / {rw}",
+                 lc, rc, why))
 
 # Table --------------------------------------------------------------------------------------
 w_cmd = max(len(r[1]) for r in rows)
@@ -284,7 +316,7 @@ PY
 echo "lean: $lean"
 echo "reference: $rust"
 set +e
-unshare -rn sh -c 'ip link set lo up && exec bash "$0" --inside "$1"' "$script_dir/equivalence-run.sh" "$work"
+unshare -rn sh -c 'ip link set lo up && HOME="$1/home" exec python3 -I "$1/compare.py" "$1"' _ "$work"
 status=$?
 set -e
 exit "$status"

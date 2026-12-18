@@ -7,9 +7,10 @@ reason) that `git apply` skips. The patches change MIT-licensed upstream files a
 MIT, the licence of the files they change.
 
 ```bash
+REPO_ROOT=$PWD
 git clone https://github.com/febyeji/lean-miniscript "$TMP_ROOT/lean-miniscript"
 git -C "$TMP_ROOT/lean-miniscript" checkout cb9bc5f2f80987ad18b696a9c660f90f4bc1b6bd
-git -C "$TMP_ROOT/lean-miniscript" apply --check docs/upstream-patches/lean-miniscript-000*.patch
+git -C "$TMP_ROOT/lean-miniscript" apply --check "$REPO_ROOT"/docs/upstream-patches/lean-miniscript-000*.patch
 ```
 
 | Patch | Upstream @ commit | Files | Why |

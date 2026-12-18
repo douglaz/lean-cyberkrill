@@ -701,7 +701,7 @@ copyright notice and licence files. Distributing the static binary carries these
     international domain names: LNURL, Lightning-address and guardian URLs already refuse
     non-ASCII hosts, and the price feeds and CoinGecko have fixed ASCII URLs; `--rpc-url` was not
     checked). Not tried; the static link table and the checks would change.
-- **Notices.** MIT (mimalloc, musl, libsecp256k1, nghttp2, nghttp3, ngtcp2, libpsl, brotli, lean4-cli,
+- **Notices.** MIT (mimalloc, libuv, musl, libsecp256k1, nghttp2, nghttp3, ngtcp2, libpsl, brotli, lean4-cli,
   the copied lean4-hash and lean-miniscript code, the BIP39 wordlist, Bitcoin Core's vectors),
   BSD-2-Clause and BSD-3-Clause (libssh2, zstd, libuv's `tree.h`, the BIP173 and BIP350 vectors), ISC
   (libuv's `inet.c`), curl and Unicode licences: the release carries each copyright notice and

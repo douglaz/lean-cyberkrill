@@ -41,11 +41,12 @@ Each archive comes from one component below.
 Lean's sources carry one change in this build: `nix/musl/lean-musl.nix` rewrites three link-flag
 lines of `src/CMakeLists.txt`. No file compiled into the binary changes.
 
-## 2. Compiled into every build of the libraries and the app
+## 2. Compiled into the Lean packages and the app
 
-These are in the Lean code itself, so the default `nix build`, the static binary and any build of
-the libraries contain them. Each has its notice beside the files in the tree, except lean4-cli,
-which the flake fetches.
+These sit in the Lean code or flake inputs of the packages named below. The app (both the default
+`nix build` and the static binary) compiles them all; a standalone build of a single library
+compiles only the rows belonging to that library and its dependencies. Each has its notice beside
+the files in the tree, except lean4-cli, which the flake fetches.
 
 | Material | Source | Licence | Notice |
 |---|---|---|---|
