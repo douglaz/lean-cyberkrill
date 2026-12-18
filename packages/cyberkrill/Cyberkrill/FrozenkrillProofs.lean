@@ -45,7 +45,7 @@ theorem u32_eq_ok_iff (j : Json) (n : Nat) :
   rw [u32_spec, getNat?_eq_ok_iff]
 
 /-- A run of digits read as a number, as `singlesig` reads what `firstMultisig` returns. -/
-theorem toNat?_ofList_digits {ds : List Char} (nonempty : ds ≠ [])
+private theorem toNat?_ofList_digits {ds : List Char} (nonempty : ds ≠ [])
     (all : ∀ c ∈ ds, digit c = true) :
     (String.ofList ds).toNat? = some (Nat.ofDigitChars 10 ds 0) := by
   have isDigit : ∀ c ∈ ds, c.isDigit = true := fun c mem => by

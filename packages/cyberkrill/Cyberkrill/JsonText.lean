@@ -479,11 +479,6 @@ termination_by 2 * cs.length + 1
 decreasing_by all_goals shorter
 end
 
-/-- A parsed value used up input: what follows is shorter than the text it started at. -/
-theorem parseSyntax_consumes {cs : List Char} {value : Syntax α} {rest : Rest (skip cs).length}
-    (_ : parseSyntax string other cs = some (value, rest)) :
-    rest.1.length < (skip cs).length := rest.2
-
 end
 
 private theorem length_eraseDups_le {α : Type} [BEq α] [LawfulBEq α] (l : List α) :
