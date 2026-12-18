@@ -117,8 +117,23 @@ pkgs.stdenvNoCC.mkDerivation {
     cmp "$bin" "$TMPDIR/relinked"
     echo "Archives the static link took members from, with the number of members:"
     sed -n 's/^(\([^)]*\.a\)).*/\1/p' "$TMPDIR/trace" | sort | uniq -c
-    all_archives=$(grep -oE '/[^()[:space:]]+\.a' "$TMPDIR/trace" | sort -u)
-    openssl_archives=$(printf '%s\n' "$all_archives" | grep -E '/lib(ssl|crypto)\.a$' || true)
+    all_archives=$(awk '
+      {
+        for (i = 1; i <= NF; i++) {
+          tok = $i
+          if (substr(tok, 1, 1) == "(") {
+            c = index(tok, ")")
+            if (c > 2) tok = substr(tok, 2, c - 2)
+            else continue
+          } else {
+            p = index(tok, "(")
+            if (p > 1) tok = substr(tok, 1, p - 1)
+          }
+          if (tok ~ /\.a$/) print tok
+        }
+      }
+    ' "$TMPDIR/trace" | sort -u)
+    openssl_archives=$(printf '%s\n' "$all_archives" | grep -E '(^|/)lib(ssl|crypto)\.a$' || true)
     expected_openssl=$(printf '%s\n%s\n' "${opensslLibDir}/libcrypto.a" "${opensslLibDir}/libssl.a" | sort)
     if [ "$openssl_archives" != "$expected_openssl" ]; then
       echo "unexpected OpenSSL archives in link trace:" >&2
