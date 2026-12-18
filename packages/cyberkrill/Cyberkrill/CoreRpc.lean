@@ -4,10 +4,11 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.Amount
 import HttpCurl
+import Cyberkrill.JsonText
 import Cyberkrill.RpcFlags
 
 namespace Cyberkrill.CoreRpc
-open Lean Bitcoin
+open Lean Bitcoin JsonText
 
 /-- Failure data deliberately excludes request/response bodies, credentials and IO exceptions. -/
 inductive Error where
@@ -33,17 +34,20 @@ def pairAuth (user password : Option String) : Option (String × String) := do
   return (← user, ← password)
 
 -- Match the Unicode whitespace accepted around the reference cookie.
-private def cookieSpace (c : Char) : Bool :=
+def cookieSpace (c : Char) : Bool :=
   let n := c.toNat
   (9 ≤ n && n ≤ 13) || n == 32 || n == 0x85 || n == 0xA0 || n == 0x1680 ||
     (0x2000 ≤ n && n ≤ 0x200A) || [0x2028, 0x2029, 0x202F, 0x205F, 0x3000].contains n
 
+def cookieTrim (cookie : String) : List Char :=
+  cookie.toList.dropWhile cookieSpace |>.reverse.dropWhile cookieSpace |>.reverse
+
 /-- Trim the cookie, then split at the first colon; empty components remain present. -/
 def parseCookie (cookie : String) : Option (String × String) :=
-  let trimmed := String.ofList (cookie.toList.dropWhile cookieSpace |>.reverse.dropWhile cookieSpace |>.reverse)
-  match trimmed.splitOn ":" with
-  | user :: password :: rest => some (user, String.intercalate ":" (password :: rest))
-  | _ => none
+  let text := cookieTrim cookie
+  match text.dropWhile (· != ':') with
+  | _ :: password => some (String.ofList (text.takeWhile (· != ':')), String.ofList password)
+  | [] => none
 
 /-- An explicitly empty directory denotes the working directory, as in the reference. -/
 def cookiePath (directory : String) : System.FilePath :=
@@ -70,22 +74,40 @@ structure Client where
 def Client.ofFlags (flags : RpcFlags) : IO Client := do
   return { url := flags.url, auth := ← resolveAuth flags }
 
+/-- The result in a parsed response: an object with no `error` other than null. -/
+def decodeValue (value : Json) : Except Error Json := do
+  let _ ← value.getObj?.mapError (fun _ => Error.malformed)
+  if let .ok error := value.getObjVal? "error" then
+    unless error.isNull do throw (.rpc (error.getObjValAs? Int "code").toOption)
+  value.getObjVal? "result" |>.mapError (fun _ => Error.missingResult)
+
 def decodeResponse (response : HttpCurl.Response) : Except Error Json := do
   unless response.status >= 200 && response.status < 300 do throw (.http response.status)
   let some body := String.fromUTF8? response.body | throw .malformed
-  let value ← (Json.parse body).mapError (fun _ => Error.malformed)
-  let _ ← value.getObj?.mapError (fun _ => Error.malformed)
-  if let .ok error := value.getObjVal? "error" then
-    unless error == .null do throw (.rpc (error.getObjValAs? Int "code").toOption)
-  value.getObjVal? "result" |>.mapError (fun _ => Error.missingResult)
+  decodeValue (← (Json.parse body).mapError (fun _ => Error.malformed))
 
 -- JsonNumber's printer can emit an empty fractional part for zero with a large
 -- exponent. Canonicalize zero recursively, leaving every exact value unchanged.
-private partial def wireJson : Json → Json
+mutual
+def wireJson : Json → Json
   | .num n => if n.mantissa == 0 then .num 0 else .num n
-  | .arr values => .arr (values.map wireJson)
-  | .obj fields => Json.mkObj (fields.toArray.toList.map fun (k, v) => (k, wireJson v))
+  | .arr ⟨values⟩ => .arr ⟨wireValues [] values⟩
+  | .obj ⟨⟨fields⟩⟩ => .obj ⟨⟨wireFields fields⟩⟩
   | value => value
+
+/-- The values rewritten in order after `acc` reversed, in constant stack in array length at a
+fixed nesting depth. -/
+def wireValues (acc : List Json) : List Json → List Json
+  | [] => acc.reverse
+  | value :: values => wireValues (wireJson value :: acc) values
+
+/-- Every key stays where it is; only the values change. -/
+def wireFields : Std.DTreeMap.Internal.Impl String (fun _ => Json) →
+    Std.DTreeMap.Internal.Impl String (fun _ => Json)
+  | .leaf => .leaf
+  | .inner size key value left right =>
+    .inner size key (wireJson value) (wireFields left) (wireFields right)
+end
 
 def Client.call (client : Client) (method : String) (params : Array Json)
     (mapResult : String → Json → Json := fun _ value => value) : IO (Except Error Json) := do
@@ -206,50 +228,127 @@ def Client.walletCreateFundedPsbt (client : Client) (inputs : Array Input)
       psbt := ← string raw "psbt", fee := ← amount (← field raw "fee"),
       changePosition := ← shape (raw.getObjValAs? Int "changepos") }
 
+/-- A run of digits that is not negative zero and is followed by a delimiter: what follows it
+and the whitespace after it. -/
+def positionDigits (negative : Bool) (cs : List Char) : Option (List Char) :=
+  let digits := cs.takeWhile isDigit
+  if digits.isEmpty || (negative && digits == ['0']) then none else
+    match cs.dropWhile isDigit with
+    | next :: rest =>
+      if [' ', '\t', '\r', '\n', ',', '}'].contains next then some (skip (next :: rest)) else none
+    | [] => none
+
 -- JsonNumber retains exact values but erases exponent spelling and negative
 -- zero. The command's as_i64 default needs the original token classification.
-open Std.Internal.Parsec Std.Internal.Parsec.String in
-private def positionNumber : Parser Bool := do
-  let negative ← (pchar '-' *> pure true) <|> pure false
-  let digits ← many1Chars digit
-  if negative && digits == "0" then fail "noninteger token"
-  let next ← peek!
-  unless [' ', '\t', '\r', '\n', ',', '}'].contains next do fail "noninteger token"
-  ws
-  return true
+def positionNumber : List Char → Option (List Char)
+  | '-' :: rest => positionDigits true rest
+  | cs => positionDigits false cs
 
-open Std.Internal.Parsec Std.Internal.Parsec.String in
-private partial def positionMembers (key : String) (special : Parser Bool) (found : Bool) : Parser Bool := do
-  let _ ← pchar '"'
-  let name ← Lean.Json.Parser.str
-  ws
-  let _ ← pchar ':'
-  ws
-  let flag ← if name == key then special else Lean.Json.Parser.anyCore *> pure false
-  let found := if name == key then flag else found
-  let delimiter ← any
-  ws
-  if delimiter == '}' then return found
-  if delimiter == ',' then positionMembers key special found else fail "object separator"
+theorem positionDigits_length {cs rest : List Char} {negative : Bool}
+    (h : positionDigits negative cs = some rest) : rest.length < cs.length := by
+  unfold positionDigits at h
+  dsimp only at h
+  split at h
+  · simp at h
+  · rename_i nonempty
+    split at h
+    · rename_i next tail dropped
+      split at h
+      · simp only [Option.some.injEq] at h
+        subst h
+        have taken : 0 < (cs.takeWhile isDigit).length := by
+          apply List.length_pos_iff.mpr
+          intro empty
+          simp [empty] at nonempty
+        have total := congrArg List.length (List.takeWhile_append_dropWhile (p := isDigit) (l := cs))
+        rw [List.length_append, dropped] at total
+        have := skip_length_le (next :: tail)
+        omega
+      · simp at h
+    · simp at h
 
-open Std.Internal.Parsec Std.Internal.Parsec.String in
-private def positionObject (key : String) (special : Parser Bool) : Parser Bool := do
-  let _ ← pchar '{'
-  ws
-  if (← peek!) == '}' then skip; ws; return false
-  positionMembers key special false
+theorem positionNumber_length {cs rest : List Char} (h : positionNumber cs = some rest) :
+    rest.length < cs.length := by
+  unfold positionNumber at h
+  split at h
+  · have := positionDigits_length h
+    simp only [List.length_cons]
+    omega
+  · exact positionDigits_length h
 
-open Std.Internal.Parsec Std.Internal.Parsec.String in
-private def positionInteger (body : String) : Bool :=
-  let scalar := attempt positionNumber <|> (Lean.Json.Parser.anyCore *> pure false)
-  let result := attempt (positionObject "changepos" scalar) <|> (Lean.Json.Parser.anyCore *> pure false)
-  (Parser.run (do ws; let flag ← positionObject "result" result; eof; pure flag) body).toOption.getD false
+/-- An integer token gives `true`; any other value gives `false`. -/
+def positionScalar (cs : List Char) : Option (Bool × Rest cs.length) :=
+  match h : positionNumber cs with
+  | some rest => some (true, ⟨rest, positionNumber_length h⟩)
+  | none => (value cs).map (false, ·)
 
-private def commandPosition (body : String) (value : Json) : Json :=
+/-- The members of an object after its brace: the flag `special` gives for the last member
+named `key`, or `found` when there is none. Every other value only has to be JSON. -/
+def positionMembers (key : String) (special : (cs : List Char) → Option (Bool × Rest cs.length))
+    (found : Bool) (cs : List Char) : Option (Bool × Rest cs.length) :=
+  match cs with
+  | '"' :: rest =>
+    match h : stringBody rest with
+    | some (name, afterKey) =>
+      have := stringBody_length h
+      match h' : skip afterKey with
+      | ':' :: afterColon =>
+        have := length_lt_of_skip h'
+        have := skip_length_le afterColon
+        match (if name == key then special (skip afterColon)
+            else (value (skip afterColon)).map (false, ·)) with
+        | some (flag, ⟨'}' :: after, _⟩) =>
+          have := skip_length_le after
+          some (if name == key then flag else found,
+            ⟨skip after, by simp only [List.length_cons] at *; omega⟩)
+        | some (flag, ⟨',' :: after, _⟩) =>
+          have := skip_length_le after
+          match positionMembers key special (if name == key then flag else found) (skip after) with
+          | some (flag, ⟨after', _⟩) =>
+            some (flag, ⟨after', by simp only [List.length_cons] at *; omega⟩)
+          | none => none
+        | _ => none
+      | _ => none
+    | none => none
+  | _ => none
+termination_by cs.length
+decreasing_by simp only [List.length_cons] at *; omega
+
+def positionObject (key : String) (special : (cs : List Char) → Option (Bool × Rest cs.length))
+    (cs : List Char) : Option (Bool × Rest cs.length) :=
+  match cs with
+  | '{' :: rest =>
+    match h : skip rest with
+    | '}' :: after =>
+      have := length_lt_of_skip h
+      have := skip_length_le after
+      some (false, ⟨skip after, by simp only [List.length_cons]; omega⟩)
+    | members =>
+      have : members.length ≤ rest.length := h ▸ skip_length_le rest
+      match positionMembers key special false members with
+      | some (flag, ⟨after, _⟩) => some (flag, ⟨after, by simp only [List.length_cons]; omega⟩)
+      | none => none
+  | _ => none
+
+/-- The value of `"result"`: an object whose last `"changepos"` is an integer token gives
+`true`; any other value gives `false`. -/
+def positionResult (cs : List Char) : Option (Bool × Rest cs.length) :=
+  match positionObject "changepos" positionScalar cs with
+  | some found => some found
+  | none => (value cs).map (false, ·)
+
+/-- Whether `"changepos"` in the last `"result"` of the response is written as an integer:
+digits with an optional sign, no fraction, no exponent and not negative zero. -/
+def positionInteger (body : String) : Bool :=
+  match positionObject "result" positionResult (skip body.toList) with
+  | some (flag, ⟨[], _⟩) => flag
+  | _ => false
+
+/-- Unless Core wrote the change position as an integer, the command sees none. -/
+def commandPosition (body : String) (value : Json) : Json :=
   if positionInteger body then value else
     match value with
-    | .obj fields => Json.mkObj (fields.toArray.toList.map fun (name, value) =>
-        (name, if name == "changepos" then .null else value))
+    | .obj fields => .obj (fields.map fun name value => if name == "changepos" then .null else value)
     | _ => value
 
 /-- Omit empty command options, retaining the supplied client's limits/auth.

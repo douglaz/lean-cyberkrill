@@ -2,7 +2,10 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
+import Cyberkrill.CoreRpcProofs
 import Cyberkrill.FiatProofs
+import Cyberkrill.FrozenkrillProofs
+import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.MoveUtxosProofs
 
 /-! # Statement pins
@@ -95,3 +98,168 @@ example : type_of% @convertFiat_zero_fiat = (∀ (fiat : FiatAmount) (price : Ex
     (prec : FiatConversionPrecision), fiat.amount.numerator = 0 → 0 < fiat.amount.denominator →
     0 < price.numerator → 0 < price.denominator →
       convertFiat fiat fiat.currency price prec = .ok ⟨0⟩) := rfl
+
+/-! ## The frozenkrill export of `onchain-list-utxos --wallet-file` -/
+
+namespace Frozenkrill
+open Lean JsonText
+
+example : type_of% @u32_spec = (∀ (j : Json) (n : Nat),
+    u32 j = .ok n ↔ j.getNat? = .ok n ∧ n ≤ 4294967295) := rfl
+
+example : type_of% @singlesig_spec = (∀ (value : String) (single : Bool),
+    singlesig value = .ok single ↔
+      (single = true ∧ value.toLower = "singlesig") ∨
+      (single = false ∧ value.toLower ≠ "singlesig" ∧ ∃ m n a b,
+        firstMultisig value.toLower.toList = some (m, n) ∧ digitsNat m = some a ∧
+        digitsNat n = some b ∧ 0 < a ∧ a ≤ b ∧ b ≤ 15)) := rfl
+
+example : type_of% @checkObject_spec = (∀ (value : Syntax) (known : List String)
+    (fields : List (String × Syntax)), checkObject value known = .ok fields ↔
+      value = .object fields true ∧
+      ((fields.map (·.1)).filter (known.contains ·)).Nodup ∧
+      ∀ field ∈ fields, field.1 ∈ known → validAtom field.2 = true) := rfl
+
+example : type_of% @checkSyntax_spec = (∀ (text : String) (single : Bool),
+    checkSyntax text single = .ok () ↔ ∃ root rest fields,
+      parseSyntax text.toList = some (root, rest) ∧ skip rest.1 = [] ∧
+      checkObject root (known single) = .ok fields ∧
+      ∀ key values, (key, JsonText.Syntax.array values) ∈ fields →
+        key = "receiving_addresses" ∨ key = "change_addresses" →
+        ∀ item ∈ values, addressSyntax item = true) := rfl
+
+example : type_of% @parseValue_ok = (∀ (text : String) (j : Json) (w : Wallet),
+    parseValue text j = .ok w →
+      string j "wallet" = .ok "frozenkrill" ∧ ∃ sigtype single,
+        string j "sigtype" = .ok sigtype ∧ singlesig sigtype = .ok single ∧
+        checkSyntax text single = .ok () ∧
+        (∃ version n, required j "version" = .ok version ∧ u32 version = .ok n) ∧
+        string j (if single then "singlesig_receiving_output_descriptor"
+          else "receiving_output_descriptor") = .ok w.receiving ∧
+        string j (if single then "singlesig_change_output_descriptor"
+          else "change_output_descriptor") = .ok w.change) := rfl
+
+example : type_of% @parseValue_rejects_wrong_wallet = (∀ (text : String) (j : Json),
+    string j "wallet" ≠ .ok "frozenkrill" → ∃ e, parseValue text j = .error e) := rfl
+
+end Frozenkrill
+
+/-! ## The invoice file of `ln-encode-invoice` and the invite file of `fm-encode-invite` -/
+
+namespace InvoiceJson
+open Lean JsonText
+
+example : invoiceNumbers =
+    ["amount_msats", "timestamp_millis", "expiry_seconds", "min_final_cltv_expiry"] := rfl
+
+example : type_of% @digits_spec = (∀ literal : List Char,
+    digits literal = true ↔ literal ≠ [] ∧ ∀ c ∈ literal, '0' ≤ c ∧ c ≤ '9') := rfl
+
+example : type_of% @structFields_spec = (∀ (value : Syntax) (known : List String)
+    (fields : List (String × Syntax)), structFields value known = .ok fields ↔
+      value = .object fields true ∨
+      ∃ values, value = .array values ∧ values.length = known.length ∧
+        fields = known.zip values) := rfl
+
+example : type_of% @checkObject_spec = (∀ (value : Syntax) (known numbers : List String)
+    (fields : List (String × Syntax)), checkObject value known numbers = .ok fields ↔
+      structFields value known = .ok fields ∧
+      ((fields.map (·.1)).filter (known.contains ·)).Nodup ∧
+      ∀ field ∈ fields, fieldValid known numbers field = true) := rfl
+
+example : type_of% @fieldValid_number = (∀ {known numbers : List String} {key : String}
+    {literal : List Char}, fieldValid known numbers (key, .atom (.number, literal)) = true →
+      key ∈ numbers → digits literal = true) := rfl
+
+example : type_of% @validateSyntax_spec = (∀ input : String,
+    validateSyntax input = .ok () ↔ ∃ root rest fields,
+      parseSyntax input.toList = some (root, rest) ∧ skip rest.1 = [] ∧
+      checkObject root invoiceFields invoiceNumbers = .ok fields ∧
+      ∀ field ∈ fields, invoiceField field = true) := rfl
+
+example : type_of% @validateInviteSyntax_spec = (∀ input : String,
+    validateInviteSyntax input = .ok () ↔ ∃ root rest fields,
+      parseSyntax input.toList = some (root, rest) ∧ skip rest.1 = [] ∧
+      structFields root inviteFields = .ok fields ∧
+      ((fields.map (·.1)).filter (inviteFields.contains ·)).Nodup ∧
+      ∀ field ∈ fields, inviteField field = true) := rfl
+
+example : type_of% @structObject_spec = (∀ (value : Json) (fields : List String) (result : Json),
+    structObject value fields = .ok result ↔
+      (∃ members, value = .obj members ∧ result = value) ∨
+      (∃ values, value = .arr values ∧ values.size = fields.length ∧
+        result = Json.mkObj (fields.zip values.toList))) := rfl
+
+example : type_of% @enumName_spec = (∀ (value : Json) (name : String),
+    enumName value = .ok name ↔
+      value = .str name ∨
+        ∃ members, value = .obj members ∧ members.toList = [(name, .null)]) := rfl
+
+end InvoiceJson
+
+/-! ## Core's JSON-RPC: the cookie, the request body, the response and its amounts -/
+
+namespace CoreRpc
+open Lean
+
+example : type_of% @decodeValue_spec = (∀ value result : Json,
+    decodeValue value = .ok result ↔ ∃ members, value = .obj members ∧
+      (∀ error, value.getObjVal? "error" = .ok error → error = .null) ∧
+      value.getObjVal? "result" = .ok result) := rfl
+
+example : type_of% @decodeValue_malformed = (∀ value : Json,
+    (∀ members, value ≠ .obj members) → decodeValue value = .error .malformed) := rfl
+
+example : type_of% @decodeValue_rpc = (∀ value error : Json,
+    value.getObjVal? "error" = .ok error → error ≠ .null →
+      decodeValue value = .error (.rpc (error.getObjValAs? Int "code").toOption)) := rfl
+
+example : type_of% @decodeValue_missingResult = (∀ (value : Json)
+    (members : Std.TreeMap.Raw String Json compare), value = .obj members →
+    (∀ error, value.getObjVal? "error" = .ok error → error = .null) →
+    (∀ result, value.getObjVal? "result" ≠ .ok result) →
+      decodeValue value = .error .missingResult) := rfl
+
+example : type_of% @amount_spec = (∀ (value : Json) (a : Amount),
+    amount value = .ok a ↔
+      ∃ n, value = .num n ∧ (a.msat : Int) * 10 ^ n.exponent = n.mantissa * 10 ^ 11) := rfl
+
+example : type_of% @amount_refused = (∀ value : Json,
+    (∀ a, amount value ≠ .ok a) → amount value = .error .invalidAmount) := rfl
+
+example : type_of% @amount_amountJson_roundtrip =
+    (∀ a : Amount, amount (amountJson a) = .ok a) := rfl
+
+example : type_of% @parseCookie_spec = (∀ cookie user password : String,
+    parseCookie cookie = some (user, password) ↔
+      ∃ name secret, cookieTrim cookie = name ++ ':' :: secret ∧ ':' ∉ name ∧
+        user = String.ofList name ∧ password = String.ofList secret) := rfl
+
+example : type_of% @parseCookie_none = (∀ cookie : String,
+    parseCookie cookie = none ↔ ':' ∉ cookieTrim cookie) := rfl
+
+example : type_of% @wireJson_num = (∀ n : JsonNumber,
+    wireJson (.num n) = if n.mantissa = 0 then .num 0 else .num n) := rfl
+
+example : type_of% @wireJson_arr = (∀ values : Array Json,
+    wireJson (.arr values) = .arr (values.map wireJson)) := rfl
+
+example : type_of% @wireJson_getObjVal? = (∀ (value : Json) (key : String),
+    (wireJson value).getObjVal? key = (value.getObjVal? key).map wireJson) := rfl
+
+example : type_of% @commandPosition_preserves_other_fields = (∀ (body : String) (value : Json)
+    (key : String), key ≠ "changepos" →
+      (commandPosition body value).getObjVal? key = value.getObjVal? key) := rfl
+
+example : type_of% @commandPosition_changepos = (∀ (body : String) (value : Json),
+    positionInteger body = false →
+      (commandPosition body value).getObjVal? "changepos" =
+        (value.getObjVal? "changepos").map fun _ => .null) := rfl
+
+example : type_of% @positionNumber_spec = (∀ cs rest : List Char,
+    positionNumber cs = some rest ↔ ∃ negative digits next tail,
+      cs = (if negative then '-' :: digits else digits) ++ next :: tail ∧ digits ≠ [] ∧
+      (∀ c ∈ digits, JsonText.isDigit c = true) ∧ next ∈ [' ', '\t', '\r', '\n', ',', '}'] ∧
+      (negative = true → digits ≠ ['0']) ∧ rest = JsonText.skip (next :: tail)) := rfl
+
+end CoreRpc

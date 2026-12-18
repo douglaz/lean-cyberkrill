@@ -8,6 +8,7 @@ import CyberkrillTests.Mnemonic
 import CyberkrillTests.Output
 import CyberkrillTests.PrivateOutput
 import CyberkrillTests.Offline
+import CyberkrillTests.JsonText
 import CyberkrillTests.Rpc
 import CyberkrillTests.ListUtxos
 import CyberkrillTests.PsbtCommands
@@ -31,6 +32,8 @@ def main (args : List String) : IO UInt32 := do
       outputBoundaries
       privateOutput
       offlineBoundaries
+      jsonTextAgreement
+      frozenkrillExport
       rpcPure
       listBoundaries
       psbtBoundaries

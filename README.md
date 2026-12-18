@@ -137,7 +137,7 @@ The `ProofPin` module of each library and of the app states its headline theorem
 | `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
 | `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
 | `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
-| `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient half up to a millisatoshi and then applies the requested precision. Both amounts must fit in 64 bits, and nonzero fiat must produce a positive result. |
+| `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient half up to a millisatoshi and then applies the requested precision. Both amounts must fit in 64 bits, and nonzero fiat must produce a positive result. No function the app defines is `partial`. A frozenkrill export, an invoice file and an invite file pass only as one JSON value with no trailing data, no known field written twice and no lone surrogate where a string is read; an unsigned field passes only when written in digits. `Frozenkrill.parseValue` refuses an export under another wallet name, and `CoreRpc.decodeValue` returns the `result` field of a JSON object if and only if `result` is present and `error` is absent or null. A change position counts only when written as an integer, never as `1.0`, `1e0` or `-0`. `CoreRpc.amount` reads a Core JSON amount exactly or refuses it, and `CoreRpc.amountJson` writes one that `CoreRpc.amount` reads back unchanged. Before a request is printed `CoreRpc.wireJson` canonicalizes zero `JsonNumber` values and preserves every nonzero `JsonNumber` value, string, boolean, and null. Only `changepos` is ever cleared in a funded-PSBT result. |
 
 Known limits:
 
@@ -145,8 +145,14 @@ Known limits:
   [`packages/bitcoin/docs/bech32-4-error-plan.md`](packages/bitcoin/docs/bech32-4-error-plan.md) has
   the plan.
 - No theorem covers the price median yet, or the parsing of a fiat amount or a quote before it is
-  converted. `plan.md` requires the median proof for v1. Nine parser functions in the app are `partial`,
-  so nothing can be proved about them until they are rewritten.
+  converted. `plan.md` requires the median proof for v1. The DCA report is not written yet, so its
+  parser has no proof either.
+- `Lean.Json.parse` delegates to the toolchain's `partial` parser (`Lean.Json.Parser.anyCore`), so
+  no theorem reasons about it or names a function that calls it. The app's theorems say what its
+  own total functions do with the text and with each value the parser can return: they stop at
+  `Frozenkrill.parseValue` and `CoreRpc.decodeValue`. The steps before those, `Frozenkrill.parse`
+  and `CoreRpc.decodeResponse` with its HTTP status check, are not proved. A test in `lake test`
+  checks that the app's scanner and that parser accept the same texts.
 - Base58Check is proved sound (an accepted string has a matching checksum). It gives no guaranteed
   detection of typing errors, so none is claimed.
 

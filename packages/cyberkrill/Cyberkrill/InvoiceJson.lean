@@ -3,97 +3,41 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.Amounts
+import Cyberkrill.JsonText
 import Lean
 
 namespace Cyberkrill.InvoiceJson
-open Lean
+open Lean JsonText
 
-private inductive Syntax where
-  | atom (value : Json) (literal : String)
-  | object (fields : List (String × Syntax)) (validKeys : Bool)
-  | array (values : List Syntax)
-  deriving Inhabited
+/-- What a scalar token is, as far as these schemas look. -/
+inductive Kind where
+  | string
+  | number
+  | other
+  deriving DecidableEq
 
-private def skip (cs : List Char) : List Char := cs.dropWhile (fun c => [' ', '\t', '\r', '\n'].contains c)
+/-- Lexical numbers and repeated keys: `Lean.Json`'s value erases positive exponents and
+repeated keys, while the reference rejects them for typed unsigned fields and known struct
+fields. A scalar keeps its kind and its token; a string's token includes the quotes. -/
+abbrev Syntax := JsonText.Syntax (Kind × List Char)
 
-private def hexDigit (c : Char) : Nat :=
-  if '0' ≤ c && c ≤ '9' then c.toNat - '0'.toNat
-  else c.toLower.toNat - 'a'.toNat + 10
+/-- A scalar that is not a string: `true`, `false`, `null` or a number, as `Lean.Json` reads
+them. Anything else is refused. -/
+def scalar (token : List Char) : Option (Kind × List Char) :=
+  if token == "true".toList || token == "false".toList || token == "null".toList then
+    some (.other, token)
+  else if number token == some [] then some (.number, token)
+  else none
 
--- The value parser replaces lone UTF-16 surrogates. Check the original tokens
--- where Serde requests strings, but preserve IgnoredAny's skip behavior.
-private def validStringChars : List Char → Bool
-  | '\\' :: 'u' :: a :: b :: c :: d :: rest =>
-    let unit := ((hexDigit a * 16 + hexDigit b) * 16 + hexDigit c) * 16 + hexDigit d
-    if 0xD800 ≤ unit && unit ≤ 0xDBFF then
-      match rest with
-      | '\\' :: 'u' :: e :: f :: g :: h :: tail =>
-        let low := ((hexDigit e * 16 + hexDigit f) * 16 + hexDigit g) * 16 + hexDigit h
-        0xDC00 ≤ low && low ≤ 0xDFFF && validStringChars tail
-      | _ => false
-    else !(0xDC00 ≤ unit && unit ≤ 0xDFFF) && validStringChars rest
-  | '\\' :: _ :: rest => validStringChars rest
-  | _ :: rest => validStringChars rest
-  | [] => true
+def parseSyntax (cs : List Char) : Option (Syntax × Rest (skip cs).length) :=
+  JsonText.parseSyntax (fun token => (tokenString token).map fun _ => (.string, token)) scalar cs
 
-private partial def stringToken (cs : List Char) (acc : List Char := ['"']) :
-    Except Error (String × List Char) := do
-  match cs with
-  | [] => throw .invalidInvoiceJson
-  | '\\' :: c :: rest => stringToken rest (c :: '\\' :: acc)
-  | '"' :: rest => return (String.ofList ('"' :: acc).reverse, rest)
-  | c :: rest => stringToken rest (c :: acc)
+def digits (literal : List Char) : Bool :=
+  !literal.isEmpty && literal.all (fun c => '0' ≤ c && c ≤ '9')
 
--- Retain lexical numbers and duplicate keys: Lean.Json's value representation
--- erases positive exponents and repeated keys, while the reference rejects them
--- for typed unsigned fields and known struct fields, respectively.
-private partial def parseSyntax (cs : List Char) : Except Error (Syntax × List Char) := do
-  let cs := skip cs
-  match cs with
-  | '{' :: rest =>
-    let rec object (cs : List Char) (fields : List (String × Syntax)) (validKeys : Bool) := do
-      match skip cs with
-      | '}' :: rest => return (Syntax.object fields.reverse validKeys, rest)
-      | '"' :: tail =>
-        let (keyToken, tail) ← stringToken tail
-        let validKeys := validKeys && validStringChars keyToken.toList
-        let .ok (.str key) := Json.parse keyToken | throw Error.invalidInvoiceJson
-        let ':' :: tail := skip tail | throw Error.invalidInvoiceJson
-        let (value, tail) ← parseSyntax tail
-        match skip tail with
-        | ',' :: tail => object tail ((key, value) :: fields) validKeys
-        | '}' :: tail => return (Syntax.object ((key, value) :: fields).reverse validKeys, tail)
-        | _ => throw Error.invalidInvoiceJson
-      | _ => throw Error.invalidInvoiceJson
-    object rest [] true
-  | '[' :: rest =>
-    let rec array (cs : List Char) (values : List Syntax) := do
-      match skip cs with
-      | ']' :: rest => return (Syntax.array values.reverse, rest)
-      | tail =>
-        let (value, tail) ← parseSyntax tail
-        match skip tail with
-        | ',' :: tail => array tail (value :: values)
-        | ']' :: tail => return (Syntax.array (value :: values).reverse, tail)
-        | _ => throw Error.invalidInvoiceJson
-    array rest []
-  | '"' :: rest =>
-    let (token, rest) ← stringToken rest
-    let .ok value := Json.parse token | throw .invalidInvoiceJson
-    return (.atom value token, rest)
-  | _ =>
-    let token := cs.takeWhile fun c => !([',', '}', ']', ' ', '\t', '\r', '\n'].contains c)
-    if token.isEmpty then throw .invalidInvoiceJson
-    let literal := String.ofList token
-    let .ok value := Json.parse literal | throw .invalidInvoiceJson
-    return (.atom value literal, cs.drop token.length)
+def structLength (actual expected : Nat) : Bool := actual == expected
 
-private def digits (s : String) : Bool :=
-  !s.isEmpty && s.toList.all (fun c => '0' ≤ c && c ≤ '9')
-
-private def structLength (actual expected : Nat) : Bool := actual == expected
-
-private def structFields (value : Syntax) (known : List String) :
+def structFields (value : Syntax) (known : List String) :
     Except Error (List (String × Syntax)) := do
   match value with
   | .object fields validKeys =>
@@ -104,57 +48,85 @@ private def structFields (value : Syntax) (known : List String) :
     return known.zip values
   | _ => throw .invalidInvoiceJson
 
-private partial def checkStrings (value : Syntax) : Except Error Unit := do
-  match value with
-  | .atom (.str _) literal =>
-    unless validStringChars literal.toList do throw .invalidInvoiceJson
-  | .object fields validKeys =>
-    unless validKeys do throw .invalidInvoiceJson
-    for (_, v) in fields do checkStrings v
-  | .array values => for v in values do checkStrings v
-  | _ => pure ()
+mutual
+/-- No string at or below this value holds a lone surrogate escape, and no key does. The value
+parser replaces one; Serde refuses it where it reads a string. -/
+def stringsValid : Syntax → Bool
+  | .atom (.string, literal) => validStringChars literal
+  | .atom _ => true
+  | .object fields validKeys => validKeys && fieldsValid fields
+  | .array values => valuesValid values
 
-private def checkObject (value : Syntax) (known numbers : List String) :
+def fieldsValid : List (String × Syntax) → Bool
+  | [] => true
+  | (_, value) :: rest => stringsValid value && fieldsValid rest
+
+def valuesValid : List Syntax → Bool
+  | [] => true
+  | value :: rest => stringsValid value && valuesValid rest
+end
+
+/-- The lexical rules for one field of a struct: no lone surrogate where Serde reads a string,
+and only digits where it reads an unsigned integer. -/
+def fieldValid (known numbers : List String) (field : String × Syntax) : Bool :=
+  (!(known.contains field.1 && field.1 != "routes" && field.1 != "fees") || stringsValid field.2) &&
+    (!numbers.contains field.1 ||
+      match field.2 with
+      | .atom (.number, literal) => digits literal
+      | _ => true)
+
+/-- A struct: no known field twice, and every field within the lexical rules. -/
+def checkObject (value : Syntax) (known numbers : List String) :
     Except Error (List (String × Syntax)) := do
   let fields ← structFields value known
   let names := fields.map (·.1) |>.filter (known.contains ·)
   unless names.eraseDups.length == names.length do throw .invalidInvoiceJson
-  for (key, value) in fields do
-    if known.contains key && key != "routes" && key != "fees" then checkStrings value
-    if numbers.contains key then
-      if let .atom (.num _) literal := value then
-        unless digits literal do throw .invalidInvoiceJson
+  unless fields.all (fieldValid known numbers) do throw .invalidInvoiceJson
   return fields
 
-private partial def checkEnumSyntax : Syntax → Except Error Unit
-  | .object [(_, value)] true => checkEnumSyntax value
-  | .object _ _ => throw .invalidInvoiceJson
-  | _ => pure ()
+/-- A unit enum is a string, or one valid key holding another; no other object is. -/
+def enumSyntax : Syntax → Bool
+  | .object [(_, value)] true => enumSyntax value
+  | .object _ _ => false
+  | _ => true
 
-def validateSyntax (input : String) : Except Error Unit := do
-  let (root, rest) ← parseSyntax input.toList
-  unless (skip rest).isEmpty do throw .invalidInvoiceJson
-  let fields ← checkObject root ["network", "amount_msats", "timestamp", "timestamp_millis", "payment_hash",
+def invoiceFields : List String :=
+  ["network", "amount_msats", "timestamp", "timestamp_millis", "payment_hash",
     "payment_secret", "features", "description", "description_hash", "destination", "expiry_seconds",
     "min_final_cltv_expiry", "fallback_addresses", "routes"]
-    ["amount_msats", "timestamp_millis", "expiry_seconds", "min_final_cltv_expiry"]
-  for (key, value) in fields do
-    if key == "network" then checkEnumSyntax value
-    if key == "features" then
-      if let .array values := value then
-        for value in values do checkEnumSyntax value
-    if key == "routes" then
-      if let .array routes := value then
-        for route in routes do
-          if let .array hops := route then
-            for hop in hops do
-              let fields ← checkObject hop ["src_node_id", "short_channel_id", "fees", "cltv_expiry_delta",
-                "htlc_minimum_msat", "htlc_maximum_msat"]
-                ["short_channel_id", "cltv_expiry_delta", "htlc_minimum_msat", "htlc_maximum_msat"]
-              for (key, value) in fields do
-                if key == "fees" then
-                  let _ ← checkObject value ["base_msat", "proportional_millionths"]
-                    ["base_msat", "proportional_millionths"]
+
+def invoiceNumbers : List String :=
+  ["amount_msats", "timestamp_millis", "expiry_seconds", "min_final_cltv_expiry"]
+
+def hopSyntax (hop : Syntax) : Bool :=
+  match checkObject hop ["src_node_id", "short_channel_id", "fees", "cltv_expiry_delta",
+      "htlc_minimum_msat", "htlc_maximum_msat"]
+      ["short_channel_id", "cltv_expiry_delta", "htlc_minimum_msat", "htlc_maximum_msat"] with
+  | .ok fields => fields.all fun field => field.1 != "fees" ||
+      (checkObject field.2 ["base_msat", "proportional_millionths"]
+        ["base_msat", "proportional_millionths"]).isOk
+  | .error _ => false
+
+/-- The rules below the invoice's own fields: enums, and every hop of every route. -/
+def invoiceField (field : String × Syntax) : Bool :=
+  (field.1 != "network" || enumSyntax field.2) &&
+    (field.1 != "features" ||
+      match field.2 with
+      | .array values => values.all enumSyntax
+      | _ => true) &&
+    (field.1 != "routes" ||
+      match field.2 with
+      | .array routes => routes.all fun route =>
+        match route with
+        | .array hops => hops.all hopSyntax
+        | _ => true
+      | _ => true)
+
+def validateSyntax (input : String) : Except Error Unit := do
+  let some (root, rest) := parseSyntax input.toList | throw .invalidInvoiceJson
+  unless (skip rest.1).isEmpty do throw .invalidInvoiceJson
+  let fields ← checkObject root invoiceFields invoiceNumbers
+  unless fields.all invoiceField do throw .invalidInvoiceJson
 
 /-- Struct sequences have every declaration slot, including optional slots.
 Objects keep their normal required/optional field rules. -/
@@ -166,23 +138,25 @@ def structObject (value : Json) (fields : List String) : Except Error Json := do
   | .obj _ => return value
   | _ => throw .invalidInvoiceJson
 
+def inviteFields : List String := ["federation_id", "guardians", "api_secret"]
+
+def inviteField (field : String × Syntax) : Bool :=
+  (!(field.1 == "federation_id" || field.1 == "api_secret") || stringsValid field.2) &&
+    (field.1 != "guardians" ||
+      match field.2 with
+      | .array guardians => guardians.all fun guardian =>
+        (checkObject guardian ["peer_id", "url"] ["peer_id"]).isOk
+      | _ => true)
+
 /-- Preserve serde's duplicate-field, integer-token and struct-sequence rules
 before the value parser discards lexical spelling and repeated object keys. -/
 def validateInviteSyntax (input : String) : Except Error Unit := do
-  let (root, rest) ← parseSyntax input.toList
-  unless (skip rest).isEmpty do throw .invalidInvoiceJson
-  let known := ["federation_id", "guardians", "api_secret"]
-  let fields ← structFields root known
-  let names := fields.map (·.1) |>.filter (known.contains ·)
+  let some (root, rest) := parseSyntax input.toList | throw .invalidInvoiceJson
+  unless (skip rest.1).isEmpty do throw .invalidInvoiceJson
+  let fields ← structFields root inviteFields
+  let names := fields.map (·.1) |>.filter (inviteFields.contains ·)
   unless names.eraseDups.length == names.length do throw .invalidInvoiceJson
-  if let .object _ validKeys := root then
-    unless validKeys do throw .invalidInvoiceJson
-  for (key, value) in fields do
-    if key == "federation_id" || key == "api_secret" then checkStrings value
-    if key == "guardians" then
-      if let .array guardians := value then
-        for guardian in guardians do
-          let _ ← checkObject guardian ["peer_id", "url"] ["peer_id"]
+  unless fields.all inviteField do throw .invalidInvoiceJson
 
 /-- Serde unit enums accept a string or a single-key object with null content. -/
 def enumName (value : Json) : Except Error String := do
