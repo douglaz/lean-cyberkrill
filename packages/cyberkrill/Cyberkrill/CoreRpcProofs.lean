@@ -437,6 +437,86 @@ theorem commandPosition_changepos (body : String) (value : Json)
     cases (Json.obj fields).getObjVal? "changepos" <;> simp [Except.map]
   | _ => simp [other, Json.getObjVal?, Except.map, throw, throwThe, MonadExceptOf.throw]
 
+private theorem positionDigits_spec (negative : Bool) (cs rest : List Char) :
+    positionDigits negative cs = some rest ↔ ∃ digits next tail,
+      cs = digits ++ next :: tail ∧ digits ≠ [] ∧ (∀ c ∈ digits, JsonText.isDigit c = true) ∧
+      next ∈ [' ', '\t', '\r', '\n', ',', '}'] ∧ (negative = true → digits ≠ ['0']) ∧
+      rest = JsonText.skip (next :: tail) := by
+  unfold positionDigits
+  constructor
+  · intro h
+    dsimp only at h
+    split at h
+    · cases h
+    · rename_i accepted
+      cases dropped : cs.dropWhile JsonText.isDigit with
+      | nil => simp [dropped] at h
+      | cons next tail =>
+        simp only [dropped] at h
+        split at h
+        · rename_i delimiter
+          obtain ⟨split, all, _⟩ := (takeWhile_dropWhile_iff _ _ _ _ _).mp ⟨rfl, dropped⟩
+          simp only [Bool.or_eq_true, List.isEmpty_iff, Bool.and_eq_true, beq_iff_eq,
+            not_or, not_and] at accepted
+          exact ⟨_, next, tail, split, accepted.1, all, by simpa using delimiter, accepted.2,
+            (Option.some.inj h).symm⟩
+        · cases h
+  · rintro ⟨digits, next, tail, rfl, nonempty, all, delimiter, notZero, rfl⟩
+    have stop : JsonText.isDigit next = false := by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at delimiter
+      rcases delimiter with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+    obtain ⟨taken, dropped⟩ :=
+      (takeWhile_dropWhile_iff JsonText.isDigit _ digits tail next).mpr ⟨rfl, all, stop⟩
+    have accepted : (digits.isEmpty || (negative && digits == ['0'])) = false := by
+      cases negative <;> simp_all
+    simp only [taken, dropped, accepted, Bool.false_eq_true, ↓reduceIte]
+    split
+    · rfl
+    · simp_all
+
+/-- A change position counts as an integer only when written as digits, with an optional minus
+sign, not `-0`, and followed by whitespace, a comma or a closing brace: never `1.0`, `1e0` or
+`-0`, which Serde's `as_i64` refuses although `Lean.Json` reads them as integers. -/
+theorem positionNumber_spec (cs rest : List Char) :
+    positionNumber cs = some rest ↔ ∃ negative digits next tail,
+      cs = (if negative then '-' :: digits else digits) ++ next :: tail ∧ digits ≠ [] ∧
+      (∀ c ∈ digits, JsonText.isDigit c = true) ∧ next ∈ [' ', '\t', '\r', '\n', ',', '}'] ∧
+      (negative = true → digits ≠ ['0']) ∧ rest = JsonText.skip (next :: tail) := by
+  unfold positionNumber
+  split
+  · rename_i tail'
+    rw [positionDigits_spec]
+    constructor
+    · rintro ⟨digits, next, tail, rfl, rest⟩
+      exact ⟨true, digits, next, tail, rfl, rest⟩
+    · rintro ⟨negative, digits, next, tail, shape, nonempty, all, rest⟩
+      cases negative with
+      | true =>
+        simp only [↓reduceIte, List.cons_append, List.cons.injEq, true_and] at shape
+        exact ⟨digits, next, tail, shape, nonempty, all, rest⟩
+      | false =>
+        obtain ⟨first, others, rfl⟩ := List.exists_cons_of_ne_nil nonempty
+        simp only [Bool.false_eq_true, ↓reduceIte, List.cons_append, List.cons.injEq] at shape
+        have := all first (by simp)
+        rw [← shape.1] at this
+        cases this
+  · rename_i cs' notMinus
+    rw [positionDigits_spec]
+    constructor
+    · rintro ⟨digits, next, tail, rfl, rest⟩
+      exact ⟨false, digits, next, tail, rfl, rest⟩
+    · rintro ⟨negative, digits, next, tail, shape, nonempty, all, rest⟩
+      cases negative with
+      | false => exact ⟨digits, next, tail, shape, nonempty, all, rest⟩
+      | true =>
+        simp only [↓reduceIte, List.cons_append] at shape
+        exact absurd shape (notMinus _)
+
+example : positionNumber "12,".toList = some [','] ∧ positionNumber "-1}".toList = some ['}'] := by
+  decide
+example : positionNumber "-0,".toList = none ∧ positionNumber "1.0,".toList = none ∧
+    positionNumber "1e0,".toList = none ∧ positionNumber "1".toList = none := by decide
+
 private def funded (position : String) : String :=
   "{\"result\":{\"psbt\":\"cHNidP8=\",\"fee\":0.00001,\"changepos\":" ++ position ++
     "},\"error\":null,\"id\":\"cyberkrill\"}\n"

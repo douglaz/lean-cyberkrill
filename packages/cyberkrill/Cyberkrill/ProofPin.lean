@@ -271,4 +271,10 @@ example : type_of% @commandPosition_changepos = (∀ (body : String) (value : Js
       (commandPosition body value).getObjVal? "changepos" =
         (value.getObjVal? "changepos").map fun _ => .null) := rfl
 
+example : type_of% @positionNumber_spec = (∀ cs rest : List Char,
+    positionNumber cs = some rest ↔ ∃ negative digits next tail,
+      cs = (if negative then '-' :: digits else digits) ++ next :: tail ∧ digits ≠ [] ∧
+      (∀ c ∈ digits, JsonText.isDigit c = true) ∧ next ∈ [' ', '\t', '\r', '\n', ',', '}'] ∧
+      (negative = true → digits ≠ ['0']) ∧ rest = JsonText.skip (next :: tail)) := rfl
+
 end CoreRpc
