@@ -503,20 +503,20 @@ def buy (node : Node) : IO Bought := do
 /-- The UTC day now and the next one, from `date`: a report started just before midnight may
 be dated either. -/
 def daysNow : IO (Array String) := do
-  let mut days := #[]
-  for shift in ["now", "tomorrow"] do
-    let r ← run "date" #["-u", "-d", shift, "+%Y-%m-%d"] 5
-    unless r.exitCode == 0 do fail "date" r.describe
-    days := days.push r.stdout.trimAscii.toString
-  return days
+  let r0 ← run "date" #["-u", "+%Y-%m-%d"] 5
+  unless r0.exitCode == 0 do fail "date" r0.describe
+  let today := r0.stdout.trimAscii.toString
+  let r1 ← run "date" #["-u", "-d", s!"{today} +1 day", "+%Y-%m-%d"] 5
+  unless r1.exitCode == 0 do fail "date" r1.describe
+  return #[today, r1.stdout.trimAscii.toString]
 
 def writePrice (directory : System.FilePath) (date price : String) : IO Unit :=
   IO.FS.writeFile (directory / s!"btc_usd_{date}.json")
     s!"\{\"date\":\"{date}\",\"currency\":\"usd\",\"price\":{price}}"
 
 /-- A cache directory that answers every price the reports here ask for. -/
-def fillCache (directory : System.FilePath) : IO Unit := do
-  for day in ← daysNow do writePrice directory day todayPrice
+def fillCache (directory : System.FilePath) (days : Array String) : IO Unit := do
+  for day in days do writePrice directory day todayPrice
   for (date, price) in boughtDates.zip boughtPrices do writePrice directory date price
 
 def dcaCommand (node : Node) (descriptor : String) (more : Array String) : Array String :=
@@ -545,9 +545,9 @@ so that it reaches nothing but the node. Run on a node that has no blocks yet. -
 def dcaReport (ctx : Context) (node : Node) (bought : Bought) : IO Unit := IO.FS.withTempDir fun dir => do
   let cache := dir / "cache"
   IO.FS.createDirAll cache
-  fillCache cache
-  let cached := #["--cache-dir", cache.toString]
   let days ← daysNow
+  fillCache cache days
+  let cached := #["--cache-dir", cache.toString]
   let backend := match node.auth with
     | .cookie => s!"BitcoinCore \{ bitcoin_dir: \"{node.cookieDir}\" }"
     | .password .. => "BitcoinCore { rpc_credentials }"
@@ -615,9 +615,20 @@ def dcaReport (ctx : Context) (node : Node) (bought : Bought) : IO Unit := IO.FS
   let path := dir / "report.json"
   let shown ← ctx.cyberkrill (dcaCommand node bought.single cached)
   let r ← ctx.cyberkrill (dcaCommand node bought.single (cached ++ #["-o", path.toString]))
+  let fileText ← if r.exitCode == 0 then IO.FS.readFile path else pure ""
+  let sameReport ← if r.exitCode == 0 && shown.exitCode == 0 then do
+    let shownJson ← json "stdout report" shown.stdout
+    let fileJson ← json "file report" fileText
+    let shownDate ← str shownJson "report_date"
+    let fileDate ← str fileJson "report_date"
+    let sameFields := ["currency", "backend", "descriptor", "utxos", "metrics"].all fun k =>
+      (shownJson.getObjVal? k).toOption == (fileJson.getObjVal? k).toOption
+    pure (days.contains shownDate && days.contains fileDate && sameFields &&
+      (shownDate != fileDate || fileText ++ "\n" == shown.stdout))
+  else pure false
   ctx.expect "report to a file: exit 0 and the file holds what stdout would"
     (r.exitCode == 0 && r.stdout.isEmpty && r.stderr.isEmpty && shown.exitCode == 0 &&
-      shown.stdout.endsWith "}\n" && (← IO.FS.readFile path) ++ "\n" == shown.stdout)
+      shown.stdout.endsWith "}\n" && !fileText.endsWith "\n" && sameReport)
     (r.describe ++ "\n" ++ shown.describe)
   -- Chosen time limits are taken; a limit that is no duration is refused before the node is asked.
   let limited ← ctx.succeeds "report with both time limits set"
@@ -641,7 +652,7 @@ def dcaReport (ctx : Context) (node : Node) (bought : Bought) : IO Unit := IO.FS
   -- A cache file that holds no price stops the report, and no output file is left behind.
   let broken := dir / "broken"
   IO.FS.createDirAll broken
-  fillCache broken
+  fillCache broken days
   writePrice broken boughtDates[0]! "\"40000.5\""
   let unwritten := dir / "unwritten.json"
   ctx.refuses "report with a corrupt cache file"

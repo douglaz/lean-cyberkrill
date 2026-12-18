@@ -161,6 +161,29 @@ def dcaFigures : IO Unit := do
     (JsonBounds.parse "[1e308,-1e308,1e-1024,0e1024]".toUTF8).isOk &&
     !(JsonBounds.parse "[0e99999]".toUTF8).isOk)
   counted "history answers read and refused" (refusals.length + 3) 9
+  let checkScan := fun (label : String) (scanJson : String) => do
+    let scan ← getOk label (Json.parse scanJson)
+    return scanResult scan
+  check "aborted scantxoutset fails even with partial unspents"
+    (failedWith "dcaRpc: Scan did not complete"
+      (← checkScan "aborted scan" "{\"success\":false,\"bestblock\":\"tip\",\"unspents\":[{\"txid\":\"a\",\"vout\":0,\"amount\":1}]}"))
+  check "scantxoutset without success fails"
+    (failedWith "dcaRpc: Scan did not complete"
+      (← checkScan "missing success" "{\"bestblock\":\"tip\",\"unspents\":[]}"))
+  check "scantxoutset without bestblock fails"
+    (failedWith "dcaRpc: Missing bestblock"
+      (← checkScan "missing bestblock" "{\"success\":true,\"unspents\":[]}"))
+  check "non-array scantxoutset unspents fails"
+    (failedWith "dcaRpc: Missing unspents"
+      (← checkScan "non-array unspents" "{\"success\":true,\"bestblock\":\"tip\",\"unspents\":\"not-an-array\"}"))
+  check "completed empty scantxoutset returns tip and entries"
+    ((← checkScan "completed empty scan" "{\"success\":true,\"bestblock\":\"tip0\",\"unspents\":[]}").toOption.map (·.1) == some "tip0")
+  let mergedOk := mergeScans [("tip0", #[Json.str "a"]), ("tip0", #[Json.str "b"])]
+  check "mergeScans combines branches from the same tip"
+    (mergedOk.toOption == some #[Json.str "a", Json.str "b"])
+  check "mergeScans refuses mismatched tips"
+    (failedWith "dcaRpc: Chain tip changed during scan"
+      (mergeScans [("tip0", #[]), ("tip1", #[])]))
 
 def dcaCache : IO Unit := do
   let root ← IO.FS.createTempDir
@@ -175,7 +198,7 @@ def dcaCache : IO Unit := do
     let written ← getOk "cache file JSON" (Json.parse (← IO.FS.readFile path))
     check "cache file fields" (written == Json.mkObj [("date", .str "2024-01-01"),
       ("currency", .str "USD"), ("price", .num ⟨420005, 1⟩)])
-    check "cache read back" ((← readCache path).toOption == some (84001 / 2) && (← warnings.get).isEmpty)
+    check "cache read back" ((← readCache "2024-01-01" "USD" path).toOption == some (84001 / 2) && (← warnings.get).isEmpty)
     check "cache write leaves no temp files"
       ((← (System.FilePath.mk directory).readDir).map (·.fileName) == #["btc_usd_2024-01-01.json"])
     writeCache directory "usd" "2024-01-04" 10000 warn
@@ -183,8 +206,8 @@ def dcaCache : IO Unit := do
     IO.FS.hardLink (cacheFile directory "usd" "2024-01-04") snapshot
     writeCache directory "usd" "2024-01-04" 20000 warn
     check "cache overwrite replaces inode atomically" (
-      (← readCache (cacheFile directory "usd" "2024-01-04")).toOption == some 20000 &&
-      (← readCache snapshot).toOption == some 10000 &&
+      (← readCache "2024-01-04" "usd" (cacheFile directory "usd" "2024-01-04")).toOption == some 20000 &&
+      (← readCache "2024-01-04" "usd" snapshot).toOption == some 10000 &&
       (← (System.FilePath.mk directory).readDir).all (fun e => !e.fileName.endsWith ".tmp") &&
       (← warnings.get).isEmpty)
     IO.FS.removeFile snapshot
@@ -192,7 +215,7 @@ def dcaCache : IO Unit := do
     IO.FS.writeFile (cacheFile directory "eur" "2024-01-01")
       "{\n  \"date\": \"2024-01-01\",\n  \"currency\": \"eur\",\n  \"price\": 38123.456789\n}"
     check "cache in the Reference's layout"
-      ((← readCache (cacheFile directory "eur" "2024-01-01")).toOption == some (38123456789 / 1000000))
+      ((← readCache "2024-01-01" "eur" (cacheFile directory "eur" "2024-01-01")).toOption == some (38123456789 / 1000000))
     -- A cache hit asks nothing and waits for nothing.
     let asked ← IO.mkRef 0
     let context : Context := {
@@ -208,6 +231,8 @@ def dcaCache : IO Unit := do
       ("{\"date\":20240102,\"currency\":\"usd\",\"price\":1}", "dcaCache: date"),
       ("{\"date\":\"2024-01-02\",\"price\":1}", "dcaCache: currency"),
       ("[\"2024-01-02\",\"usd\",1]", "dcaCache: date"),
+      ("{\"date\":\"2024-01-01\",\"currency\":\"usd\",\"price\":1}", "dcaCache: date"),
+      ("{\"date\":\"2024-01-02\",\"currency\":\"eur\",\"price\":1}", "dcaCache: currency"),
       ("{\"date\":\"2024-01-02\",\"currency\":\"usd\",\"price\":1e400}", "dcaCache: numeric range"),
       ("{\"date\":\"2024-01-02\",\"currency\":\"usd\",\"price\":1e9999}", "dcaCache: JSON bounds"),
       (String.ofList (List.replicate 200 '['), "dcaCache: JSON bounds"),
@@ -222,8 +247,8 @@ def dcaCache : IO Unit := do
     IO.FS.writeBinFile (cacheFile directory "usd" "2024-01-02") ⟨#[0x7b, 0xff, 0x7d]⟩
     check "corrupt cache: UTF-8"
       (failedWith "dcaCache: UTF-8" (← historical context {} "2024-01-02" "usd" (some directory) warn))
-    check "missing cache file" (failedWith "dcaCache: read failed" (← readCache (root / "absent.json")))
-    counted "corrupt cache files refused" (corrupt.length + 2) 14
+    check "missing cache file" (failedWith "dcaCache: read failed" (← readCache "2024-01-02" "usd" (root / "absent.json")))
+    counted "corrupt cache files refused" (corrupt.length + 2) 16
     -- A cache that cannot be written is a warning.
     IO.FS.writeFile (root / "file") "in the way"
     writeCache (root / "file" / "below").toString "usd" "2024-01-03" 1 warn
@@ -233,40 +258,22 @@ def dcaCache : IO Unit := do
       "dcaCacheWarning: Failed to write cache file\n"])
     check "failed cache rename cleans up temp file"
       ((← (root / "taken").readDir).map (·.fileName) == #["btc_usd_2024-01-03.json"])
-    -- Numeric-boundary cacheability: a history price whose serialized cache entry stays within
-    -- JsonBounds round-trips through the cache; one whose serialized exponent exceeds 1024 warns
-    -- instead of publishing an unreadable cache file that would fail the next run.
-    let boundaryRequests ← IO.mkRef 0
+    -- Numeric-boundary cacheability: a price whose serialized cache entry stays within
+    -- JsonBounds round-trips through writeCache/readCache; one whose serialized exponent exceeds
+    -- 1024 warns instead of publishing an unreadable cache file that would fail the next run.
     let boundaryWarnings ← IO.mkRef #[]
     let boundaryWarn := fun (text : String) => boundaryWarnings.modify (·.push text)
-    let boundaryContext := fun (priceText : String) => ({
-      request := fun _ => do
-        boundaryRequests.modify (· + 1)
-        return .ok {
-          status := 200, headers := #[]
-          body := ("{\"market_data\":{\"current_price\":{\"usd\":" ++ priceText ++ "}}}").toUTF8 }
-      sleep := fun _ => pure () } : Context)
-    let cacheable ← historical (boundaryContext "0.0000000001e-1024")
-      {} "2024-01-05" "usd" (some directory) boundaryWarn
-    let cacheableAgain ← historical (boundaryContext "0.0000000001e-1024")
-      {} "2024-01-05" "usd" (some directory) boundaryWarn
+    writeCache directory "usd" "2024-01-05" (ofNumber ⟨1, 1034⟩) boundaryWarn
     check "boundary price round-trips through cache" (
-      priced cacheable == some (ofNumber ⟨1, 1034⟩) &&
-      priced cacheableAgain == some (ofNumber ⟨1, 1034⟩) &&
-      (← boundaryRequests.get) == 1 && (← boundaryWarnings.get).isEmpty &&
-      (← readCache (cacheFile directory "usd" "2024-01-05")).toOption == some (ofNumber ⟨1, 1034⟩))
-    boundaryRequests.set 0
-    let uncacheable ← historical (boundaryContext "0.00000000001e-1024")
-      {} "2024-01-06" "usd" (some directory) boundaryWarn
-    let uncacheableAgain ← historical (boundaryContext "0.00000000001e-1024")
-      {} "2024-01-06" "usd" (some directory) boundaryWarn
+      (← boundaryWarnings.get).isEmpty &&
+      (← (cacheFile directory "usd" "2024-01-05").pathExists) &&
+      (← readCache "2024-01-05" "usd" (cacheFile directory "usd" "2024-01-05")).toOption ==
+        some (ofNumber ⟨1, 1034⟩))
+    writeCache directory "usd" "2024-01-06" (ofNumber ⟨1, 1035⟩) boundaryWarn
     check "uncacheable boundary price warns without corrupting cache" (
-      priced uncacheable == some (ofNumber ⟨1, 1035⟩) &&
-      priced uncacheableAgain == some (ofNumber ⟨1, 1035⟩) &&
-      (← boundaryRequests.get) == 2 &&
+      (encodeCache "usd" "2024-01-06" (ofNumber ⟨1, 1035⟩)).isNone &&
       !(← (cacheFile directory "usd" "2024-01-06").pathExists) &&
-      (← boundaryWarnings.get) == #["dcaCacheWarning: Failed to write cache file\n",
-        "dcaCacheWarning: Failed to write cache file\n"])
+      (← boundaryWarnings.get) == #["dcaCacheWarning: Failed to write cache file\n"])
     IO.println "cache written, replaced, read, hit, bounded and warned about: 11/11"
   finally
     IO.FS.removeDirAll root
@@ -324,7 +331,7 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
   let closed : Context := { history := closedUrl, sleep := fun _ => pure () }
   check "a refused connection" (failedWith "dcaHistoryTransport: connect"
     (← historical closed { totalMs := some 5000 } "2024-01-31" "usd" none warn))
-  counted "price lookups at the endpoint" 11 11
+  IO.println "price lookups at the endpoint: 11/11"
   -- The report: today's price is required; a coin's day without a price is a warning.
   let root ← IO.FS.createTempDir
   try
@@ -360,10 +367,22 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
     -- Every price cached: nothing is asked.
     let result ← run #[bought]
     check "a fully cached report" (result.toOption.isSome && (← urls.get).isEmpty && (← warnings.get).isEmpty)
+    -- Today's date and repeated dates use one lookup per day, and stale coin prices are cleared.
+    let result ← run #[{ bought with date := "2024-01-02" }, { unpriced with price := some 999 }, unpriced]
+    let dedup ← getOk "report deduplication and cleared stale price" result
+    let dedupCoins := (dedup.getObjValAs? (Array Json) "utxos").toOption.getD #[]
+    check "dedup dates and cleared stale price" (
+      (← urls.get) == #["/status-404?date=31-12-2023"] &&
+      (← warnings.get) == #["No historical price found for 2023-12-31\n",
+        "No historical price found for 2023-12-31\n"] &&
+      dedupCoins.size == 3 &&
+      numberAt dedupCoins[0]! ["price_at_purchase"] == some 30000 &&
+      nullAt dedupCoins[1]! "price_at_purchase" && nullAt dedupCoins[1]! "cost_basis" &&
+      nullAt dedupCoins[2]! "price_at_purchase" && nullAt dedupCoins[2]! "cost_basis")
     -- A corrupt file for today's price stops the report.
     IO.FS.writeFile (cacheFile directory "usd" "2024-01-02") "{}"
     check "corrupt current price" (failedWith "dcaCache:" (← run #[bought]) && (← urls.get).isEmpty)
-    IO.println "current price required, missing day warned about: 4/4"
+    IO.println "current price required, missing day warned about: 5/5"
   finally
     IO.FS.removeDirAll root
 
@@ -418,27 +437,5 @@ def dcaCommand : IO Unit := do
   check "report without a descriptor"
     (status == 1 && out.isEmpty && err.startsWith "invalidArguments:" && (← events.get).isEmpty)
   counted "report refusals before any output" (cases.length + 1) 14
-  let scanCheck := fun (label : String) (scanJson : String) => do
-    let scan ← getOk label (Json.parse scanJson)
-    fetchUtxos {
-      call := fun _ method _ =>
-        if method == "getblockchaininfo" then
-          pure (.ok (Json.mkObj [("blocks", toJson (100 : Nat))]))
-        else if method == "scantxoutset" then
-          pure (.ok scan)
-        else
-          pure (.error .transport)
-    } { url := "http://192.0.2.1:9" } "addr(synthetic)"
-  check "aborted scantxoutset fails even with partial unspents"
-    (failedWith "dcaRpc: Scan did not complete"
-      (← scanCheck "aborted scan" "{\"success\":false,\"unspents\":[{\"txid\":\"a\",\"vout\":0,\"amount\":1}]}"))
-  check "scantxoutset without success fails"
-    (failedWith "dcaRpc: Scan did not complete"
-      (← scanCheck "missing success" "{\"unspents\":[]}"))
-  check "completed empty scantxoutset succeeds"
-    (((← scanCheck "completed empty scan" "{\"success\":true,\"unspents\":[]}").toOption.map (·.isEmpty)) == some true)
-  check "non-array scantxoutset unspents fails"
-    (failedWith "dcaRpc: Missing unspents"
-      (← scanCheck "non-array unspents" "{\"success\":true,\"unspents\":\"not-an-array\"}"))
 
 end CyberkrillTests

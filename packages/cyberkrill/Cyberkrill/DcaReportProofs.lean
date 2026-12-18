@@ -337,4 +337,85 @@ example : dateOfSeconds 0 = "1970-01-01" ∧ dateOfSeconds 1231006505 = "2009-01
     dateOfSeconds 253402300799 = "9999-12-31" ∧ dateOfSeconds 253402300800 = "unknown" := by
   decide
 
+/-- `cachedPrice` refuses a file whose recorded `date` or case-insensitive `currency` does
+not match the requested lookup key. -/
+theorem cachedPrice_key (expectedDate expectedCurrency : String) (bytes : ByteArray)
+    (price : Rat) (ok : cachedPrice expectedDate expectedCurrency bytes = .ok price) :
+    ∃ value date currency,
+      JsonBounds.parse bytes = .ok value ∧
+      (value.getObjValAs? String "date").toOption = some date ∧
+      date = expectedDate ∧
+      (value.getObjValAs? String "currency").toOption = some currency ∧
+      currency.toLower = expectedCurrency.toLower ∧
+      (value.getObjVal? "price").toOption.bind number? = some price := by
+  unfold cachedPrice at ok
+  cases hb : JsonBounds.parse bytes with
+  | error _ => simp [hb] at ok
+  | ok value =>
+    simp only [hb] at ok
+    cases hd : (value.getObjValAs? String "date").toOption with
+    | none => simp [hd] at ok
+    | some date =>
+      simp only [hd] at ok
+      by_cases hdeq : (date == expectedDate) = true
+      · simp only [hdeq, ↓reduceIte] at ok
+        cases hc : (value.getObjValAs? String "currency").toOption with
+        | none => simp [hc] at ok
+        | some currency =>
+          simp only [hc] at ok
+          by_cases hceq : (currency.toLower == expectedCurrency.toLower) = true
+          · simp only [hceq, ↓reduceIte] at ok
+            cases hp : (value.getObjVal? "price").toOption.bind number? with
+            | none => simp [hp] at ok
+            | some p =>
+              simp only [hp, Except.ok.injEq] at ok
+              exact ⟨value, date, currency, rfl, hd, beq_iff_eq.mp hdeq, hc,
+                beq_iff_eq.mp hceq, by rw [hp, ok]⟩
+          · simp [hceq] at ok
+      · simp [hdeq] at ok
+
+/-- Every cache buffer `encodeCache` produces is accepted back by `cachedPrice` for the same
+day and currency. -/
+theorem encodeCache_valid (currency date : String) (price : Rat) (bytes : ByteArray)
+    (ok : encodeCache currency date price = some bytes) :
+    ∃ cached, cachedPrice date currency bytes = .ok cached := by
+  dsimp only [encodeCache] at ok
+  split at ok
+  · rename_i cached h
+    cases ok
+    exact ⟨cached, h⟩
+  · cases ok
+
+/-- `scanResult` accepts a `scantxoutset` reply if and only if it completed (`success: true`)
+and supplies a `bestblock` string and an `unspents` array. -/
+theorem scanResult_spec (scan : Json) (tip : String) (entries : Array Json) :
+    scanResult scan = .ok (tip, entries) ↔
+      (scan.getObjValAs? Bool "success").toOption = some true ∧
+      (scan.getObjValAs? String "bestblock").toOption = some tip ∧
+      (scan.getObjValAs? (Array Json) "unspents").toOption = some entries := by
+  unfold scanResult
+  cases hs : (scan.getObjValAs? Bool "success").toOption with
+  | none => simp
+  | some b =>
+    cases b with
+    | false => simp
+    | true =>
+      cases ht : (scan.getObjValAs? String "bestblock").toOption with
+      | none => simp
+      | some t =>
+        cases hu : (scan.getObjValAs? (Array Json) "unspents").toOption with
+        | none => simp
+        | some u => simp
+
+/-- `mergeScans` never combines UTXOs from scans taken at different `bestblock` tips. -/
+theorem mergeScans_same_tip (tip : String) (first : Array Json)
+    (rest : List (String × Array Json)) (merged : Array Json)
+    (ok : mergeScans ((tip, first) :: rest) = .ok merged) :
+    ∀ p ∈ rest, p.1 = tip := by
+  simp only [mergeScans] at ok
+  by_cases h : rest.all (fun p => p.1 == tip) = true
+  · intro p hp
+    exact beq_iff_eq.mp (List.all_eq_true.mp h p hp)
+  · simp [h] at ok
+
 end Cyberkrill.DcaReport

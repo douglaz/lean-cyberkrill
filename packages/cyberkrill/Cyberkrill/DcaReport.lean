@@ -198,19 +198,32 @@ def currencyValid (currency : String) : Bool :=
 def cacheFile (directory currency date : String) : System.FilePath :=
   System.FilePath.mk directory / s!"btc_{currency.toLower}_{date}.json"
 
-/-- The price in a cache file's text: an object with a `date` and a `currency` string and a
-finite `price` number. -/
-def cachedPrice (bytes : ByteArray) : Except Error Rat := do
-  let value ← (JsonBounds.parse bytes).mapError fun reason => failure ("dcaCache: " ++ reason)
-  let _ ← (value.getObjValAs? String "date").mapError fun _ => failure "dcaCache: date"
-  let _ ← (value.getObjValAs? String "currency").mapError fun _ => failure "dcaCache: currency"
-  let some price := (value.getObjVal? "price").toOption.bind number?
-    | throw (failure "dcaCache: price")
-  return price
+/-- The price in a cache file's text: an object whose `date` matches `expectedDate`, whose
+`currency` matches `expectedCurrency` case-insensitively, and whose `price` is a finite JSON
+number. -/
+def cachedPrice (expectedDate expectedCurrency : String) (bytes : ByteArray) : Except Error Rat :=
+  match JsonBounds.parse bytes with
+  | .error reason => .error (failure ("dcaCache: " ++ reason))
+  | .ok value =>
+    match (value.getObjValAs? String "date").toOption with
+    | none => .error (failure "dcaCache: date")
+    | some date =>
+      if date == expectedDate then
+        match (value.getObjValAs? String "currency").toOption with
+        | none => .error (failure "dcaCache: currency")
+        | some currency =>
+          if currency.toLower == expectedCurrency.toLower then
+            match (value.getObjVal? "price").toOption.bind number? with
+            | none => .error (failure "dcaCache: price")
+            | some price => .ok price
+          else .error (failure "dcaCache: currency")
+      else .error (failure "dcaCache: date")
 
-/-- Read a cache file, stopping one byte past the limit. A file that cannot be read or does not
-hold a price is refused: it is never taken for a missing price. -/
-def readCache (path : System.FilePath) : IO (Except Error Rat) := do
+/-- Read a cache file, stopping one byte past the limit. A file that cannot be read, does not
+match the requested date and currency, or holds no price is refused: it is never taken for a
+missing price. -/
+def readCache (expectedDate expectedCurrency : String) (path : System.FilePath) :
+    IO (Except Error Rat) := do
   try
     let handle ← IO.FS.Handle.mk path .read
     let mut bytes := ByteArray.empty
@@ -218,8 +231,17 @@ def readCache (path : System.FilePath) : IO (Except Error Rat) := do
       let chunk ← handle.read (min 65536 (1048577 - bytes.size)).toUSize
       bytes := bytes ++ chunk
       if chunk.isEmpty || bytes.size > 1048576 then break
-    return cachedPrice bytes
+    return cachedPrice expectedDate expectedCurrency bytes
   catch _ => return .error (failure "dcaCache: read failed")
+
+/-- The UTF-8 bytes written for a cache entry, if `cachedPrice` accepts them back for the
+requested `date` and `currency`. -/
+def encodeCache (currency date : String) (price : Rat) : Option ByteArray :=
+  let bytes := (Json.mkObj [
+    ("date", .str date), ("currency", .str currency), ("price", render price)]).pretty.toUTF8
+  match cachedPrice date currency bytes with
+  | .ok _ => some bytes
+  | .error _ => none
 
 private def writeAndFlush (handle : IO.FS.Handle) (bytes : ByteArray) : IO Unit := do
   handle.write bytes
@@ -238,17 +260,15 @@ private def writeFileAtomic (tmp target : System.FilePath) (bytes : ByteArray) :
     throw e
 
 /-- Keep a price for later runs. A cache that cannot be written is a warning, not a failure.
-The serialized bytes are validated with `cachedPrice` before publishing via a fresh temporary
+The serialized bytes are validated with `encodeCache` before publishing via a fresh temporary
 file in the cache directory and `IO.FS.rename` (with best-effort temp-file cleanup on write
-or rename failure), so concurrent readers never observe partial JSON and later runs never
-fail on a written entry. -/
+or rename failure), so concurrent readers never observe partial JSON and `cachedPrice` accepts
+the published bytes back (filesystem IO errors on later reads remain possible). -/
 def writeCache (directory currency date : String) (price : Rat) (warn : String → IO Unit) :
     IO Unit := do
-  let bytes := (Json.mkObj [
-    ("date", .str date), ("currency", .str currency), ("price", render price)]).pretty.toUTF8
-  match cachedPrice bytes with
-  | .error _ => warn "dcaCacheWarning: Failed to write cache file\n"
-  | .ok _ =>
+  match encodeCache currency date price with
+  | none => warn "dcaCacheWarning: Failed to write cache file\n"
+  | some bytes =>
     let created ← try IO.FS.createDirAll directory; pure true catch _ => pure false
     if !created then warn "dcaCacheWarning: Failed to create cache directory\n"
     else
@@ -313,7 +333,7 @@ def historical (context : Context) (timeouts : TimeoutConfig) (date currency : S
     (cache : Option String) (warn : String → IO Unit) : IO (Except Error (Option Rat)) := do
   if let some directory := cache then
     let path := cacheFile directory currency date
-    if ← path.pathExists then return (← readCache path).map some
+    if ← path.pathExists then return (← readCache date currency path).map some
   let some url := historyQuery context.history date | return .ok none
   context.sleep 300
   let response ← match ← historyResponse context timeouts url with
@@ -355,6 +375,28 @@ descriptor that carries a checksum. -/
 def checksumFirst (descriptor : String) : Bool :=
   onlyZeroOne descriptor && (descriptor.splitOn "#").length > 1
 
+/-- Validate one `scantxoutset` reply: it must have completed (`success: true`) and provide a
+`bestblock` string and an `unspents` array. -/
+def scanResult (scan : Json) : Except Error (String × Array Json) :=
+  if (scan.getObjValAs? Bool "success").toOption == some true then
+    match (scan.getObjValAs? String "bestblock").toOption with
+    | none => .error (failure "dcaRpc: Missing bestblock")
+    | some tip =>
+      match (scan.getObjValAs? (Array Json) "unspents").toOption with
+      | none => .error (failure "dcaRpc: Missing unspents")
+      | some list => .ok (tip, list)
+  else
+    .error (failure "dcaRpc: Scan did not complete")
+
+/-- Combine per-branch scan results only when every branch came from the same `bestblock` tip. -/
+def mergeScans : List (String × Array Json) → Except Error (Array Json)
+  | [] => .ok #[]
+  | (tip, first) :: rest =>
+    if rest.all (fun p => p.1 == tip) then
+      .ok (rest.foldl (fun acc p => acc ++ p.2) first)
+    else
+      .error (failure "dcaRpc: Chain tip changed during scan")
+
 /-- The coins of a descriptor with the block that confirmed each: `getblockchaininfo`, then
 `scantxoutset` for each branch (indexes 0 to 200 of a `*` descriptor), then
 `getrawtransaction` and `getblock` for each coin. -/
@@ -368,15 +410,21 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
   if checksumFirst descriptor then
     if let .error e ← call "getdescriptorinfo" #[.str descriptor] then return .error e
   let mut scanned := #[]
-  for branch in branches descriptor do
-    let object : CoreRpc.ScanObject := ⟨branch, if branch.contains '*' then some (0, 200) else none⟩
-    let scan ← match ← call "scantxoutset" #[.str "start", .arr #[object.json]] with
-      | .error e => return .error e | .ok scan => pure scan
-    unless (scan.getObjValAs? Bool "success").toOption == some true do
-      return .error (failure "dcaRpc: Scan did not complete")
-    let some unspents := (scan.getObjValAs? (Array Json) "unspents").toOption
-      | return .error (failure "dcaRpc: Missing unspents")
-    scanned := scanned ++ unspents
+  for attempt in [:3] do
+    let mut results := #[]
+    for branch in branches descriptor do
+      let object : CoreRpc.ScanObject := ⟨branch, if branch.contains '*' then some (0, 200) else none⟩
+      let scan ← match ← call "scantxoutset" #[.str "start", .arr #[object.json]] with
+        | .error e => return .error e | .ok scan => pure scan
+      let parsed ← match scanResult scan with
+        | .error e => return .error e | .ok parsed => pure parsed
+      results := results.push parsed
+    match mergeScans results.toList with
+    | .ok merged =>
+      scanned := merged
+      break
+    | .error e =>
+      if attempt == 2 then return .error e
   let mut result := #[]
   for item in scanned do
     let txid := (item.getObjValAs? String "txid").toOption.getD ""
@@ -406,14 +454,22 @@ def report (args : Args) (context : Context) (warn : String → IO Unit) (backen
     | .error e => return .error e
     | .ok none => return .error (failure "dcaCurrentPrice: Failed to fetch current price")
     | .ok (some price) => pure price
+  let mut seen : List (String × Option Rat) := [(date, some current)]
   let mut priced := #[]
   for utxo in utxos do
-    match ← historical context args.timeouts utxo.date args.currency args.cacheDir warn with
-    | .error e => return .error e
-    | .ok none =>
+    let found ← match seen.lookup utxo.date with
+      | some cached => pure cached
+      | none =>
+        match ← historical context args.timeouts utxo.date args.currency args.cacheDir warn with
+        | .error e => return .error e
+        | .ok fetched =>
+          seen := (utxo.date, fetched) :: seen
+          pure fetched
+    match found with
+    | none =>
       warn s!"No historical price found for {utxo.date}\n"
-      priced := priced.push utxo
-    | .ok (some price) => priced := priced.push { utxo with price := some price }
+      priced := priced.push { utxo with price := none }
+    | some price => priced := priced.push { utxo with price := some price }
   return .ok (Json.mkObj [
     ("report_date", .str date), ("currency", .str args.currency), ("backend", .str backend),
     ("descriptor", .str args.descriptor), ("utxos", .arr (priced.map Utxo.json)),

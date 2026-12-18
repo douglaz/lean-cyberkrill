@@ -384,4 +384,30 @@ example : type_of% @metrics_unpriced = (∀ (utxos : List Utxo) (current : Rat),
       (metrics utxos current).profitPercentage = 0 ∧
       (metrics utxos current).unrealizedProfit = (metrics utxos current).currentValue) := rfl
 
+example : type_of% @cachedPrice_key = (∀ (expectedDate expectedCurrency : String)
+    (bytes : ByteArray) (price : Rat),
+    cachedPrice expectedDate expectedCurrency bytes = .ok price →
+      ∃ value date currency,
+        JsonBounds.parse bytes = .ok value ∧
+        (value.getObjValAs? String "date").toOption = some date ∧
+        date = expectedDate ∧
+        (value.getObjValAs? String "currency").toOption = some currency ∧
+        currency.toLower = expectedCurrency.toLower ∧
+        (value.getObjVal? "price").toOption.bind number? = some price) := rfl
+
+example : type_of% @encodeCache_valid = (∀ (currency date : String) (price : Rat)
+    (bytes : ByteArray),
+    encodeCache currency date price = some bytes →
+      ∃ cached, cachedPrice date currency bytes = .ok cached) := rfl
+
+example : type_of% @scanResult_spec = (∀ (scan : Json) (tip : String) (entries : Array Json),
+    scanResult scan = .ok (tip, entries) ↔
+      (scan.getObjValAs? Bool "success").toOption = some true ∧
+      (scan.getObjValAs? String "bestblock").toOption = some tip ∧
+      (scan.getObjValAs? (Array Json) "unspents").toOption = some entries) := rfl
+
+example : type_of% @mergeScans_same_tip = (∀ (tip : String) (first : Array Json)
+    (rest : List (String × Array Json)) (merged : Array Json),
+    mergeScans ((tip, first) :: rest) = .ok merged → ∀ p ∈ rest, p.1 = tip) := rfl
+
 end DcaReport
