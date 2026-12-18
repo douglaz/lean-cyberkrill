@@ -105,12 +105,12 @@ example : type_of% @Exact.div_spec = (∀ {a b : Exact}, 0 < a.denominator → 0
 
 example : @HalfUp = fun q n d => 2 * q * d ≤ 2 * n + d ∧ 2 * n + d < 2 * (q + 1) * d := rfl
 
-example : (∀ r msat, Settles .millisat r msat = (msat = r)) ∧
-    (∀ r msat, Settles .wholeSat r msat =
-      ∃ s, msat = 1000 * s ∧ s * 1000 ≤ r + 500 ∧ r + 500 < (s + 1) * 1000) ∧
-    (∀ r msat, Settles .floorSat r msat =
-      ∃ s, msat = 1000 * s ∧ s * 1000 ≤ r ∧ r < (s + 1) * 1000) :=
-  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
+example : @Floor = fun q n d => q * d ≤ n ∧ n < (q + 1) * d := rfl
+
+example : (∀ n d msat, Settles .millisat n d msat = HalfUp msat n d) ∧
+    (∀ n d msat, Settles .wholeSat n d msat = ∃ s, msat = 1000 * s ∧ HalfUp s n (1000 * d)) ∧
+    (∀ n d msat, Settles .floorSat n d msat = ∃ s, msat = 1000 * s ∧ Floor s n (1000 * d)) :=
+  ⟨fun _ _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
 
 example : type_of% @convertFiat_iff = (∀ (fiat : FiatAmount) (currency : String) (price : Exact)
     (prec : FiatConversionPrecision) (res : Amount),
@@ -118,7 +118,9 @@ example : type_of% @convertFiat_iff = (∀ (fiat : FiatAmount) (currency : Strin
       currency = fiat.currency ∧ 0 < price.numerator ∧ 0 < price.denominator ∧
       0 < fiat.amount.denominator ∧ res.msat ≤ 18446744073709551615 ∧
       (fiat.amount.numerator ≠ 0 → 0 < res.msat) ∧
-      ∃ r, r ≤ 18446744073709551615 ∧ Settles prec r res.msat ∧
+      Settles prec (fiat.amount.numerator * price.denominator * 100000000000)
+        (fiat.amount.denominator * price.numerator) res.msat ∧
+      ∃ r, r ≤ 18446744073709551615 ∧
         HalfUp r (fiat.amount.numerator * price.denominator * 100000000000)
           (fiat.amount.denominator * price.numerator)) := rfl
 

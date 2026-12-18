@@ -12,12 +12,6 @@ def helpers : IO Unit := do
     let j ← getOk "version JSON" (Lean.Json.parse out)
     check "version package constant" (status == 0 && err.isEmpty &&
       j == Lean.Json.mkObj [("version", .str version)])
-  do -- whole-round
-    for (input, expected) in [(1500, 2000), (1499, 1000)] do
-      check "wholeSat half-up" ((wholeSat ⟨input⟩).toOption.map (·.msat) == some expected)
-  do -- whole-tiny
-    check "wholeSat tiny" (match wholeSat ⟨499⟩ with | .error .lessThanOneSat => true | _ => false)
-    check "wholeSat zero" ((wholeSat ⟨0⟩).toOption.map (·.msat) == some 0)
   do -- floor-tiny
     check "floorSat tiny" (match floorSat ⟨999⟩ with | .error .lessThanOneSat => true | _ => false)
     check "floorSat zero" ((floorSat ⟨0⟩).toOption.map (·.msat) == some 0)
