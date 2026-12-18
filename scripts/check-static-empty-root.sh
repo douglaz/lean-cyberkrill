@@ -19,7 +19,7 @@
 #
 # Needs unshare (unprivileged user namespaces), mount, chroot, ip, openssl, python3, file, readelf and
 # ldd, all in `nix develop`. Prints each command, its exit status and its output, except for
-# `generate-mnemonic` (whose stdout and stderr are never printed: only exit status and word count).
+# `generate-mnemonic` (whose stdout and stderr are never printed: only exit status, word count, and stderr byte count).
 # Exit 0 when every check passes, 1 when one fails, 2 on a usage error or setup failure.
 set -euo pipefail
 export LC_ALL=C
@@ -127,7 +127,7 @@ sys.exit(0 if eval(sys.argv[2]) else 1)' "$work/out/$1.stdout" "$2"
     [[ $status == 0 ]] && json onchain-decode-psbt 'j["input_count"] == 0 and j["output_count"] == 0 and j["fee"] == 0' ||
         fail onchain-decode-psbt
 
-    # Never print stdout or stderr from generate-mnemonic: only the exit status and word count.
+    # Never print stdout or stderr from generate-mnemonic: only the exit status, word count, and stderr byte count.
     run generate-mnemonic -- generate-mnemonic
     words=$(python3 -I -c 'import json, sys
 print(len(json.load(open(sys.argv[1]))["mnemonic"].split()))' "$work/out/generate-mnemonic.stdout" 2>/dev/null || echo 0)
@@ -137,7 +137,7 @@ print(len(json.load(open(sys.argv[1]))["mnemonic"].split()))' "$work/out/generat
     echo "stderr bytes: $err_bytes"
     [[ $status == 0 && $words == 24 && $err_bytes == 0 ]] || fail generate-mnemonic
 
-    listing '(a) SSL_CERT_FILE (expect verified TLS reaching HTTP 418)'
+    listing '(a) SSL_CERT_FILE (expect verified TLS reaching fmHttpStatus)'
     run fetch-a SSL_CERT_FILE=/test-ca.crt -- fm-fetch-config "$invite"
     show fetch-a
     [[ $status != 0 ]] && grep -Fq 'fmAllGuardiansFailed: fmHttpStatus' "$work/out/fetch-a.stderr" ||
@@ -145,7 +145,7 @@ print(len(json.load(open(sys.argv[1]))["mnemonic"].split()))' "$work/out/generat
 
     mkdir -p "$root/etc/ssl/certs"
     mv "$root/test-ca.crt" "$root/etc/ssl/certs/ca-certificates.crt"
-    listing '(b) the probed path (expect verified TLS reaching HTTP 418)'
+    listing '(b) the probed path (expect verified TLS reaching fmHttpStatus)'
     run fetch-b -- fm-fetch-config "$invite"
     show fetch-b
     [[ $status != 0 ]] && grep -Fq 'fmAllGuardiansFailed: fmHttpStatus' "$work/out/fetch-b.stderr" ||
@@ -211,8 +211,13 @@ chmod 755 "$root/cyberkrill"
 ) || usage_error "openssl could not make the test certificates"
 cp "$work/pki/ca.crt" "$root/test-ca.crt"
 
-# Inputs. The invoice and its signing key are the BOLT #11 specification's first example and
-# published example private key; the empty PSBT is written out here.
+# Inputs. The invoice, payment hash, payee public key and example private key are extracted and
+# reformatted from the BOLT #11 specification's first published example ("Please consider
+# supporting this project"):
+# https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/11-payment-encoding.md
+# (commit 191462825ae341f0a27098765c075f01ca9bc6c2, path 11-payment-encoding.md,
+# lightning/bolts contributors, CC-BY-4.0, https://creativecommons.org/licenses/by/4.0/).
+# The empty PSBT is written out here.
 export invoice=lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus8g6rfwvs8qun0dfjkxaq9qrsgq357wnc5r2ueh7ck6q93dj32dlqnls087fxdwk8qakdyafkq3yap9us6v52vjjsrvywa6rt52cm9r9zqt8r2t7mlcwspyetp5h2tztugp9lfyql
 export payment_hash=0001020304050607080900010203040506070809000102030405060708090102
 export payee=03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad
