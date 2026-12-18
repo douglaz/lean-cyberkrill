@@ -1,0 +1,478 @@
+/-
+Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
+Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
+-/
+import CyberkrillTests.Regtest
+
+/-! The Local suite: End-to-end tests of the built `cyberkrill` binary against a throwaway regtest
+Bitcoin Core node. It reaches nothing but loopback. Every wallet, key, address and wallet export
+is made by the node while the suite runs and is deleted with the node. Bitcoin Core judges the
+result: each PSBT the binary builds is signed, finalized, accepted and mined by Core. -/
+
+namespace CyberkrillTests.LocalSuite
+open Lean CyberkrillTests.Suite CyberkrillTests.Regtest
+
+/-- Connection flags for one wallet of the node, in the way the node authenticates. -/
+def connect (node : Node) (wallet : String) : Array String :=
+  #["--rpc-url", node.url wallet] ++ match node.auth with
+    | .cookie => #["--bitcoin-dir", node.cookieDir]
+    | .password user password => #["--rpc-user", user, "--rpc-password", password]
+
+def listing (node : Node) (wallet : String) (source : Array String) : Array String :=
+  #["onchain-list-utxos"] ++ connect node wallet ++ #["--network", "regtest"] ++ source
+
+/-- The listing holds exactly these coins with these confirmations, and totals that add up. -/
+def expectListing (ctx : Context) (name : String) (value : Json) (expected : Array (Coin × Nat))
+    (ordered : Bool := false) : IO Unit := do
+  let mut found := #[]
+  for utxo in ← items value "utxos" do
+    let coin : Coin := {
+      txid := ← str utxo "txid", vout := ← nat utxo "vout",
+      sats := ← nat utxo "amount_sats", address := ← str utxo "address" }
+    found := found.push (coin, ← nat utxo "confirmations")
+  let total := expected.foldl (fun sum entry => sum + entry.1.sats) 0
+  ctx.expect name
+    ((if ordered then found == expected
+      else found.size == expected.size && expected.all (found.contains ·)) &&
+      (← nat value "total_count") == expected.size &&
+      (← nat value "total_amount_sats") == total)
+    s!"expected {repr expected}\ngot {value.compress}"
+
+/-- Requests that must fail before or at authentication, with nothing on stdout. -/
+def authRefusals (ctx : Context) (node : Node) (address : String) : IO Unit := do
+  let source := #["--addresses", address]
+  let command := fun (flags : Array String) =>
+    #["onchain-list-utxos", "--rpc-url", node.url "spend"] ++ flags ++ source
+  ctx.refuses "wrong user and password"
+    (command #["--rpc-user", "nobody", "--rpc-password", "wrong"]) "rpcHttp"
+  ctx.refuses "no credentials" (command #[]) "rpcHttp"
+  IO.FS.withTempDir fun empty =>
+    ctx.refuses "directory without a cookie" (command #["--bitcoin-dir", empty.toString]) "rpcHttp"
+  if let .password user _ := node.auth then
+    ctx.refuses "right user, wrong password"
+      (command #["--rpc-user", user, "--rpc-password", "wrong"]) "rpcHttp"
+    ctx.refuses "user without a password" (command #["--rpc-user", user]) "rpcHttp"
+  ctx.refuses "nothing listening on the port"
+    (#["onchain-list-utxos", "--rpc-url", "http://127.0.0.1:1/wallet/spend"] ++
+      (connect node "spend").extract 2 ++ source) "rpcTransport"
+  ctx.refuses "create-psbt with wrong credentials"
+    #["onchain-create-psbt", "--rpc-url", node.url "spend", "--rpc-user", "nobody",
+      "--rpc-password", "wrong", "--inputs", String.ofList (List.replicate 64 '0') ++ ":0",
+      "--outputs", s!"{address}:1000sats"] "rpcHttp"
+
+/-- `onchain-list-utxos --addresses`: one and several addresses, the confirmation bounds, the
+fields Core reports, and `-o`. -/
+def listAddresses (ctx : Context) (node : Node) : IO Unit := do
+  let early ← node.pay "spend" #[100000000, 50000000]
+  node.mine
+  let late ← node.pay "spend" #[25000000]
+  let (first, second, third) := (early[0]!, early[1]!, late[0]!)
+  let all := s!"{first.address},{second.address},{third.address}"
+  let one ← ctx.succeeds "list one address" (listing node "spend" #["--addresses", first.address])
+  expectListing ctx "one address lists its coin" one #[(first, 1)]
+  -- Every field of the entry is what Core itself reports for that coin.
+  let core ← node.callJson (some "spend") "listunspent"
+    #["1", "9999999", (Json.arr #[.str first.address]).compress]
+  let some theirs := (core.getArr?.toOption.getD #[])[0]? | fail "Core listunspent" core.compress
+  let some ours := (← items one "utxos")[0]? | fail "listed entry" one.compress
+  ctx.expect "listed fields match Core's listunspent"
+    ((← str ours "script_pub_key") == (← str theirs "scriptPubKey") &&
+      (← bool ours "spendable") == (← bool theirs "spendable") &&
+      (← bool ours "solvable") == (← bool theirs "solvable") &&
+      (← bool ours "safe") == (← bool theirs "safe") &&
+      (← nat ours "amount_sats") == (← sats (← field theirs "amount")))
+    s!"{ours.compress}\n{theirs.compress}"
+  expectListing ctx "several addresses, confirmed only by default"
+    (← ctx.succeeds "list several addresses" (listing node "spend" #["--addresses", all]))
+    #[(first, 1), (second, 1)]
+  expectListing ctx "--min-conf 0 adds the unconfirmed coin"
+    (← ctx.succeeds "list with --min-conf 0" (listing node "spend" #["--addresses", all, "--min-conf", "0"]))
+    #[(first, 1), (second, 1), (third, 0)]
+  expectListing ctx "--min-conf 2 hides coins with one confirmation"
+    (← ctx.succeeds "list with --min-conf 2" (listing node "spend" #["--addresses", all, "--min-conf", "2"]))
+    #[]
+  node.mine
+  expectListing ctx "--min-conf 2 after another block"
+    (← ctx.succeeds "list with --min-conf 2, later" (listing node "spend" #["--addresses", all, "--min-conf", "2"]))
+    #[(first, 2), (second, 2)]
+  expectListing ctx "--max-conf 1 keeps only the newest coin"
+    (← ctx.succeeds "list with --max-conf 1" (listing node "spend" #["--addresses", all, "--max-conf", "1"]))
+    #[(third, 1)]
+  IO.FS.withTempDir fun dir => do
+    let path := dir / "utxos.json"
+    let r ← ctx.cyberkrill (listing node "spend" #["--addresses", all, "-o", path.toString])
+    ctx.expect "-o writes the listing and prints nothing"
+      (r.exitCode == 0 && r.stdout.isEmpty && r.stderr.isEmpty) r.describe
+    expectListing ctx "the file written by -o holds the listing"
+      (← json "listing file" (← IO.FS.readFile path)) #[(first, 2), (second, 2), (third, 1)]
+  authRefusals ctx node first.address
+
+/-- The public descriptors of a wallet whose keys never leave the node, and a watch-only wallet
+to look at them through. -/
+structure Cold where
+  /-- Key origin and extended public key, as in `[fingerprint/84h/1h/0h]tpub…`. -/
+  key : String
+  receiving : String
+  change : String
+
+def descriptorKey (descriptor : String) : IO String :=
+  match (descriptor.splitOn "wpkh(").drop 1 with
+  | rest :: _ => pure ((rest.splitOn "/").take 4 |> String.intercalate "/")
+  | [] => fail "wpkh descriptor" descriptor
+
+/-- The node's native-segwit descriptors for `wallet`, receiving then change. -/
+def walletDescriptors (node : Node) (wallet : String) : IO Cold := do
+  let described ← node.callJson (some wallet) "listdescriptors"
+  let mut external := none
+  let mut internal := none
+  for entry in ← items described "descriptors" do
+    let descriptor ← str entry "desc"
+    if descriptor.startsWith "wpkh(" then
+      if ← bool entry "internal" then internal := some descriptor else external := some descriptor
+  let (some receiving, some change) := (external, internal) | fail "wallet descriptors" described.compress
+  return { key := ← descriptorKey receiving, receiving, change }
+
+/-- A `cold` wallet that holds keys and is only ever paid, and an empty `watch` wallet that
+holds none. -/
+def makeCold (node : Node) : IO Cold := do
+  let _ ← node.call none "createwallet" #["cold"]
+  -- `bitcoin-cli -named createwallet …`: the options go by name.
+  let _ ← node.call none "-named" #["createwallet", "wallet_name=watch", "disable_private_keys=true", "blank=true"]
+  walletDescriptors node "cold"
+
+def firstAddress (node : Node) (descriptor : String) : IO String := do
+  let info ← node.callJson none "getdescriptorinfo" #[descriptor]
+  let derived ← node.callJson none "deriveaddresses" #[← str info "descriptor", "[0,0]"]
+  match derived.getArr?.toOption.getD #[] with
+  | #[.str address] => pure address
+  | _ => fail "deriveaddresses" derived.compress
+
+/-- `onchain-list-utxos --wallet-file`: a single-signature and a multisignature export in the
+frozenkrill schema, written here from the node's own public keys and watched through a wallet
+without private keys. -/
+def listWalletFiles (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir fun dir => do
+  let cold ← makeCold node
+  let other ← walletDescriptors node "spend"
+  let receivingAddress ← firstAddress node cold.receiving
+  let changeAddress ← firstAddress node cold.change
+  let entry := fun (address path : String) => Json.arr #[Json.mkObj
+    [("address", .str address), ("derivation_path", .str path), ("index", toJson (0 : Nat))]]
+  let common := fun (sigtype : String) => [("wallet", Json.str "frozenkrill"),
+    ("version", toJson (0 : Nat)), ("sigtype", .str sigtype), ("script_type", .str "segwit-native"),
+    ("network", .str "regtest")]
+  let key := (cold.key.splitOn "]").getLast!
+  let single := dir / "singlesig.json"
+  IO.FS.writeFile single (Json.mkObj (common "singlesig" ++ [
+    ("master_fingerprint", .str ((cold.key.drop 1).toString.splitOn "/").head!),
+    ("singlesig_xpub", .str key), ("singlesig_derivation_path", .str "84'/1'/0'"),
+    ("multisig_xpub", .str key), ("multisig_derivation_path", .str "84'/1'/0'"),
+    ("multisig_receiving_output_descriptor_key", .str s!"{cold.key}/0/*"),
+    ("multisig_change_output_descriptor_key", .str s!"{cold.key}/1/*"),
+    ("singlesig_receiving_output_descriptor", .str cold.receiving),
+    ("singlesig_change_output_descriptor", .str cold.change),
+    ("receiving_addresses", entry receivingAddress "84'/1'/0'/0/0"),
+    ("change_addresses", entry changeAddress "84'/1'/0'/1/0")])).pretty
+  let together := fun (branch : Nat) => s!"wsh(sortedmulti(2,{cold.key}/{branch}/*,{other.key}/{branch}/*))"
+  let sharedReceiving ← firstAddress node (together 0)
+  let sharedChange ← firstAddress node (together 1)
+  let multi := dir / "multisig.json"
+  IO.FS.writeFile multi (Json.mkObj (common "2-of-2" ++ [
+    ("receiving_output_descriptor", .str (together 0)),
+    ("change_output_descriptor", .str (together 1)),
+    ("receiving_addresses", entry sharedReceiving "0/0"),
+    ("change_addresses", entry sharedChange "1/0")])).pretty
+  let list := fun (file : System.FilePath) (more : Array String) =>
+    listing node "watch" (#["--wallet-file", file.toString] ++ more)
+  -- The first call makes the watch-only wallet import the descriptors; nothing is paid yet.
+  expectListing ctx "single-signature export, nothing paid yet"
+    (← ctx.succeeds "list a single-signature export" (list single #[])) #[]
+  expectListing ctx "multisignature export, nothing paid yet"
+    (← ctx.succeeds "list a multisignature export" (list multi #[])) #[]
+  let coins ← node.payTo #[(receivingAddress, 7000000), (changeAddress, 3000000),
+    (sharedReceiving, 9000000), (sharedChange, 1000000)]
+  node.mine
+  expectListing ctx "single-signature export lists receiving then change"
+    (← ctx.succeeds "list a paid single-signature export" (list single #[]))
+    #[(coins[0]!, 1), (coins[1]!, 1)] (ordered := true)
+  expectListing ctx "multisignature export lists receiving then change"
+    (← ctx.succeeds "list a paid multisignature export" (list multi #[]))
+    #[(coins[2]!, 1), (coins[3]!, 1)] (ordered := true)
+  let path := dir / "export-utxos.json"
+  let r ← ctx.cyberkrill (list multi #["-o", path.toString])
+  ctx.expect "-o with an export prints nothing" (r.exitCode == 0 && r.stdout.isEmpty) r.describe
+  expectListing ctx "the file written by -o holds the export's coins"
+    (← json "export listing file" (← IO.FS.readFile path)) #[(coins[2]!, 1), (coins[3]!, 1)]
+  IO.FS.writeFile (dir / "other.json") (Json.mkObj [("wallet", .str "another")]).compress
+  ctx.refuses "an export under another wallet name" (list (dir / "other.json") #[]) "invalidWallet"
+
+/-- `onchain-list-utxos --descriptor`: the node imports the descriptor into a wallet without
+private keys and lists what is paid to it. Only for a node with a user and password, since
+`--descriptor` with `--bitcoin-dir` is refused. -/
+def listDescriptors (ctx : Context) (node : Node) : IO Unit := do
+  let cold ← makeCold node
+  let both := s!"wpkh({cold.key}/<0;1>/*)"
+  let info ← node.callJson none "getdescriptorinfo" #[both]
+  let checked := s!"{both}#{← str info "checksum"}"
+  let address ← node.call (some "miner") "getnewaddress"
+  let single := s!"addr({address})"
+  let list := fun (descriptor : String) => listing node "watch" #["--descriptor", descriptor]
+  expectListing ctx "single-address descriptor, nothing paid yet"
+    (← ctx.succeeds "list a single-address descriptor" (list single)) #[]
+  expectListing ctx "two-branch descriptor, nothing paid yet"
+    (← ctx.succeeds "list a two-branch descriptor" (list both)) #[]
+  let coins ← node.payTo #[(← firstAddress node cold.receiving, 6000000),
+    (← firstAddress node cold.change, 2000000), (address, 1000000)]
+  node.mine
+  expectListing ctx "single-address descriptor lists only its own coin"
+    (← ctx.succeeds "list a paid single-address descriptor" (list single)) #[(coins[2]!, 1)]
+  expectListing ctx "two-branch descriptor lists receiving then change"
+    (← ctx.succeeds "list a paid two-branch descriptor with checksum" (list checked))
+    #[(coins[0]!, 1), (coins[1]!, 1)] (ordered := true)
+  expectListing ctx "descriptor lists the coin paid to it"
+    (← ctx.succeeds "list a paid descriptor" (list cold.receiving)) #[(coins[0]!, 1)]
+  ctx.refuses "two-branch descriptor with an invalid checksum"
+    (list (both ++ "#invalid")) "rpcError"
+
+/-- The binary's own decoder and Core's agree on what a PSBT spends and pays. Returns the
+inputs as outpoints and the outputs as address and satoshis, both in transaction order. -/
+def decoded (ctx : Context) (node : Node) (name psbt : String) :
+    IO (Array String × Array (String × Nat)) := do
+  let ours ← ctx.succeeds s!"{name}: onchain-decode-psbt"
+    #["onchain-decode-psbt", "--network", "regtest", psbt]
+  let tx ← field (← node.callJson none "decodepsbt" #[psbt]) "tx"
+  let mut inputs := #[]
+  for input in ← items tx "vin" do
+    inputs := inputs.push s!"{← str input "txid"}:{← nat input "vout"}"
+  let mut outputs := #[]
+  for output in ← items tx "vout" do
+    outputs := outputs.push
+      (← str (← field output "scriptPubKey") "address", ← sats (← field output "value"))
+  let mut ourInputs := #[]
+  for input in ← items ours "inputs" do
+    ourInputs := ourInputs.push s!"{← str input "txid"}:{← nat input "vout"}"
+  let mut ourOutputs := #[]
+  for output in ← items ours "outputs" do
+    ourOutputs := ourOutputs.push (← str output "address", ← nat output "value_sats")
+  ctx.expect s!"{name}: the decoder agrees with Core's decodepsbt"
+    (ourInputs == inputs && ourOutputs == outputs &&
+      (← nat ours "input_count") == inputs.size && (← nat ours "output_count") == outputs.size &&
+      (← nat ours "total_output_value") == outputs.foldl (fun sum output => sum + output.2) 0 &&
+      (← str ours "network") == "regtest")
+    s!"{ours.compress}\n{tx.compress}"
+  return (inputs, outputs)
+
+/-- A fee at `rate` satoshis per virtual byte for the size Core measured. The fee is set before
+signing, for the longest signature each input can carry, so it may cover up to one virtual
+byte more per input than the signed transaction has. -/
+def feeFits (fee rate : Nat) (sent : Sent) : Bool :=
+  rate * sent.vsize ≤ fee && fee ≤ rate * (sent.vsize + sent.inputs.size)
+
+def psbtCommand (node : Node) (command : String) (more : Array String) : Array String :=
+  #[command] ++ connect node "spend" ++ #["--network", "regtest"] ++ more
+
+/-- Core mined the PSBT; it spent these inputs, paid these outputs and left this fee. -/
+def expectMined (ctx : Context) (node : Node) (name psbt : String) (inputs : Array String)
+    (outputs : Array (String × Nat)) (fee : Nat) : IO Sent := do
+  let sent ← node.signAndMine "spend" psbt
+  ctx.expect s!"{name}: Core signed, accepted and mined it, fee {fee} sat"
+    (sent.inputs == inputs && sent.outputs.map (fun coin => (coin.address, coin.sats)) == outputs &&
+      sent.fee == fee)
+    s!"inputs {sent.inputs}, outputs {repr sent.outputs}, fee {sent.fee}, vsize {sent.vsize}"
+  return sent
+
+/-- `onchain-create-psbt`: a fee left by the outputs, a fee predicted from `--fee-rate`, the two
+output files, and Core's verdict on both transactions. -/
+def createPsbt (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir fun dir => do
+  let coins ← node.pay "spend" #[100000000, 80000000]
+  node.mine
+  let destination ← node.call (some "miner") "getnewaddress"
+  let change ← node.call (some "spend") "getnewaddress"
+  let create := fun (coin : Coin) (rest : Nat) (more : Array String) =>
+    psbtCommand node "onchain-create-psbt" (#["--inputs", coin.outpoint,
+      "--outputs", s!"{destination}:0.4btc,{change}:{rest}sats"] ++ more)
+  -- Without --fee-rate the fee is whatever the outputs leave: here 1000 sat.
+  let plain ← ctx.succeeds "create-psbt" (create coins[0]! 59999000 #[])
+  ctx.expect "create-psbt reports no predicted fee and no change position"
+    ((← nat plain "fee_sats") == 0 && (← field plain "change_position").isNull) plain.compress
+  let (inputs, outputs) ← decoded ctx node "create-psbt" (← str plain "psbt")
+  ctx.expect "create-psbt spends the input and pays both outputs"
+    (inputs == #[coins[0]!.outpoint] &&
+      outputs.contains (destination, 40000000) && outputs.contains (change, 59999000) &&
+      outputs.size == 2) s!"{inputs} {outputs}"
+  let _ ← expectMined ctx node "create-psbt" (← str plain "psbt") inputs outputs 1000
+  -- With --fee-rate the binary predicts a fee; outputs that leave exactly that fee must give a
+  -- transaction Core measures at that rate.
+  let quote ← ctx.succeeds "create-psbt --fee-rate" (create coins[1]! 40000000 #["--fee-rate", "2sats"])
+  let fee ← nat quote "fee_sats"
+  let (json, raw) := (dir / "psbt.json", dir / "psbt.base64")
+  let r ← ctx.cyberkrill (create coins[1]! (40000000 - fee)
+    #["--fee-rate", "2sats", "-o", json.toString, "--psbt-output", raw.toString])
+  ctx.expect "create-psbt -o and --psbt-output print nothing"
+    (r.exitCode == 0 && r.stdout.isEmpty && r.stderr.isEmpty) r.describe
+  let written ← Suite.json "create-psbt output file" (← IO.FS.readFile json)
+  let psbt ← str written "psbt"
+  ctx.expect "create-psbt files hold the JSON and the bare PSBT"
+    ((← IO.FS.readFile raw) == psbt && (← nat written "fee_sats") == fee && fee > 0) written.compress
+  let (inputs, outputs) ← decoded ctx node "create-psbt --fee-rate" psbt
+  let sent ← expectMined ctx node "create-psbt --fee-rate" psbt inputs outputs fee
+  ctx.expect "create-psbt --fee-rate predicted the fee for the size Core measured"
+    (inputs == #[coins[1]!.outpoint] && feeFits fee 2 sent) s!"fee {fee}, vsize {sent.vsize}"
+
+/-- `onchain-create-funded-psbt`: Core adds the change. The fee and the change position the
+binary reports are the ones in Core's PSBT, at the rate asked for. -/
+def createFundedPsbt (ctx : Context) (node : Node) : IO Unit := do
+  let coins ← node.pay "spend" #[50000000, 30000000, 20000000]
+  node.mine
+  let destination ← node.call (some "miner") "getnewaddress"
+  let funded := fun (coin : Coin) (amount : Nat) (more : Array String) =>
+    psbtCommand node "onchain-create-funded-psbt"
+      (#["--inputs", coin.outpoint, "--outputs", s!"{destination}:{amount}sats"] ++ more)
+  for (name, coin, flags, rate) in [
+      ("create-funded-psbt --fee-rate", coins[0]!, #["--fee-rate", "5sats"], 5),
+      -- A regtest node has no fee estimates, so a confirmation target gives its fallback fee,
+      -- 0.0001 BTC per 1000 virtual bytes.
+      ("create-funded-psbt --conf-target", coins[1]!,
+        #["--conf-target", "6", "--estimate-mode", "economical"], 10)] do
+    let result ← ctx.succeeds name (funded coin 10000000 flags)
+    let psbt ← str result "psbt"
+    let fee ← nat result "fee_sats"
+    let position ← int result "change_position"
+    let (inputs, outputs) ← decoded ctx node name psbt
+    let core ← node.callJson none "decodepsbt" #[psbt]
+    let some (changeAddress, changeValue) := outputs[position.toNat]? | fail s!"{name}: change position" result.compress
+    let info ← node.callJson (some "spend") "getaddressinfo" #[changeAddress]
+    ctx.expect s!"{name}: change position, change and fee are Core's"
+      (position ≥ 0 && inputs == #[coin.outpoint] && outputs.size == 2 &&
+        outputs.contains (destination, 10000000) && changeAddress != destination &&
+        changeValue + 10000000 + fee == coin.sats && (← sats (← field core "fee")) == fee &&
+        (← bool info "ismine") && (← bool info "ischange"))
+      s!"{result.compress}\n{outputs}\n{info.compress}"
+    let sent ← expectMined ctx node name psbt inputs outputs fee
+    ctx.expect s!"{name}: the fee is {rate} sat per virtual byte"
+      (feeFits fee rate sent) s!"fee {fee}, vsize {sent.vsize}"
+  -- Paying all but 700 sat leaves less than any change output is worth, so Core adds none
+  -- and reports position -1.
+  let coin := coins[2]!
+  let result ← ctx.succeeds "create-funded-psbt without change"
+    (funded coin (coin.sats - 700) #["--fee-rate", "5sats"])
+  let (inputs, outputs) ← decoded ctx node "create-funded-psbt without change" (← str result "psbt")
+  ctx.expect "create-funded-psbt without change: position -1 and the whole remainder as fee"
+    ((← int result "change_position") == -1 && (← nat result "fee_sats") == 700 &&
+      inputs == #[coin.outpoint] && outputs == #[(destination, coin.sats - 700)]) result.compress
+  let _ ← expectMined ctx node "create-funded-psbt without change" (← str result "psbt") inputs outputs 700
+
+/-- `onchain-create-funded-psbt` with a two-branch descriptor as its input: every coin of the
+descriptor is spent, and the change goes to the first change address that never received. -/
+def fundFromDescriptor (ctx : Context) (node : Node) : IO Unit := do
+  let coins ← node.pay "spend" #[40000000, 20000000]
+  node.mine
+  let wallet ← walletDescriptors node "spend"
+  let destination ← node.call (some "miner") "getnewaddress"
+  let name := "create-funded-psbt from a descriptor"
+  let result ← ctx.succeeds name (psbtCommand node "onchain-create-funded-psbt"
+    #["--inputs", s!"wpkh({wallet.key}/<0;1>/*)", "--outputs", s!"{destination}:10000000sats",
+      "--fee-rate", "4sats"])
+  let psbt ← str result "psbt"
+  let fee ← nat result "fee_sats"
+  let position ← int result "change_position"
+  let (inputs, outputs) ← decoded ctx node name psbt
+  let some (changeAddress, changeValue) := outputs[position.toNat]? | fail s!"{name}: change position" result.compress
+  let info ← node.callJson (some "spend") "getaddressinfo" #[changeAddress]
+  let received ← node.callJson (some "spend") "getreceivedbyaddress" #[changeAddress, "0"]
+  ctx.expect s!"{name}: spends both coins, change to an unused change address"
+    (position ≥ 0 && inputs.size == 2 && coins.all (inputs.contains ·.outpoint) &&
+      outputs.size == 2 && outputs.contains (destination, 10000000) &&
+      changeValue + 10000000 + fee == 60000000 &&
+      changeAddress == (← firstAddress node wallet.change) &&
+      (← bool info "ismine") && (← sats received) == 0)
+    s!"{result.compress}\n{inputs}\n{outputs}\n{info.compress}"
+  let sent ← expectMined ctx node name psbt inputs outputs fee
+  ctx.expect s!"{name}: the fee is 4 sat per virtual byte" (feeFits fee 4 sent)
+    s!"fee {fee}, vsize {sent.vsize}"
+
+/-- `onchain-move-utxos`: distinct coins into one output, by rate and by absolute fee, and
+largest first under `--max-amount`. The output is always the whole selection less the fee. -/
+def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
+  let coins ← node.pay "spend" #[11000000, 7000000, 5000000, 9000000, 4000000, 10000000, 30000000, 20000000]
+  node.mine
+  let destination ← node.call (some "miner") "getnewaddress"
+  let move := fun (inputs : Array Coin) (more : Array String) =>
+    psbtCommand node "onchain-move-utxos"
+      (inputs.flatMap (fun coin => #["--inputs", coin.outpoint]) ++ #["--destination", destination] ++ more)
+  let moved := fun (name : String) (given selected : Array Coin) (flags : Array String)
+      (expectedFee : Option Nat) => do
+    let result ← ctx.succeeds name (move given flags)
+    let psbt ← str result "psbt"
+    let fee ← nat result "fee_sats"
+    let total := selected.foldl (fun sum coin => sum + coin.sats) 0
+    let (inputs, outputs) ← decoded ctx node name psbt
+    ctx.expect s!"{name}: one output of the selected total less the fee"
+      (inputs == selected.map (·.outpoint) && outputs == #[(destination, total - fee)] &&
+        fee > 0 && fee < total && expectedFee.all (· == fee) &&
+        (← field result "change_position").isNull)
+      s!"{result.compress}\n{inputs}\n{outputs}"
+    expectMined ctx node name psbt inputs outputs fee
+  let byRate := coins.extract 0 3
+  let sent ← moved "move-utxos --fee-rate" byRate byRate #["--fee-rate", "3sats"] none
+  ctx.expect "move-utxos --fee-rate predicted the fee for the size Core measured"
+    (feeFits sent.fee 3 sent) s!"fee {sent.fee}, vsize {sent.vsize}"
+  let byFee := coins.extract 3 5
+  let _ ← moved "move-utxos --fee" byFee byFee #["--fee", "1000sats"] (some 1000)
+  -- Given smallest first, a threshold of 0.4 BTC takes the 0.3 and the 0.2 BTC coins, largest
+  -- first. The output is their whole 0.5 BTC less the fee: nothing above the threshold is
+  -- left to the miner, and the third coin stays unspent.
+  let (small, large, middle) := (coins[5]!, coins[6]!, coins[7]!)
+  let sent ← moved "move-utxos --max-amount" #[small, large, middle] #[large, middle]
+    #["--max-amount", "0.4btc", "--fee", "500sats"] (some 500)
+  let untouched ← node.call none "gettxout" #[small.txid, toString small.vout]
+  ctx.expect "move-utxos --max-amount pays the whole selection and leaves the rest unspent"
+    (sent.outputs.map (·.sats) == #[50000000 - 500] && !untouched.isEmpty) untouched
+
+/-- What v1 does not route: `--wallet-file` on the PSBT commands, and `--descriptor` with
+`--bitcoin-dir` on every Core command. Each is refused by name before any request. -/
+def routeRefusals (ctx : Context) (node : Node) : IO Unit := do
+  let address ← node.call (some "miner") "getnewaddress"
+  let outpoint := String.ofList (List.replicate 64 '0') ++ ":0"
+  let directory := #["--rpc-url", node.url "spend", "--bitcoin-dir", node.cookieDir]
+  let descriptor := #["--descriptor", s!"addr({address})"]
+  ctx.refuses "list-utxos --descriptor --bitcoin-dir"
+    (#["onchain-list-utxos"] ++ directory ++ descriptor) "unsupportedBackend"
+  for (command, arguments) in [
+      ("onchain-create-psbt", #["--inputs", outpoint, "--outputs", s!"{address}:1000sats"]),
+      ("onchain-create-funded-psbt", #["--inputs", outpoint, "--outputs", s!"{address}:1000sats"]),
+      ("onchain-move-utxos", #["--inputs", outpoint, "--destination", address, "--fee", "500sats"])] do
+    ctx.refuses s!"{command} --wallet-file"
+      (#[command] ++ connect node "spend" ++ arguments ++ #["--wallet-file", "wallet.json"])
+      "unsupportedWalletFile"
+    ctx.refuses s!"{command} --descriptor --bitcoin-dir"
+      (#[command] ++ directory ++ arguments ++ descriptor) "unsupportedBackend"
+
+end CyberkrillTests.LocalSuite
+
+open CyberkrillTests.Suite CyberkrillTests.Regtest CyberkrillTests.LocalSuite in
+def main : IO UInt32 := do
+  try
+    let ctx ← Context.new
+    -- Cookie authentication through --bitcoin-dir.
+    withNode .cookie fun node => do
+      node.prepare
+      listAddresses ctx node
+      listWalletFiles ctx node
+      createPsbt ctx node
+      createFundedPsbt ctx node
+      moveUtxos ctx node
+      routeRefusals ctx node
+    -- A user and a password made up for this run, through --rpc-user and --rpc-password.
+    let random ← IO.getRandomBytes 16
+    let password := String.join (random.toList.map fun byte => toString byte.toNat)
+    withNode (.password "local-suite" password) fun node => do
+      node.prepare
+      let address ← node.call (some "spend") "getnewaddress"
+      authRefusals ctx node address
+      listDescriptors ctx node
+      fundFromDescriptor ctx node
+    IO.println s!"local suite: {← ctx.passed.get} checks passed"
+    return 0
+  catch e =>
+    IO.eprintln e.toString
+    return 1

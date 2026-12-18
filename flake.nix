@@ -118,19 +118,56 @@
           bash scripts/check-link-spike.sh
           bash scripts/check-proof-bar.sh
         '';
+        # The app alone goes to $out. The two suite executables get an output of their own, so
+        # the default package holds nothing but `cyberkrill`.
+        outputs = [ "out" "suites" ];
         installPhase = ''
           install -Dm755 packages/cyberkrill/.lake/build/bin/cyberkrill $out/bin/cyberkrill
+          for suite in cyberkrill-local-suite cyberkrill-live-suite; do
+            install -Dm755 packages/cyberkrill/.lake/build/bin/$suite $suites/bin/$suite
+          done
           $out/bin/cyberkrill version
         '';
       });
+
+      # The Local suite: the built binary against a throwaway regtest Bitcoin Core node. The
+      # build sandbox gives it loopback and no other network.
+      localSuite =
+        assert recordingPkgs.bitcoind.version == "31.1";
+        pkgs.runCommand "cyberkrill-local-suite" {
+          nativeBuildInputs = [ recordingPkgs.bitcoind pkgs.coreutils ];
+          CYBERKRILL_BIN = "${cyberkrill}/bin/cyberkrill";
+        } ''
+          export HOME=$TMPDIR
+          ${cyberkrill.suites}/bin/cyberkrill-local-suite
+          touch $out
+        '';
+
+      # The Live suite reaches public services, so no check runs it: `nix run .#live-suite`.
+      liveSuite = pkgs.writeShellScriptBin "cyberkrill-live-suite" ''
+        export PATH=${pkgs.coreutils}/bin:$PATH
+        export CYBERKRILL_BIN=${cyberkrill}/bin/cyberkrill
+        export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+        exec ${cyberkrill.suites}/bin/cyberkrill-live-suite "$@"
+      '';
     in
     {
       packages.${system} = {
         default = cyberkrill;
+        live-suite = liveSuite;
         inherit lean;
       };
 
-      checks.${system}.default = cyberkrill;
+      apps.${system}.live-suite = {
+        type = "app";
+        program = "${liveSuite}/bin/cyberkrill-live-suite";
+        meta.description = "End-to-end tests of cyberkrill against public services";
+      };
+
+      checks.${system} = {
+        default = cyberkrill;
+        local = localSuite;
+      };
 
       devShells.${system} = {
         recordings =

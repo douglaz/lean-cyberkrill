@@ -49,9 +49,20 @@ Words such as Reference, Equivalent, Proof, Published vector, Local suite and Li
   parsers, so that the nine `partial def`s in `CoreRpc`, `Frozenkrill` and `InvoiceJson` leave the allow-list.
 - **Local suite.** End-to-end tests of the built binary against a throwaway regtest Bitcoin Core node from nix,
   with no internet. It runs on every change.
+  - In place: `packages/cyberkrill/CyberkrillTests/LocalSuite.lean`, a Lean
+    executable that `nix flake check` runs as `checks.x86_64-linux.local`, beside `checks.x86_64-linux.default`.
+  - It starts Bitcoin Core 31.1 in a temporary directory, once with cookie authentication and once with a user
+    and password, and stops and removes it whether or not the checks pass.
+  - The node creates every wallet and key during the run, and the frozenkrill exports are written from its
+    public keys. Nothing is committed.
+  - Core signs, finalizes, accepts and mines every PSBT the binary builds.
 - **Live suite, required for v1.** End-to-end tests against the public price feeds, LNURL services and Fedimint
   guardians. It runs daily and on demand, checks sanity rather than exact output, sends no funds and never
   blocks a change.
+  - In place: `packages/cyberkrill/CyberkrillTests/LiveSuite.lean`, run by `nix run .#live-suite` and by
+    `.github/workflows/live-suite.yml` on a daily schedule and on demand, never on a push or a pull request.
+  - A failed scheduled run opens one issue; later failures comment on it while it is open.
+  - `onchain-dca-report` joins both suites when it is written (Phase 9d).
 
 ## 2. Packages and dependency order
 
@@ -91,6 +102,20 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   (`:1172`), `getrawtransaction` (`:1310`), `getblock` (`dca_report.rs:204`, DCA report only).
   `list_unspent_for_descriptor` imports the descriptor into the node's wallet and ignores errors
   (`bitcoin_rpc.rs:774`). Keep that behaviour and document it.
+  The Local suite found that Core 31.1 refuses the Reference's import for every descriptor: a label
+  on a ranged descriptor, a range on a single one (`bitcoin_rpc.rs:756-762`). With the error ignored,
+  a wallet that did not already watch the descriptor lists nothing. This is the Reference's bug, which
+  Equivalent does not cover: the port sends the range only with a ranged descriptor and the label
+  only with a single one, and imports each branch of a `<0;1>` descriptor, since Core's
+  `getdescriptorinfo` names only the first of the two. README lists it.
+- **Guardian API.** `fm-fetch-config` requests `/config` from each guardian, by GET and then by POST
+  (`fedimint-lite/src/lib.rs:469-526`). The Live suite found that the public fedimintd guardians it
+  reaches answer GET with 405 and POST as a JSON-RPC server, so the Reference's command fails on
+  them. This too is the Reference's bug: when a guardian answers with an error status or with a
+  JSON-RPC reply, the port asks it for `client_config` by JSON-RPC over HTTPS and reads the reply's
+  endpoints (URL and name) and consensus version (`major.minor`). Every other reply is handled as
+  before. The federation ID is not recomputed from the reply; that check is `lck-avd`.
+  README lists it.
 - **Local weight and fee estimation.** `onchain-create-psbt` and `onchain-move-utxos` compute fees
   locally. The estimate assumes every input is `P2WPKH_MAX` and every output script is 22 bytes
   (`bitcoin_rpc.rs:982-993`), rounded up to vbytes as in `calculate_fee_with_feerate` (`:997`). Port it
@@ -329,7 +354,7 @@ this table.
    become `lake test` checks, and `native_decide` stays allowed in test-only files.
 4. Network commands are tested against Real services, with no Stub (section 1, "Checking", replacing the
    recordings and fixtures approved here before). Core RPC commands run in the Local suite against a throwaway
-   regtest `bitcoind` from nix in a temporary directory, with wallets restored from published test mnemonics.
+   regtest `bitcoind` from nix in a temporary directory, with wallets the node creates during the run.
    HTTPS commands run in the Live suite, which never blocks a change. Never use the owner's own node or wallets.
 5. `--descriptor` + `--bitcoin-dir` (the BDK route in cyberkrill) is rejected in v1 with a clear
    message, as is `--wallet-file` on the three PSBT commands.

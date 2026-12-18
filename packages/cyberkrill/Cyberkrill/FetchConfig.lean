@@ -20,11 +20,18 @@ def FetchError.message : FetchError → String
 
 private def failure (code : String) : Error := .onchain code
 
+/-- A guardian's API over HTTP: its WebSocket URL with the scheme replaced everywhere,
+including in URL query/path text. -/
+def apiUrl (url : String) : String := (url.replace "wss://" "https://").replace "ws://" "http://"
+
 /-- Global replacement precedes trimming, including URL query/path text. Invite
 decoding already caps the consensus payload; redirects have a separate bound. -/
 def configUrl (url : String) : String :=
-  let rewritten := (url.replace "wss://" "https://").replace "ws://" "http://"
-  String.ofList (rewritten.toList.reverse.dropWhile (· == '/')).reverse ++ "/config"
+  String.ofList ((apiUrl url).toList.reverse.dropWhile (· == '/')).reverse ++ "/config"
+
+/-- What fedimintd answers: a JSON-RPC call of `client_config` with no authentication. -/
+def clientConfigRequest : String :=
+  "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"client_config\",\"params\":[{\"auth\":null,\"params\":null}]}"
 
 private def numberBounded (token : String) : Except FetchError Unit := do
   if token.length > 2048 then throw (.decode "fmJsonTokenLimit")
@@ -170,11 +177,36 @@ structure Limits where
   connectTimeoutMs : UInt32 := 10000
   totalTimeoutMs : UInt32 := 60000
 
+private def decodeBody (r : HttpCurl.AcquiredResponse) : Except FetchError Json := do
+  unless successful r do throw (.transport "fmHttpStatus")
+  if r.bodyError.isSome then throw (.decode "fmBodyRead")
+  let some text := String.fromUTF8? r.body | throw (.decode "fmUtf8Decode")
+  preflight text
+  (Json.parse text).mapError (fun _ => .decode "fmJsonDecode")
+
+/-- A JSON-RPC reply rather than a configuration: an object with `jsonrpc` and no `global`. -/
+def isRpcReply (value : Json) : Bool :=
+  (value.getObjVal? "jsonrpc").isOk && (value.getObjVal? "global").toOption.isNone
+
+/-- The configuration in a `client_config` reply, laid out as `/config` lays it out. fedimintd
+writes the members of the global section beside `modules`. -/
+def rpcConfig (reply : Json) : Except FetchError Json := do
+  unless (reply.getObjValAs? String "jsonrpc").toOption == some "2.0" &&
+      (reply.getObjValAs? Nat "id").toOption == some 1 &&
+      (reply.getObjVal? "error").toOption.isNone do throw (.decode "fmRpcError")
+  let .ok result := reply.getObjVal? "result" | throw (.decode "fmRpcError")
+  unless (result.getObjVal? "api_endpoints").isOk do throw (.decode "fmRpcError")
+  return Json.mkObj <| [("global", result),
+    ("modules", (result.getObjVal? "modules").toOption.getD (Json.mkObj []))] ++
+    ((result.getObjVal? "federation_id").toOption.map fun id => ("federation_id", id)).toList
+
 private def fromGuardian (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.AcquiredResponse))
-    (limits : Limits) (url : String) : IO (Except FetchError Json) := do
-  let url ← match Lightning.Lnurl.normalizeUrl url with
+    (limits : Limits) (guardian : String) : IO (Except FetchError Json) := do
+  let normalized := fun (url : String) =>
+    (Lightning.Lnurl.normalizeUrl url).map fun url => (url.splitOn "#").headD ""
+  let url ← match normalized (configUrl guardian) with
     | .error e => return .error (urlError e)
-    | .ok url => pure ((url.splitOn "#").headD "")
+    | .ok url => pure url
   let req : HttpCurl.Request := {
     url := url
     connectTimeoutMs := limits.connectTimeoutMs
@@ -189,13 +221,21 @@ private def fromGuardian (request : HttpCurl.Request → IO (Except HttpCurl.Err
     | .error _ => response request { req with
         method := .post, body := some "{}".toUTF8
         headers := #[("Content-Type", "application/json")] } 10
-  return do
-    let r ← result
-    unless successful r do throw (.transport "fmHttpStatus")
-    if r.bodyError.isSome then throw (.decode "fmBodyRead")
-    let some text := String.fromUTF8? r.body | throw (.decode "fmUtf8Decode")
-    preflight text
-    (Json.parse text).mapError (fun _ => .decode "fmJsonDecode")
+  let config := result >>= decodeBody
+  -- A guardian that answers, but with an error status or as a JSON-RPC server, has no
+  -- `/config`: fedimintd serves its configuration as the JSON-RPC method `client_config`.
+  let asked := match result, config with
+    | .ok _, .ok value => isRpcReply value
+    | .ok r, .error _ => !successful r
+    | .error _, _ => get.toOption.any (!successful ·)
+  unless asked do return config
+  let api ← match normalized (apiUrl guardian) with
+    | .error e => return .error (urlError e)
+    | .ok api => pure api
+  let reply ← response request { req with
+    url := api, method := .post, body := some clientConfigRequest.toUTF8
+    headers := #[("Content-Type", "application/json")] } 10
+  return reply >>= decodeBody >>= rpcConfig
 
 private def field (j : Json) (key : String) : Option Json := (j.getObjVal? key).toOption
 private def string (j : Json) (key : String) : Option String := (field j key).bind (·.getStr?.toOption)
@@ -219,6 +259,16 @@ private def validate (config : Json) (id : String) : Except Error Bool := do
     unless value == id do throw (failure "fmFederationIdMismatch")
     return false
 
+/-- The version as text, or fedimintd's `major` and `minor` joined by a dot. -/
+private def consensusVersion (global : Json) : String :=
+  match field global "consensus_version" with
+  | some (.str text) => text
+  | some value =>
+    match value.getObjValAs? Nat "major", value.getObjValAs? Nat "minor" with
+    | .ok major, .ok minor => s!"{major}.{minor}"
+    | _, _ => "unknown"
+  | none => "unknown"
+
 private def parseConfig (config : Json) (id : String) : Except Error Json := do
   let global := (field config "global").getD .null
   let endpoints := (field global "api_endpoints").getD .null
@@ -232,15 +282,17 @@ private def parseConfig (config : Json) (id : String) : Except Error Json := do
   let mut guardians : List (Nat × Json) := []
   for (key, value) in endpoints do
     let some peer := peer? key | throw (failure "fmInvalidPeerId")
-    let .ok url := value.getStr? | throw (failure "fmEndpointType")
-    let name := string metadataValue s!"guardian_{peer}_name"
+    -- A URL, as `/config` gives it, or fedimintd's object with the URL and the guardian's name.
+    let some url := value.getStr?.toOption.orElse (fun _ => string value "url") |
+      throw (failure "fmEndpointType")
+    let name := (string metadataValue s!"guardian_{peer}_name").orElse fun _ => string value "name"
     guardians := (peer, Json.mkObj [("peer_id", toJson peer),
       ("name", toJson name), ("url", .str url)]) :: guardians
   guardians := guardians.reverse.mergeSort (fun a b => a.1 ≤ b.1)
   return Json.mkObj [("federation_id", .str id),
     ("federation_name", toJson (string metadataValue "federation_name")),
     ("guardians", toJson (guardians.map (·.2))),
-    ("consensus_version", .str ((string global "consensus_version").getD "unknown")),
+    ("consensus_version", .str (consensusVersion global)),
     ("modules", (field config "modules").getD (Json.mkObj [])),
     ("meta", Json.mkObj (metadata.map fun (k, v) => (k, .str v)))]
 
@@ -250,7 +302,7 @@ def fetch (input : String) (request := HttpCurl.requestDetailed)
     | .error e => return .error e | .ok invite => pure invite
   let mut last := "fmNoGuardian"
   for guardian in invite.guardians do
-    match ← fromGuardian request limits (configUrl guardian.url) with
+    match ← fromGuardian request limits guardian.url with
     | .error e => last := e.message
     | .ok config =>
       match validate config invite.federationId with
