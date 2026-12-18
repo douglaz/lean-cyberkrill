@@ -479,6 +479,102 @@ termination_by 2 * cs.length + 1
 decreasing_by all_goals shorter
 end
 
+/-- A parsed value used up input: what follows is shorter than the text it started at. -/
+theorem parseSyntax_consumes {cs : List Char} {value : Syntax α} {rest : Rest (skip cs).length}
+    (_ : parseSyntax string other cs = some (value, rest)) :
+    rest.1.length < (skip cs).length := rest.2
+
 end
+
+private theorem length_eraseDups_le {α : Type} [BEq α] [LawfulBEq α] (l : List α) :
+    l.eraseDups.length ≤ l.length := by
+  match l with
+  | [] => simp
+  | a :: as =>
+    rw [List.eraseDups_cons]
+    have := length_eraseDups_le (as.filter fun b => !b == a)
+    have := List.length_filter_le (fun b => !b == a) as
+    simp only [List.length_cons]
+    omega
+termination_by l.length
+decreasing_by
+  have := List.length_filter_le (fun b => !b == a) as
+  simp only [List.length_cons]
+  omega
+
+/-- The duplicate test of the schema checks: erasing duplicates keeps the length exactly when
+there are none. -/
+theorem eraseDups_length_eq_iff {α : Type} [BEq α] [LawfulBEq α] (l : List α) :
+    l.eraseDups.length = l.length ↔ l.Nodup := by
+  induction l with
+  | nil => simp
+  | cons a as ih =>
+    rw [List.eraseDups_cons, List.nodup_cons]
+    have short := length_eraseDups_le (as.filter fun b => !b == a)
+    have filtered := List.length_filter_le (fun b => !b == a) as
+    constructor
+    · intro h
+      simp only [List.length_cons] at h
+      have all : as.filter (fun b => !b == a) = as :=
+        List.filter_eq_self.mpr (List.length_filter_eq_length_iff.mp (by omega))
+      rw [all] at h
+      refine ⟨fun mem => ?_, ih.mp (by omega)⟩
+      have := List.filter_eq_self.mp all a mem
+      simp at this
+    · rintro ⟨fresh, nodup⟩
+      have all : as.filter (fun b => !b == a) = as :=
+        List.filter_eq_self.mpr fun b mem => by
+          simp only [Bool.not_eq_eq_eq_not, Bool.not_true, beq_eq_false_iff_ne, ne_eq]
+          rintro rfl
+          exact fresh mem
+      rw [all, List.length_cons, List.length_cons, ih.mpr nodup]
+
+/-- A `\u` escape passes only if it is no surrogate, or is a high surrogate with a low one
+right behind it. -/
+theorem validStringChars_escape (a b c d : Char) (rest : List Char) :
+    validStringChars ('\\' :: 'u' :: a :: b :: c :: d :: rest) = true ↔
+      let unit := ((hexDigit a * 16 + hexDigit b) * 16 + hexDigit c) * 16 + hexDigit d
+      ((unit < 0xD800 ∨ 0xDFFF < unit) ∧ validStringChars rest = true) ∨
+      ((0xD800 ≤ unit ∧ unit ≤ 0xDBFF) ∧ ∃ e f g h tail,
+        rest = '\\' :: 'u' :: e :: f :: g :: h :: tail ∧
+        0xDC00 ≤ ((hexDigit e * 16 + hexDigit f) * 16 + hexDigit g) * 16 + hexDigit h ∧
+        ((hexDigit e * 16 + hexDigit f) * 16 + hexDigit g) * 16 + hexDigit h ≤ 0xDFFF ∧
+        validStringChars tail = true) := by
+  rw [validStringChars.eq_def]
+  split
+  case h_1 heq =>
+    cases heq
+    dsimp only
+    split
+    · rename_i high
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at high
+      split
+      · simp only [Bool.and_eq_true, decide_eq_true_eq]
+        constructor
+        · rintro ⟨⟨lo, hi⟩, valid⟩
+          exact .inr ⟨high, _, _, _, _, _, rfl, lo, hi, valid⟩
+        · rintro (⟨range, _⟩ | ⟨_, _, _, _, _, _, shape, lo, hi, valid⟩)
+          · omega
+          · cases shape
+            exact ⟨⟨lo, hi⟩, valid⟩
+      · rename_i other
+        simp only [Bool.false_eq_true, false_iff]
+        rintro (⟨range, _⟩ | ⟨_, e, f, g, h, tail, shape, _⟩)
+        · omega
+        · exact other e f g h tail shape
+    · rename_i high
+      simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, Nat.not_le] at high
+      simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, Bool.and_eq_false_iff,
+        decide_eq_false_iff_not, Nat.not_le]
+      constructor
+      · rintro ⟨low, valid⟩
+        exact .inl ⟨by omega, valid⟩
+      · rintro (⟨range, valid⟩ | ⟨range, _⟩)
+        · exact ⟨by omega, valid⟩
+        · omega
+  all_goals first
+    | (rename_i no heq; cases heq; exact (no _ _ _ _ _ rfl rfl).elim)
+    | (rename_i no heq; cases heq; exact (no _ _ rfl rfl).elim)
+    | (rename_i heq; cases heq)
 
 end Cyberkrill.JsonText

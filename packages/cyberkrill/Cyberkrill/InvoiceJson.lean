@@ -66,50 +66,67 @@ def valuesValid : List Syntax → Bool
   | value :: rest => stringsValid value && valuesValid rest
 end
 
-def checkStrings (value : Syntax) : Except Error Unit :=
-  unless stringsValid value do throw .invalidInvoiceJson
+/-- The lexical rules for one field of a struct: no lone surrogate where Serde reads a string,
+and only digits where it reads an unsigned integer. -/
+def fieldValid (known numbers : List String) (field : String × Syntax) : Bool :=
+  (!(known.contains field.1 && field.1 != "routes" && field.1 != "fees") || stringsValid field.2) &&
+    (!numbers.contains field.1 ||
+      match field.2 with
+      | .atom (.number, literal) => digits literal
+      | _ => true)
 
+/-- A struct: no known field twice, and every field within the lexical rules. -/
 def checkObject (value : Syntax) (known numbers : List String) :
     Except Error (List (String × Syntax)) := do
   let fields ← structFields value known
   let names := fields.map (·.1) |>.filter (known.contains ·)
   unless names.eraseDups.length == names.length do throw .invalidInvoiceJson
-  for (key, value) in fields do
-    if known.contains key && key != "routes" && key != "fees" then checkStrings value
-    if numbers.contains key then
-      if let .atom (.number, literal) := value then
-        unless digits literal do throw .invalidInvoiceJson
+  unless fields.all (fieldValid known numbers) do throw .invalidInvoiceJson
   return fields
 
-def checkEnumSyntax : Syntax → Except Error Unit
-  | .object [(_, value)] true => checkEnumSyntax value
-  | .object _ _ => throw .invalidInvoiceJson
-  | _ => pure ()
+/-- A unit enum is a string, or one valid key holding another; no other object is. -/
+def enumSyntax : Syntax → Bool
+  | .object [(_, value)] true => enumSyntax value
+  | .object _ _ => false
+  | _ => true
+
+def invoiceFields : List String :=
+  ["network", "amount_msats", "timestamp", "timestamp_millis", "payment_hash",
+    "payment_secret", "features", "description", "description_hash", "destination", "expiry_seconds",
+    "min_final_cltv_expiry", "fallback_addresses", "routes"]
+
+def invoiceNumbers : List String :=
+  ["amount_msats", "timestamp_millis", "expiry_seconds", "min_final_cltv_expiry"]
+
+def hopSyntax (hop : Syntax) : Bool :=
+  match checkObject hop ["src_node_id", "short_channel_id", "fees", "cltv_expiry_delta",
+      "htlc_minimum_msat", "htlc_maximum_msat"]
+      ["short_channel_id", "cltv_expiry_delta", "htlc_minimum_msat", "htlc_maximum_msat"] with
+  | .ok fields => fields.all fun field => field.1 != "fees" ||
+      (checkObject field.2 ["base_msat", "proportional_millionths"]
+        ["base_msat", "proportional_millionths"]).isOk
+  | .error _ => false
+
+/-- The rules below the invoice's own fields: enums, and every hop of every route. -/
+def invoiceField (field : String × Syntax) : Bool :=
+  (field.1 != "network" || enumSyntax field.2) &&
+    (field.1 != "features" ||
+      match field.2 with
+      | .array values => values.all enumSyntax
+      | _ => true) &&
+    (field.1 != "routes" ||
+      match field.2 with
+      | .array routes => routes.all fun route =>
+        match route with
+        | .array hops => hops.all hopSyntax
+        | _ => true
+      | _ => true)
 
 def validateSyntax (input : String) : Except Error Unit := do
   let some (root, rest) := parseSyntax input.toList | throw .invalidInvoiceJson
   unless (skip rest.1).isEmpty do throw .invalidInvoiceJson
-  let fields ← checkObject root ["network", "amount_msats", "timestamp", "timestamp_millis", "payment_hash",
-    "payment_secret", "features", "description", "description_hash", "destination", "expiry_seconds",
-    "min_final_cltv_expiry", "fallback_addresses", "routes"]
-    ["amount_msats", "timestamp_millis", "expiry_seconds", "min_final_cltv_expiry"]
-  for (key, value) in fields do
-    if key == "network" then checkEnumSyntax value
-    if key == "features" then
-      if let .array values := value then
-        for value in values do checkEnumSyntax value
-    if key == "routes" then
-      if let .array routes := value then
-        for route in routes do
-          if let .array hops := route then
-            for hop in hops do
-              let fields ← checkObject hop ["src_node_id", "short_channel_id", "fees", "cltv_expiry_delta",
-                "htlc_minimum_msat", "htlc_maximum_msat"]
-                ["short_channel_id", "cltv_expiry_delta", "htlc_minimum_msat", "htlc_maximum_msat"]
-              for (key, value) in fields do
-                if key == "fees" then
-                  let _ ← checkObject value ["base_msat", "proportional_millionths"]
-                    ["base_msat", "proportional_millionths"]
+  let fields ← checkObject root invoiceFields invoiceNumbers
+  unless fields.all invoiceField do throw .invalidInvoiceJson
 
 /-- Struct sequences have every declaration slot, including optional slots.
 Objects keep their normal required/optional field rules. -/
@@ -121,23 +138,25 @@ def structObject (value : Json) (fields : List String) : Except Error Json := do
   | .obj _ => return value
   | _ => throw .invalidInvoiceJson
 
+def inviteFields : List String := ["federation_id", "guardians", "api_secret"]
+
+def inviteField (field : String × Syntax) : Bool :=
+  (!(field.1 == "federation_id" || field.1 == "api_secret") || stringsValid field.2) &&
+    (field.1 != "guardians" ||
+      match field.2 with
+      | .array guardians => guardians.all fun guardian =>
+        (checkObject guardian ["peer_id", "url"] ["peer_id"]).isOk
+      | _ => true)
+
 /-- Preserve serde's duplicate-field, integer-token and struct-sequence rules
 before the value parser discards lexical spelling and repeated object keys. -/
 def validateInviteSyntax (input : String) : Except Error Unit := do
   let some (root, rest) := parseSyntax input.toList | throw .invalidInvoiceJson
   unless (skip rest.1).isEmpty do throw .invalidInvoiceJson
-  let known := ["federation_id", "guardians", "api_secret"]
-  let fields ← structFields root known
-  let names := fields.map (·.1) |>.filter (known.contains ·)
+  let fields ← structFields root inviteFields
+  let names := fields.map (·.1) |>.filter (inviteFields.contains ·)
   unless names.eraseDups.length == names.length do throw .invalidInvoiceJson
-  if let .object _ validKeys := root then
-    unless validKeys do throw .invalidInvoiceJson
-  for (key, value) in fields do
-    if key == "federation_id" || key == "api_secret" then checkStrings value
-    if key == "guardians" then
-      if let .array guardians := value then
-        for guardian in guardians do
-          let _ ← checkObject guardian ["peer_id", "url"] ["peer_id"]
+  unless fields.all inviteField do throw .invalidInvoiceJson
 
 /-- Serde unit enums accept a string or a single-key object with null content. -/
 def enumName (value : Json) : Except Error String := do

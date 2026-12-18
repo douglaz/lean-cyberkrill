@@ -44,9 +44,10 @@ def cookieTrim (cookie : String) : List Char :=
 
 /-- Trim the cookie, then split at the first colon; empty components remain present. -/
 def parseCookie (cookie : String) : Option (String × String) :=
-  match (cookieTrim cookie).span (· != ':') with
-  | (user, _ :: password) => some (String.ofList user, String.ofList password)
-  | _ => none
+  let text := cookieTrim cookie
+  match text.dropWhile (· != ':') with
+  | _ :: password => some (String.ofList (text.takeWhile (· != ':')), String.ofList password)
+  | [] => none
 
 /-- An explicitly empty directory denotes the working directory, as in the reference. -/
 def cookiePath (directory : String) : System.FilePath :=
@@ -73,14 +74,17 @@ structure Client where
 def Client.ofFlags (flags : RpcFlags) : IO Client := do
   return { url := flags.url, auth := ← resolveAuth flags }
 
-def decodeResponse (response : HttpCurl.Response) : Except Error Json := do
-  unless response.status >= 200 && response.status < 300 do throw (.http response.status)
-  let some body := String.fromUTF8? response.body | throw .malformed
-  let value ← (Json.parse body).mapError (fun _ => Error.malformed)
+/-- The result in a parsed response: an object with no `error` other than null. -/
+def decodeValue (value : Json) : Except Error Json := do
   let _ ← value.getObj?.mapError (fun _ => Error.malformed)
   if let .ok error := value.getObjVal? "error" then
     unless error.isNull do throw (.rpc (error.getObjValAs? Int "code").toOption)
   value.getObjVal? "result" |>.mapError (fun _ => Error.missingResult)
+
+def decodeResponse (response : HttpCurl.Response) : Except Error Json := do
+  unless response.status >= 200 && response.status < 300 do throw (.http response.status)
+  let some body := String.fromUTF8? response.body | throw .malformed
+  decodeValue (← (Json.parse body).mapError (fun _ => Error.malformed))
 
 -- JsonNumber's printer can emit an empty fractional part for zero with a large
 -- exponent. Canonicalize zero recursively, leaving every exact value unchanged.

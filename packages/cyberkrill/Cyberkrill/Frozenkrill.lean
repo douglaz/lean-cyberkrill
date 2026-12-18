@@ -102,17 +102,26 @@ abbrev Syntax := JsonText.Syntax Bool
 def parseSyntax (cs : List Char) : Option (Syntax × Rest (skip cs).length) :=
   JsonText.parseSyntax (fun token => some (validStringChars token)) (fun _ => some true) cs
 
+/-- A string with a lone surrogate escape is the only value a schema refuses unread. -/
+def validAtom : Syntax → Bool
+  | .atom valid => valid
+  | _ => true
+
+/-- A struct: valid key escapes, no known field twice and no invalid string in a known field. -/
 def checkObject (value : Syntax) (known : List String) :
     Except String (List (String × Syntax)) := do
   let .object fields validKeys := value | throw "object"
   unless validKeys do throw "field escape"
   let names := fields.map (·.1) |>.filter (known.contains ·)
   unless names.eraseDups.length == names.length do throw "duplicate field"
-  for (key, value) in fields do
-    if known.contains key then
-      if let .atom valid := value then
-        unless valid do throw "string escape"
+  unless fields.all (fun field => !known.contains field.1 || validAtom field.2) do
+    throw "string escape"
   return fields
+
+/-- An entry of an address list: three positional slots, or a struct. -/
+def addressSyntax : Syntax → Bool
+  | .array slots => slots.all validAtom
+  | item => (checkObject item ["address", "derivation_path", "index"]).isOk
 
 /-- The fields of the selected export schema. -/
 def known (single : Bool) : List String :=
@@ -127,16 +136,11 @@ def checkSyntax (text : String) (single : Bool) : Except String Unit := do
   let some (root, rest) := parseSyntax text.toList | throw "syntax"
   unless (skip rest.1).isEmpty do throw "trailing data"
   let fields ← checkObject root (known single)
-  for (key, value) in fields do
-    if key == "receiving_addresses" || key == "change_addresses" then
-      if let .array values := value then
-        for item in values do
-          if let .array slots := item then
-            for slot in slots do
-              if let .atom valid := slot then
-                unless valid do throw "slot escape"
-          else
-            let _ ← checkObject item ["address", "derivation_path", "index"]
+  unless fields.all (fun field =>
+      !(field.1 == "receiving_addresses" || field.1 == "change_addresses") ||
+        match field.2 with
+        | .array values => values.all addressSyntax
+        | _ => true) do throw "address escape"
 
 /-- The checks on an export whose text, with its floating tokens masked, `Lean.Json` has read
 as `j`. A reimplementation, with no copied code, of the export detector in
