@@ -56,11 +56,12 @@ private def recording (seen : Seen) : Services :=
       now := pure 0
       today := pure "2024-01-02" } }
 
-/-- An invite naming one guardian, written here. -/
-private def inviteFor (url : String) : IO String :=
+/-- An invite naming guardians in the order they should be tried. -/
+private def inviteFor (url : String) (others : List String := []) : IO String :=
   getOk "invite for a guardian URL" (InviteCli.encode (Json.mkObj [
     ("federation_id", .str (String.ofList (List.replicate 64 '0'))),
-    ("guardians", .arr #[Json.mkObj [("peer_id", toJson (0 : Nat)), ("url", .str url)]]),
+    ("guardians", .arr ((url :: others).zipIdx.map fun (guardian, id) =>
+      Json.mkObj [("peer_id", toJson id), ("url", .str guardian)]).toArray),
     ("api_secret", .null)]).compress false)
 
 private def failedWith {α : Type} (start : String) : Except Error α → Bool
@@ -217,6 +218,14 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
     (["ln-generate-invoice", s!"delay-1500@{authority}", "5sats"] ++ short)
   check s!"LNURL above its limit: {err}"
     (status == 1 && err.startsWith "lnurlTransport: HttpCurl.Error.timeout")
+  -- Hand the callback step its parsed input directly. Only the transport endpoint is used.
+  let callback := fun (url : String) (timeouts : TimeoutConfig) => do
+    let pay : Lightning.LnurlPayRequest := ⟨url, ⟨10000⟩, ⟨1000⟩, "", "payRequest", none⟩
+    GenerateInvoice.fetchCallback "user@lnurl.invalid" ⟨5000⟩ none pay HttpCurl.request timeouts
+  let result ← callback quick { connectMs := some 2000, totalMs := some 5000 }
+  check "LNURL callback below its limit" (failedWith "malformedResponse: JSON" result)
+  let result ← callback slow { connectMs := some 2000, totalMs := some 300 }
+  check "LNURL callback above its limit" (failedWith "lnurlTransport: HttpCurl.Error.timeout" result)
   -- A guardian: asked for its configuration three ways, each under the limit of its own.
   let quickInvite ← inviteFor ("ws://" ++ authority ++ "/delay-50")
   let slowInvite ← inviteFor ("ws://" ++ authority ++ "/delay-1500")
@@ -226,6 +235,27 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
   let (status, _, err, _) ← timed productionServices (["fm-fetch-config", slowInvite] ++ short)
   check s!"guardian above its limit: {err}"
     (status == 1 && err.startsWith "fmAllGuardiansFailed: fmTimeout")
+  -- A fast error status goes through redirects and both POST fallbacks. The next guardian's
+  -- GET and POST each time out, with the same two limits.
+  let attempts ← IO.mkRef #[]
+  let observed := { productionServices with configRequest := fun req => do
+    attempts.modify (·.push (req.method, req.url,
+      req.connectTimeoutMs, req.totalTimeoutMs))
+    HttpCurl.requestDetailed req }
+  let first := "/redirect-1/status-404"
+  let final := "/redirect-0/status-404"
+  let second := "/delay-1500"
+  let invite ← inviteFor ("ws://" ++ authority ++ first) ["ws://" ++ authority ++ second]
+  let (status, _, err, _) ← timed observed
+    ["fm-fetch-config", invite, "--connect-timeout", "2s", "--timeout", "300ms"]
+  let expected : Array (HttpCurl.Method × String) := #[
+    (.get, first ++ "/config"), (.get, final ++ "/config"),
+    (.post, first ++ "/config"), (.get, final ++ "/config"),
+    (.post, first), (.get, final),
+    (.get, second ++ "/config"), (.post, second ++ "/config")]
+  check s!"guardian fallback keeps both limits: {err}" (status == 1 &&
+    err.startsWith "fmAllGuardiansFailed: fmTimeout" && (← attempts.get) ==
+      expected.map (fun (method, path) => (method, endpoint.url ++ path, 2000, 300)))
   -- The price history: an answer that is not a success is a missing price, in time or not at all.
   let history := fun (path : String) (timeouts : TimeoutConfig) => do
     let started ← IO.monoMsNow
@@ -243,6 +273,6 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
   let (result, elapsed) ← history "/redirect-2/delay-200/status-404" { totalMs := some 500 }
   check "history redirects above the lookup's limit"
     (failedWith "dcaHistoryTimeout:" result && elapsed < 1400)
-  IO.println "transfers below and above their limits: 14/14"
+  IO.println "transfers below and above their limits: 17/17"
 
 end CyberkrillTests

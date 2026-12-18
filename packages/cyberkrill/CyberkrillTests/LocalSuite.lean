@@ -601,6 +601,17 @@ def dcaReport (ctx : Context) (node : Node) (bought : Bought) : IO Unit := IO.FS
     (← field bare "metrics") == metrics) bare.compress
   ctx.refuses "report on a two-branch descriptor with an invalid checksum"
     (dcaCommand node (bought.bare ++ "#invalid0") cached) "rpcError"
+  ctx.refuses "report on a selector outside a key path, even without a checksum"
+    (dcaCommand node "raw(<0;1>1)" cached) "rpcError"
+  let wallet ← walletDescriptors node "dca"
+  let mixed := s!"wsh(sortedmulti(2,{wallet.key}/<0;1>/*,{wallet.key}/<2;3>/*))"
+  let before := (← node.served).size
+  let report ← ctx.succeeds "report on a descriptor with mixed multipath selectors"
+    (dcaCommand node mixed cached)
+  let calls := (← node.served).extract before
+  ctx.expect "mixed multipath selectors go to Core in one scan"
+    (calls == #["getblockchaininfo", "scantxoutset"] && (← items report "utxos").isEmpty)
+    (toString calls)
   -- An address nothing was paid to: no coins, and no division by the nothing invested.
   let empty ← ctx.succeeds "report on an unpaid address" (dcaCommand node bought.unpaid cached)
   let metrics ← field empty "metrics"

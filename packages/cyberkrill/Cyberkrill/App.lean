@@ -52,7 +52,8 @@ private def psbtFlags (funded : Bool) : Array Cli.Flag :=
     ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++
     (if funded then #[⟨none, "conf-target", "Confirmation target (unsigned 32-bit)", String⟩,
       ⟨none, "estimate-mode", "Core fee estimation mode", String⟩] else #[]) ++
-    TimeoutFlags.flags "5s" "30s"
+    TimeoutFlags.flags "5s for Bitcoin Core, none for a price feed"
+      "30s for each Bitcoin Core call, 8s for each price feed"
 
 private def parser : Cli.Cmd :=
   Cli.Cmd.mk "cyberkrill" none "Bitcoin, Lightning and Fedimint tools"
@@ -70,7 +71,8 @@ private def parser : Cli.Cmd :=
           ⟨none, "fee", "Absolute fee with an explicit Bitcoin unit, for example 1000sats", String⟩,
           ⟨some "o", "output", "Write JSON to a file", String⟩,
           ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++
-          TimeoutFlags.flags "5s" "30s")
+          TimeoutFlags.flags "5s for Bitcoin Core, none for a price feed"
+            "30s for each Bitcoin Core call, 8s for each price feed")
         (run := fun _ => pure 0),
       Cli.Cmd.mk "onchain-dca-report" none
           "Report what a descriptor's coins cost and are worth, using Bitcoin Core RPC and CoinGecko's price history"

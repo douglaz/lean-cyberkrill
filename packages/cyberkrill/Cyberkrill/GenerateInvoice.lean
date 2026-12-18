@@ -89,17 +89,11 @@ private def getJson (request : HttpCurl.Request → IO (Except HttpCurl.Error Ht
     unless jsonBounded text do throw (.lightning "malformedResponse: JSON")
     (Json.parse text).mapError (fun _ => .lightning "malformedResponse: JSON")
 
-/-- LNURL-pay invoice acquisition only. Invoice validation and JSON use the
-ordinary decoder; the provider's range and optional byte limit precede callback IO. -/
-def fetch (address : String) (amount : Bitcoin.Amount) (comment : Option String)
-    (request := HttpCurl.request) (timeouts : TimeoutConfig := {}) : IO (Except Error Json) := do
-  let url ← match Lightning.lightningAddressUrl address >>= Lightning.Lnurl.normalizeUrl with
-    | .error e => return .error (lnurlError e)
-    | .ok url => pure url
-  let response ← match ← getJson request timeouts url with
-    | .error e => return .error e | .ok j => pure j
-  let pay ← match Lightning.LnurlPayRequest.fromJson response with
-    | .error e => return .error (lnurlError e) | .ok pay => pure pay
+/-- Request an invoice after discovery, enforcing the provider's limits before callback IO. -/
+def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option String)
+    (pay : Lightning.LnurlPayRequest)
+    (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response))
+    (timeouts : TimeoutConfig) : IO (Except Error Json) := do
   if amount.msat < pay.minSendable.msat || amount.msat > pay.maxSendable.msat then
     return .error (.lightning s!"Amount {amount.msat} msats is outside allowed range: {pay.minSendable.msat} - {pay.maxSendable.msat} msats")
   if let some text := comment then
@@ -116,5 +110,17 @@ def fetch (address : String) (amount : Bitcoin.Amount) (comment : Option String)
     let decoded ← (Json.parse decoded).mapError (fun _ => .lightning "malformedResponse: decoded invoice")
     return Json.mkObj [("lightning_address", toJson address), ("amount_msats", toJson amount.msat),
       ("comment", toJson comment), ("invoice", toJson result.pr), ("decoded_invoice", decoded)]
+
+/-- Discover the provider's payment parameters and request an invoice with the same limits. -/
+def fetch (address : String) (amount : Bitcoin.Amount) (comment : Option String)
+    (request := HttpCurl.request) (timeouts : TimeoutConfig := {}) : IO (Except Error Json) := do
+  let url ← match Lightning.lightningAddressUrl address >>= Lightning.Lnurl.normalizeUrl with
+    | .error e => return .error (lnurlError e)
+    | .ok url => pure url
+  let response ← match ← getJson request timeouts url with
+    | .error e => return .error e | .ok j => pure j
+  let pay ← match Lightning.LnurlPayRequest.fromJson response with
+    | .error e => return .error (lnurlError e) | .ok pay => pure pay
+  fetchCallback address amount comment pay request timeouts
 
 end Cyberkrill.GenerateInvoice

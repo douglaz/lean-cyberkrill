@@ -370,11 +370,6 @@ def branches (descriptor : String) : Array String :=
     #[body.replace "<0;1>" "0", body.replace "<0;1>" "1"]
   else #[descriptor]
 
-/-- Whether Core is asked to check a descriptor before its branches are scanned: a `<0;1>`-only
-descriptor that carries a checksum. -/
-def checksumFirst (descriptor : String) : Bool :=
-  onlyZeroOne descriptor && (descriptor.splitOn "#").length > 1
-
 /-- Validate one `scantxoutset` reply: it must have completed (`success: true`) and provide a
 `bestblock` string and an `unspents` array. -/
 def scanResult (scan : Json) : Except Error (String × Array Json) :=
@@ -407,12 +402,15 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
   let chain ← match ← call "getblockchaininfo" #[] with
     | .error e => return .error e | .ok chain => pure chain
   if (unsigned chain "blocks").isNone then return .error (failure "dcaRpc: Missing blocks")
-  if checksumFirst descriptor then
+  let scanBranches := branches descriptor
+  -- Validate the original before scanning. Substitution can hide an invalid selector, even
+  -- without a checksum, for example by turning raw(<0;1>1) into two valid raw scripts.
+  if scanBranches.size > 1 then
     if let .error e ← call "getdescriptorinfo" #[.str descriptor] then return .error e
   let mut scanned := #[]
   for attempt in [:3] do
     let mut results := #[]
-    for branch in branches descriptor do
+    for branch in scanBranches do
       let object : CoreRpc.ScanObject := ⟨branch, if branch.contains '*' then some (0, 200) else none⟩
       let scan ← match ← call "scantxoutset" #[.str "start", .arr #[object.json]] with
         | .error e => return .error e | .ok scan => pure scan
