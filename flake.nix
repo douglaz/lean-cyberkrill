@@ -151,12 +151,17 @@
         export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
         exec ${cyberkrill.suites}/bin/cyberkrill-live-suite "$@"
       '';
+
+      # Lean v4.35.0 built from source against musl, for the static v1 release. A package only:
+      # it is in no check, so `nix flake check` does not build it. See nix/musl/lean-musl.nix.
+      leanMusl = import ./nix/musl/lean-musl.nix { inherit pkgs; };
     in
     {
       packages.${system} = {
         default = cyberkrill;
         live-suite = liveSuite;
         inherit lean;
+        lean-musl = leanMusl;
       };
 
       apps.${system}.live-suite = {
@@ -198,7 +203,8 @@
           ];
           buildInputs = [ pkgs.secp256k1 pkgs.curl pkgs.openssl ];
         });
-        # Phase 10 probe: build the Lean toolchain against musl. See nix/musl/build-lean-musl.sh.
+        # The shell of the musl toolchain probe, nix/musl/build-lean-musl.sh. The sandboxed build
+        # is `nix build .#lean-musl`.
         musl = import ./nix/musl/musl-shell.nix { inherit pkgs; };
       };
     };
