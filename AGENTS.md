@@ -16,6 +16,10 @@ vector) and avoid the ones it lists.
 - Whole repo: `nix flake check` builds and tests every package in the nix sandbox, checks the
   linking and the proof bar, then runs the app. A new package must be added to `lakePackages` in
   `flake.nix` and to `packages` in `scripts/check-proof-bar.sh`, or the checks skip it.
+  - It also runs the Local suite, as `checks.x86_64-linux.local`: the built binary against regtest
+    Bitcoin Core. To run that alone: `nix build -L --no-link .#checks.x86_64-linux.local`.
+  - The Live suite needs the internet, so no check runs it: `nix run .#live-suite`. A workflow runs
+    it daily. Both suites are in `packages/cyberkrill/CyberkrillTests/`.
   - One exception (owner decision, 2026-10-23; `plan.md` §7 question 3): the two Phase 11 packages
     that depend on Mathlib, the btc-verified bridge and the 11b btc-verified oracle, stay out of
     `lakePackages`. A second CI job on every PR fetches Mathlib's prebuilt files

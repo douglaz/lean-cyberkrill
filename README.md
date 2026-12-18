@@ -8,8 +8,8 @@ libsecp256k1 and libcurl.
 
 The port is Equivalent to the Reference, cyberkrill at commit `27cad1faba86260b06665a89f0af5134d23525c2`.
 [`CONTEXT.md`](CONTEXT.md) defines those words, and [`plan.md`](plan.md) holds the scope, the decisions
-and what is left before v1: proofs about the app's own money code, end-to-end tests against real
-services, `onchain-dca-report`, and a static binary.
+and what is left before v1: proofs about the app's own money code, `onchain-dca-report`, and a static
+binary.
 
 ## Packages
 
@@ -54,6 +54,13 @@ mode-`0600` file atomically.
 
 Hardware wallets, Electrum, Esplora and the MCP server of the Reference are not ported.
 
+The four `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
+directory that holds Core's `.cookie` file (for regtest, the `regtest` directory inside the data
+directory), or `--rpc-user` with `--rpc-password`. To use one wallet of a node that has several
+loaded, end the URL with `/wallet/<name>`. The Local suite runs these four against Bitcoin Core;
+the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice` and `fm-fetch-config`
+against public services.
+
 ## Building and checking
 
 The flake packages the official Lean v4.35.0 release for `x86_64-linux`, so Nix is the only
@@ -65,10 +72,21 @@ nix develop -c bash -c 'cd packages/bitcoin && lake build --wfail && lake test' 
 nix develop -c bash scripts/check-proof-bar.sh source   # the source checks, in seconds
 nix develop -c bash scripts/check-proof-bar.sh          # the whole proof bar
 nix flake check -L                                      # everything, in the Nix sandbox
+nix build -L --no-link .#checks.x86_64-linux.local      # the Local suite alone
+nix run .#live-suite                                    # the Live suite, over the internet
 ```
 
-`nix flake check` builds every package without warnings, runs every `lake test`, checks that the
-binary links exactly one OpenSSL (`scripts/check-link-spike.sh`), and runs the proof bar.
+`nix flake check` runs two checks. `checks.x86_64-linux.default` builds every package without
+warnings, runs every `lake test`, checks that the binary links exactly one OpenSSL
+(`scripts/check-link-spike.sh`), and runs the proof bar. `checks.x86_64-linux.local` runs the Local
+suite: the binary that check built, against a regtest Bitcoin Core 31.1 node that lives for the run
+in a temporary directory. The Nix sandbox gives it the loopback interface and no other network.
+
+`nix run .#live-suite` runs the Live suite with that same binary and the CA bundle from nixpkgs. It
+needs the internet, so no check runs it; `.github/workflows/live-suite.yml` runs it every day and on
+demand. `CYBERKRILL_LIVE_LN_ADDRESS` and `CYBERKRILL_LIVE_FEDIMINT_INVITE` replace the Lightning
+address and the federation invite it asks.
+
 `nix/musl/` holds the recipe for building the toolchain against musl, for the static v1 release, and
 `nix develop .#recordings` is a shell with Bitcoin Core for regtest work.
 
@@ -82,9 +100,24 @@ between. There are no stand-in servers, no captured outputs and no committed rec
   and Wycheproof. RIPEMD-160 uses the authors' messages with expected digests from OpenSSL.
   The Lean kernel checks lightweight vectors when the library builds. Heavy vectors and vectors
   that need C run in `lake test`.
-- **Network commands** will be checked by a Local suite against a throwaway regtest Bitcoin Core node
-  on every change, and by a Live suite against public services, daily and without blocking a change.
-  Neither exists yet, so today those commands have pure tests of their parsing and arithmetic only.
+- **Bitcoin Core commands** are checked by the Local suite on every change
+  (`packages/cyberkrill/CyberkrillTests/LocalSuite.lean`). It starts regtest Bitcoin Core twice, once
+  with cookie authentication and once with a user and password, and runs the built binary against
+  it. The node makes every wallet, key and address during the run, and the wallet exports for
+  `--wallet-file` are written from its public keys; nothing is committed. Bitcoin Core judges the
+  result: each PSBT from `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`
+  is decoded, signed, finalized, accepted and mined by Core, and the fee Core measures is compared
+  with the fee the binary reported. `onchain-list-utxos` is checked by address, by descriptor and by
+  wallet export against coins the suite paid. The refusals are checked too: wrong credentials, a
+  port with nothing behind it, `--wallet-file` on the PSBT commands, and `--descriptor` with
+  `--bitcoin-dir`.
+- **Internet commands** are checked by the Live suite, daily and on demand
+  (`packages/cyberkrill/CyberkrillTests/LiveSuite.lean`). It converts fiat amounts through the public
+  price feeds and accepts any price between 100 and 10,000,000 per bitcoin, asks an LNURL-pay
+  service for an invoice of 1000 satoshis and decodes it, and fetches a federation's configuration
+  from a guardian whose invite names it by a `wss://` URL. It checks sanity, not exact output, sends
+  no funds, never pays the invoice, and never blocks a change: a failed scheduled run opens one
+  issue, and later failures comment on it.
 - The localhost endpoint in `packages/http-curl/test` exercises the C binding (timeouts, size limits,
   TLS, certificate selection). It stands for no service.
 
@@ -207,6 +240,19 @@ reason is one of these.
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
   that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason.
+
+**Services**
+- Before listing a descriptor's coins, both ask Bitcoin Core to import the descriptor and carry on if
+  Core refuses. The Reference's request has a range and a label together, which Core 31.1 refuses for
+  every descriptor, so it lists only coins the wallet already watched. The port sends the range with
+  a ranged descriptor and the label with a single one, and imports each branch of a `<0;1>`
+  descriptor.
+- `fm-fetch-config` asks each guardian for `/config`, as the Reference does. The public fedimintd
+  guardians the Live suite reaches have no such page: they answer `GET` with status 405 and `POST`
+  as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
+  or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTPS and reads
+  guardian names and the consensus version from that reply. The federation ID is still taken from
+  the invite, with a warning on stderr that the configuration does not state it.
 
 **Network limits.** The Reference sets no time limits on these requests.
 
