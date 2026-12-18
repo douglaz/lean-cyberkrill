@@ -124,13 +124,13 @@ def dcaFigures : IO Unit := do
     !["", "../x", "us d", "us/d", "usd\n", "abcdefgh123456789", "üsd", "us.d"].any currencyValid)
   let directory := fun rpc home => (cookieDirectory rpc home).toOption
   check "where the cookie is read" (
-    directory {} (some "/home/user") == some (some "/home/user/.bitcoin") &&
-    directory {} (some "/home/user/") == some (some "/home/user/.bitcoin") &&
+    directory {} (some "/example/account") == some (some "/example/account/.bitcoin") &&
+    directory {} (some "/example/account/") == some (some "/example/account/.bitcoin") &&
     directory {} (some "") == some (some ".bitcoin") &&
     failedWith "dcaHome:" (cookieDirectory {} none) &&
     directory { bitcoinDir := some "given" } none == some (some "given") &&
     directory { user := some "u", password := some "p" } none == some none &&
-    directory { user := some "u" } (some "/home/user") == some none)
+    directory { user := some "u" } (some "/example/account") == some none)
   IO.println "day, backend, address, branches, currency and cookie rules: 6/6"
   -- A history answer written here, and what is refused before or after it is parsed.
   let answer ← getOk "history answer" (JsonBounds.parse
@@ -337,30 +337,30 @@ def dcaCommand : IO Unit := do
   let base := ["onchain-dca-report", "--descriptor", "addr(synthetic)", "-o", "unused"]
   -- The first call is `getblockchaininfo`; its failure ends the command before any output file.
   let cases := [
-    ([], some "/home/user", "rpcTransport:",
-      #["client http://127.0.0.1:8332 (some /home/user/.bitcoin) none none", "getblockchaininfo"]),
+    ([], some "/example/account", "rpcTransport:",
+      #["client http://127.0.0.1:8332 (some /example/account/.bitcoin) none none", "getblockchaininfo"]),
     (["--bitcoin-dir", "given", "--rpc-url", "http://192.0.2.1:9"], none, "rpcTransport:",
       #["client http://192.0.2.1:9 (some given) none none", "getblockchaininfo"]),
     (["--rpc-user=user", "--rpc-password=password"], none, "rpcTransport:",
       #["client http://127.0.0.1:8332 none (some user) (some password)", "getblockchaininfo"]),
     ([], none, "dcaHome:", #[]),
-    (["--currency", "../x"], some "/home/user", "invalidCurrency:", #[]),
-    (["--bitcoin-dir", "given", "--rpc-user", "user"], some "/home/user", "rpcFlagConflict:", #[]),
-    (["--bitcoin-dir", "given", "--rpc-password", "password"], some "/home/user", "rpcFlagConflict:", #[]),
-    (["--electrum", "ssl://electrum.invalid:50002"], some "/home/user", "unsupportedBackend:", #[]),
-    (["--esplora", "https://esplora.invalid/api"], some "/home/user", "unsupportedBackend:", #[]),
-    (["--bitcoin-dir", "given", "--electrum", "ssl://electrum.invalid:50002"], some "/home/user",
+    (["--currency", "../x"], some "/example/account", "invalidCurrency:", #[]),
+    (["--bitcoin-dir", "given", "--rpc-user", "user"], some "/example/account", "rpcFlagConflict:", #[]),
+    (["--bitcoin-dir", "given", "--rpc-password", "password"], some "/example/account", "rpcFlagConflict:", #[]),
+    (["--electrum", "ssl://electrum.invalid:50002"], some "/example/account", "unsupportedBackend:", #[]),
+    (["--esplora", "https://esplora.invalid/api"], some "/example/account", "unsupportedBackend:", #[]),
+    (["--bitcoin-dir", "given", "--electrum", "ssl://electrum.invalid:50002"], some "/example/account",
       "unsupportedBackend:", #[]),
-    (["--descriptor", "addr(again)"], some "/home/user", "invalidArguments:", #[]),
-    (["--cache-dir"], some "/home/user", "invalidArguments:", #[]),
-    (["--cache-dir", "-x"], some "/home/user", "invalidArguments:", #[])]
+    (["--descriptor", "addr(again)"], some "/example/account", "invalidArguments:", #[]),
+    (["--cache-dir"], some "/example/account", "invalidArguments:", #[]),
+    (["--cache-dir", "-x"], some "/example/account", "invalidArguments:", #[])]
   for (extra, home, error, expected) in cases do
     events.set #[]
     let (status, out, err) ← runCase (services home) (base ++ extra)
     check s!"report refusal {extra}: {err} {← events.get}"
       (status == 1 && out.isEmpty && err.startsWith error && (← events.get) == expected)
   events.set #[]
-  let (status, out, err) ← runCase (services (some "/home/user")) ["onchain-dca-report", "-o", "unused"]
+  let (status, out, err) ← runCase (services (some "/example/account")) ["onchain-dca-report", "-o", "unused"]
   check "report without a descriptor"
     (status == 1 && out.isEmpty && err.startsWith "invalidArguments:" && (← events.get).isEmpty)
   counted "report refusals before any output" (cases.length + 1) 14

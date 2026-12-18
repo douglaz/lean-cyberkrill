@@ -126,7 +126,7 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   (`fedimint-lite/src/lib.rs:469-526`). The Live suite found that the public fedimintd guardians it
   reaches answer GET with 405 and POST as a JSON-RPC server, so the Reference's command fails on
   them. This too is the Reference's bug: when a guardian answers with an error status or with a
-  JSON-RPC reply, the port asks it for `client_config` by JSON-RPC over HTTPS and reads the reply's
+  JSON-RPC reply, the port asks it for `client_config` by JSON-RPC over HTTP(S) and reads the reply's
   endpoints (URL and name) and consensus version (`major.minor`). Every other reply is handled as
   before. The federation ID is not recomputed from the reply; that check is `lck-avd`.
   README lists it.

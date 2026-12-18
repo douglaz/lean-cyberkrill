@@ -327,7 +327,7 @@ reason is one of these.
 - `fm-fetch-config` asks each guardian for `/config`, as the Reference does. The public fedimintd
   guardians the Live suite reaches have no such page: they answer `GET` with status 405 and `POST`
   as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
-  or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTPS and reads
+  or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTP(S) and reads
   guardian names and the consensus version from that reply. If the reply omits the federation ID,
   the port uses the invite's ID and warns on stderr.
 
