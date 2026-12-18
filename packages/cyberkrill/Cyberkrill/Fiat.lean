@@ -28,6 +28,7 @@ def div (a b : Exact) : Exact := ofRatio (a.numerator * b.denominator) (a.denomi
 def mul (a b : Exact) : Exact := ofRatio (a.numerator * b.numerator) (a.denominator * b.denominator)
 
 def round (a : Exact) : Nat := (2 * a.numerator + a.denominator) / (2 * a.denominator)
+def floor (a : Exact) : Nat := a.numerator / a.denominator
 
 /-- Fixed decimal display uses ties to even, as the reference formatter does. -/
 def fixed (a : Exact) (digits : Nat) : String := Id.run do
@@ -144,11 +145,15 @@ def parseBitcoinOrFiat (input : String) : Except Error (Bitcoin.Amount ⊕ FiatA
   | .error e => if hasBitcoinUnit input || !recognizableFiat input then .error e
     else (parseFiat input).map Sum.inr
 
-/-- Written as one chain of checks, without `do`, so that each refusal is one branch. -/
+/-- The exact quotient is rounded once, to the precision asked for: never to a millisatoshi
+first and then again to a satoshi. Written as one chain of checks, without `do`, so that each
+refusal is one branch. -/
 def convertFiat (fiat : FiatAmount) (currency : String) (price : Exact)
     (precision : FiatConversionPrecision) : Except Error Bitcoin.Amount :=
   let outside := Error.onchain "Converted fiat amount is outside the supported range"
-  let rounded := ((fiat.amount.div price).mul ⟨100000000000, 1⟩).round
+  let msats := (fiat.amount.div price).mul ⟨100000000000, 1⟩
+  let sats := msats.mul ⟨1, 1000⟩
+  let rounded := msats.round
   if currency != fiat.currency then
     .error (.onchain s!"BTC price currency mismatch: expected {fiat.currency}, got {currency}")
   else if price.numerator == 0 || price.denominator == 0 || fiat.amount.denominator == 0 then
@@ -159,8 +164,8 @@ def convertFiat (fiat : FiatAmount) (currency : String) (price : Exact)
   else
     let result : Except Error Bitcoin.Amount := match precision with
       | .millisat => .ok ⟨rounded⟩
-      | .wholeSat => wholeSat ⟨rounded⟩
-      | .floorSat => floorSat ⟨rounded⟩
+      | .wholeSat => satsResult ⟨rounded⟩ sats.round
+      | .floorSat => satsResult ⟨rounded⟩ sats.floor
     result.bind fun result => if result.msat > 18446744073709551615 then .error outside else .ok result
 
 end Cyberkrill

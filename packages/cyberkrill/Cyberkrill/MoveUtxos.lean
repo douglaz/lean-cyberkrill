@@ -18,6 +18,7 @@ structure Args where
   rpc : RpcFlags := {}
   timeouts : TimeoutConfig := {}
   network : String := "mainnet"
+  allowHighFee : Bool := false
   output : Option String := none
   psbtOutput : Option String := none
 
@@ -32,14 +33,6 @@ def validateMax (text : String) : Except Error Unit := do
 
 def maximum (text : String) : Except Error Amount := do
   floorSat (← parseAmount text)
-
-/-- Read only the requested array element, matching the command's response
-consumption. The strict CoreRpc.getRawTransaction API remains unchanged. -/
-def requestedValue (raw : Json) (index : Nat) : Except CoreRpc.Error Amount := do
-  let outputs ← (raw.getObjValAs? (Array Json) "vout").mapError (fun _ => .invalidResult)
-  let some output := outputs[index]? | throw .invalidResult
-  let value ← (output.getObjVal? "value").mapError (fun _ => .invalidResult)
-  CoreRpc.amount value
 
 /-- The order inputs are considered in: as given, or stably by descending amount under a threshold. -/
 def order (values : Array (CoreRpc.Input × Amount)) (maximum : Option Amount) :
@@ -73,8 +66,37 @@ def computeOutput (total fee : Amount) : Except Error Amount :=
   if total.msat > fee.msat then .ok ⟨total.msat - fee.msat⟩
   else .error (.onchain "insufficientFunds: Selected total must exceed the fee")
 
+/-- What the command asks the node to build. -/
+structure Plan where
+  selected : Array CoreRpc.Input
+  total : Amount
+  fee : Amount
+  output : Amount
+
+/-- From what each input is worth: refuse an outpoint offered twice, select, settle the fee, and
+send the rest to the one output. -/
+def plan (values : Array (CoreRpc.Input × Amount)) (maximum feeRate fee : Option Amount) :
+    Except Error Plan := do
+  unless PsbtCommands.distinct (values.map (·.1)) do throw PsbtCommands.duplicateInput
+  let (selected, total) := select (order values maximum) maximum
+  if selected.isEmpty then throw (.onchain "emptySelection: No UTXOs selected")
+  let fee ← resolveFee selected.size feeRate fee
+  return { selected, total, fee, output := ← computeOutput total fee }
+
+/-- The command's answer once the node's PSBT spends exactly the selected inputs, in order, to
+the destination alone, for exactly the planned amount. A PSBT that carries its inputs' values
+must agree on their total. -/
+def accept (net : Option Address.Network) (destination : String) (allowHighFee : Bool)
+    (plan : Plan) (psbt : String) : Except Error PsbtCommands.Result := do
+  let (tx, fields) ← PsbtCommands.exact net plan.selected #[(destination, plan.output)] psbt
+  match ← PsbtCommands.checkedTotalIn? tx fields with
+  | some total => unless total * 1000 = plan.total.msat do throw PsbtCommands.feeMismatch
+  | none => pure ()
+  PsbtCommands.withinCeiling allowHighFee tx (plan.fee.msat / 1000)
+  return { psbt, feeSats := plan.fee.msat / 1000, changePosition := .null }
+
 /-- Expand and fetch every input before selection, retaining one supplied
-client, exact values, repeated inputs and the original lookup order. -/
+client, exact values and the original lookup order. -/
 def fetch (client : CoreRpc.Client) (args : Args) (maximum : Option Amount) :
     IO (Except Error PsbtCommands.Result) := do
   let inputs ← match ← PsbtCommands.expand client args.inputs with
@@ -85,23 +107,15 @@ def fetch (client : CoreRpc.Client) (args : Args) (maximum : Option Amount) :
     let raw ← match ← client.call "getrawtransaction" #[.str input.txid, .bool true] with
       | .error e => return .error (.onchain e.message)
       | .ok raw => pure raw
-    match requestedValue raw input.vout with
+    match PsbtCommands.requestedValue raw input.vout with
     | .error e => return .error (.onchain e.message)
     | .ok amount => values := values.push (input, amount)
-  let (selected, total) := select (order values maximum) maximum
-  if selected.isEmpty then return .error (.onchain "emptySelection: No UTXOs selected")
-  let fee ← match resolveFee selected.size args.feeRate args.fee with
+  let plan ← match plan values maximum args.feeRate args.fee with
     | .error e => return .error e
-    | .ok fee => pure fee
-  let output ← match computeOutput total fee with
-    | .error e => return .error e
-    | .ok output => pure output
-  match ← client.createPsbt selected #[(args.destination, output)] with
+    | .ok plan => pure plan
+  match ← client.createPsbt plan.selected #[(args.destination, plan.output)] with
   | .error e => return .error (.onchain e.message)
-  | .ok psbt => return do
-    -- Validate original RPC spelling before the offline parser's trimming.
-    unless (Base64.decode psbt).isSome do throw (.offline "psbtBase64")
-    let _ ← PsbtCli.parse psbt
-    return { psbt, feeSats := fee.msat / 1000, changePosition := .null }
+  | .ok psbt =>
+    return accept (PsbtCli.network args.network).toOption args.destination args.allowHighFee plan psbt
 
 end Cyberkrill.MoveUtxos

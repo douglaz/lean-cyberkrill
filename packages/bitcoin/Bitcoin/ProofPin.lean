@@ -10,6 +10,7 @@ import Bitcoin.Bech32Codec
 import Bitcoin.ConvertBits
 import Bitcoin.Address
 import Bitcoin.Psbt.Proofs
+import Bitcoin.Psbt.InspectProofs
 import Bitcoin.TransactionProofs
 import Bitcoin.Bip39
 import Bitcoin.Slip132
@@ -138,6 +139,52 @@ example : type_of% @Psbt.Psbt.no_trailing_data = (∀ {cap : Psbt.PubkeyCapabili
     {hashes : Psbt.PreimageHashes} {bytes extra : ByteArray} {p q : Psbt.Psbt},
     Psbt.Psbt.parse cap hashes bytes = .ok p → Psbt.Psbt.parse cap hashes (bytes ++ extra) = .ok q →
       extra = ByteArray.empty) := rfl
+
+/-! ## PSBT inspection -/
+
+example : @Psbt.inputValues = fun tx inputs =>
+    List.zipWith Psbt.inputValue? tx.inputs.toList inputs := rfl
+
+example : @Psbt.totalOut = fun tx => (tx.outputs.toList.map (·.amount.toNat)).sum := rfl
+
+example : @Psbt.outpoints = fun tx => tx.inputs.toList.map (·.previousOutput) := rfl
+
+example : @Psbt.payments = fun tx =>
+    tx.outputs.toList.map fun output => (output.scriptPubKey, output.amount.toNat) := rfl
+
+example : type_of% @Psbt.inputValue?_nonWitnessUtxo = (∀ (input : TxInput)
+    (fields : Psbt.InputFields) (previous : Transaction), fields.nonWitnessUtxo = some previous →
+    ∀ value : Nat, Psbt.inputValue? input fields = some value ↔
+      ∃ spent, Sha256.sha256d (serializeTransaction previous) = input.previousOutput.txid ∧
+        previous.outputs[input.previousOutput.index.toNat]? = some spent ∧
+        value = spent.amount.toNat ∧
+        ∀ output, fields.witnessUtxo = some output →
+          output.amount = spent.amount ∧ output.scriptPubKey = spent.scriptPubKey) := rfl
+
+example : type_of% @Psbt.inputValue?_witnessUtxo = (∀ (input : TxInput)
+    (fields : Psbt.InputFields), fields.nonWitnessUtxo = none →
+      Psbt.inputValue? input fields = fields.witnessUtxo.map (·.amount.toNat)) := rfl
+
+example : type_of% @Psbt.noInputUtxos_spec = (∀ (tx : Transaction) (inputs : List Psbt.InputFields),
+    Psbt.noInputUtxos tx inputs = true ↔ tx.inputs.size = inputs.length ∧
+      ∀ fields ∈ inputs, fields.nonWitnessUtxo = none ∧ fields.witnessUtxo = none) := rfl
+
+example : type_of% @Psbt.fee?_spec = (∀ (tx : Transaction) (inputs : List Psbt.InputFields)
+    (fee : Nat), Psbt.fee? tx inputs = some fee ↔ tx.inputs.size = inputs.length ∧
+      ∃ values : List Nat, Psbt.inputValues tx inputs = values.map some ∧
+        fee + Psbt.totalOut tx = values.sum) := rfl
+
+example : type_of% @Psbt.matchesRequest_spec = (∀ (mode : Psbt.Mode) (request : Psbt.Request)
+    (tx : Transaction), Psbt.matchesRequest mode request tx = true ↔
+      match mode with
+      | .exact => Psbt.outpoints tx = request.inputs ∧ (Psbt.payments tx).Perm request.outputs
+      | .funded change position =>
+        (Psbt.outpoints tx).Nodup ∧ (∀ point ∈ request.inputs, point ∈ Psbt.outpoints tx) ∧
+          match position with
+          | none => (Psbt.payments tx).Perm request.outputs
+          | some index => ∃ extra, (Psbt.payments tx)[index]? = some extra ∧
+              ((Psbt.payments tx).eraseIdx index).Perm request.outputs ∧
+              ∀ script, change = some script → extra.1 = script) := rfl
 
 /-! ## BIP39 and SLIP-132 -/
 

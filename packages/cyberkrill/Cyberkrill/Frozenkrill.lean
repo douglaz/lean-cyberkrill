@@ -4,6 +4,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Lean
 import Cyberkrill.JsonText
+import Cyberkrill.JsonBounds
 
 namespace Cyberkrill.Frozenkrill
 open Lean JsonText
@@ -180,7 +181,7 @@ def parseValue (text : String) (j : Json) : Except String Wallet := do
       change := ← string j "change_output_descriptor" }
 
 def parse (text : String) : Except String Wallet := do
-  let _ ← Json.parse text
+  let _ ← JsonBounds.parseText text
   parseValue text (← Json.parse (String.ofList (schemaNumbers text.toList)))
 
 end Cyberkrill.Frozenkrill

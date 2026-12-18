@@ -5,6 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Cyberkrill.Amounts
 import Cyberkrill.Capabilities
 import Cyberkrill.InvoiceJson
+import Cyberkrill.JsonBounds
 import Std.Time
 import Lean
 
@@ -57,8 +58,11 @@ private def hopJson (hop : RouteHop) : Json := Json.mkObj [
   ("cltv_expiry_delta", toJson hop.cltvExpiryDelta.toNat),
   ("htlc_minimum_msat", .null), ("htlc_maximum_msat", .null)]
 
-def decodeInvoice (input : String) : Except Error String := do
-  let inv ← (decode (bolt11Curve ByteArray.empty) input).mapError invoiceError
+/-- An invoice whose signature holds. -/
+def parseInvoice (input : String) : Except Error Invoice :=
+  (decode (bolt11Curve ByteArray.empty) input).mapError invoiceError
+
+def invoiceJson (inv : Invoice) : String :=
   let parts := inv.toParts
   let fallbacks := parts.fallbacks.filterMap fun f =>
     (Bitcoin.Address.encodeScript parts.hrp.currency.network f.script).toOption
@@ -78,7 +82,9 @@ def decodeInvoice (input : String) : Except Error String := do
     ("min_final_cltv_expiry", toJson parts.minFinalCltvExpiryDelta.toNat),
     ("fallback_addresses", toJson fallbacks),
     ("routes", toJson (parts.routeHints.map fun hops => toJson (hops.map hopJson)))]
-  return j.pretty
+  j.pretty
+
+def decodeInvoice (input : String) : Except Error String := (parseInvoice input).map invoiceJson
 
 def decodeLnurl (input : String) : Except Error String := do
   let value ← (Lightning.decodeLnurl input).mapError urlError
@@ -168,7 +174,7 @@ def builderHrp (currency : Currency) (amount : Option Nat) : Except Error Hrp :=
   return ⟨currency, some (UInt64.ofNat (pico / factor)), some m⟩
 
 def encodeInvoice (input keyText : String) : Except Error String := do
-  let j ← jsonResult (Json.parse input)
+  let j ← jsonResult (JsonBounds.parseText input)
   InvoiceJson.validateSyntax input
   let j ← InvoiceJson.structObject j ["network", "amount_msats", "timestamp", "timestamp_millis", "payment_hash",
     "payment_secret", "features", "description", "description_hash", "destination", "expiry_seconds",

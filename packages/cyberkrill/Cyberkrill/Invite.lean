@@ -4,6 +4,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import FedimintInvite.Codec
 import Cyberkrill.InvoiceJson
+import Cyberkrill.JsonBounds
 
 namespace Cyberkrill.InviteCli
 open Lean FedimintInvite
@@ -45,7 +46,7 @@ private def jsonResult {α : Type} (value : Except String α) : Except Error α 
   value.mapError fun _ => .offline "invalidInviteJson"
 
 private def parseJson (input : String) : Except Error Invite := do
-  let j ← jsonResult (Json.parse input)
+  let j ← jsonResult (JsonBounds.parseText input)
   let _ ← (InvoiceJson.validateInviteSyntax input).mapError fun _ => Error.offline "invalidInviteJson"
   let j ← (InvoiceJson.structObject j ["federation_id", "guardians", "api_secret"]).mapError
     fun _ => Error.offline "invalidInviteJson"

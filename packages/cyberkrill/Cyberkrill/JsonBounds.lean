@@ -86,6 +86,12 @@ def scan (mode : Mode) (depth : Nat) : List Char → Bool
 /-- Whether a text keeps within the limits on numbers and nesting. -/
 def bounded (text : String) : Bool := scan .value 0 text.toList
 
+/-- A JSON text read only when it keeps within the limits on numbers and nesting. Every reader
+of a file or of a node's reply goes through this, so that no number is expanded into a power
+of ten beyond 10^1024 and no value is nested 128 levels deep. -/
+def parseText (text : String) : Except String Lean.Json :=
+  if bounded text then Lean.Json.parse text else .error "JSON bounds"
+
 /-- The least magnitude binary64 rounds to infinity: halfway between its largest finite value
 and 2^1024. -/
 def overflow : Nat := 2 ^ 1024 - 2 ^ 970

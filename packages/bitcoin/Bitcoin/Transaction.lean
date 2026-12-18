@@ -10,7 +10,7 @@ open CompactSize
 structure OutPoint where
   txid : ByteArray
   index : UInt32
-  deriving Repr, Inhabited
+  deriving Repr, Inhabited, DecidableEq
 
 structure TxInput where
   previousOutput : OutPoint

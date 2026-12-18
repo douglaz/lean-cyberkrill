@@ -30,4 +30,13 @@ def vbytes (weight : Nat) : Nat := (weight + 3) / 4
 def estimateFee (weight : Nat) (rate : Bitcoin.Amount) : Bitcoin.Amount :=
   Bitcoin.Amount.ofSats ((vbytes weight * rate.msat + 500) / 1000)
 
+/-- Bitcoin Core's default ceiling on a fee rate, 0.10 BTC per 1000 virtual bytes, in satoshis
+per virtual byte. -/
+def ceilingRate : Nat := 10000
+
+/-- Whether a fee in satoshis is above the ceiling for a transaction with this many inputs and
+outputs, at its predicted size. -/
+def aboveCeiling (feeSats inputs outputs : Nat) : Bool :=
+  feeSats > ceilingRate * vbytes (estimateWeight inputs outputs)
+
 end Bitcoin.Fee

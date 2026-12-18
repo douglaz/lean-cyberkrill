@@ -104,4 +104,23 @@ def offlineBoundaries : IO Unit := do
   check "offline dash literal" (code == 1 && out.isEmpty && err.startsWith "psbtBase64:" && (← events.get).isEmpty)
   IO.println "offline injected IO: network/read/open/decode/write order, one writer, failures and dash routing"
 
+/-- A number that would be expanded into a power of ten beyond any use, and nesting deep enough
+to exhaust the stack, are refused by every reader of a file or of a node's reply. -/
+def jsonLimits : IO Unit := do
+  let huge := "1e18446744073709551616"
+  let deep := String.ofList (List.replicate 128 '[' ++ List.replicate 128 ']')
+  let reply := fun (text : String) => CoreRpc.decodeResponse ⟨200, #[], text.toUTF8⟩
+  for value in [huge, deep] do
+    check "invoice JSON within limits"
+      (LightningCli.encodeInvoice ("{\"amount_msats\":" ++ value ++ "}") "" matches .error .invalidInvoiceJson)
+    check "invite JSON within limits"
+      (InviteCli.encode ("{\"federation_id\":" ++ value ++ "}") false matches .error (.offline "invalidInviteJson"))
+    check "wallet export within limits"
+      (Frozenkrill.parse ("{\"wallet\":" ++ value ++ "}") matches .error "JSON bounds")
+    check "node reply within limits"
+      (reply ("{\"result\":" ++ value ++ ",\"error\":null}") matches .error .malformed)
+  check "node reply with Core's own numbers is read"
+    ((reply "{\"result\":{\"value\":20999999.9769,\"size\":1e3},\"error\":null}").isOk)
+  IO.println "JSON limits in the file and node readers: 9/9"
+
 end CyberkrillTests

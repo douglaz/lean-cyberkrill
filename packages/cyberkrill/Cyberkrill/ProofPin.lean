@@ -6,6 +6,7 @@ import Cyberkrill.CoreRpcProofs
 import Cyberkrill.DcaReportProofs
 import Cyberkrill.FiatProofs
 import Cyberkrill.FrozenkrillProofs
+import Cyberkrill.GenerateInvoiceProofs
 import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.MoveUtxosProofs
 import Cyberkrill.TimeoutProofs
@@ -67,6 +68,24 @@ example : type_of% @MoveUtxos.computeOutput_spec = (∀ total fee out : Amount,
     MoveUtxos.computeOutput total fee = .ok out ↔
       out.msat + fee.msat = total.msat ∧ 0 < out.msat) := rfl
 
+example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.Input × Amount)}
+    {maximum feeRate fee : Option Amount} {p : MoveUtxos.Plan} {net : Option Address.Network}
+    {destination : String} {allow : Bool} {psbt : String} {result : PsbtCommands.Result},
+    MoveUtxos.plan values maximum feeRate fee = .ok p →
+    MoveUtxos.accept net destination allow p psbt = .ok result →
+    ∃ tx fields chosen rest, PsbtCli.inspect psbt = .ok (tx, fields) ∧ result.psbt = psbt ∧
+      chosen.Sublist (MoveUtxos.order values maximum) ∧ (chosen ++ rest).Perm values.toList ∧
+      chosen.map (fun entry => PsbtCommands.outpoint entry.1) = (Psbt.outpoints tx).map some ∧
+      (Psbt.outpoints tx).Nodup ∧ tx.outputs.size = 1 ∧
+      (Psbt.totalOut tx + result.feeSats) * 1000 = MoveUtxos.sum chosen) := rfl
+
+/-! ## The invoice `ln-generate-invoice` hands on -/
+
+example : type_of% @GenerateInvoice.verifyInvoice_spec = (∀ (amount : Amount) (metadata : String)
+    (parts : Lightning.Bolt11.Parts), GenerateInvoice.verifyInvoice amount metadata parts = true ↔
+      parts.hrp.amount = some amount ∧
+        parts.description = some (.inr (Sha256.sha256String metadata).bytes)) := rfl
+
 /-! ## Fiat conversion -/
 
 example : type_of% @Exact.round_spec = (∀ {a : Exact}, 0 < a.denominator →
@@ -79,12 +98,12 @@ example : type_of% @Exact.div_spec = (∀ {a b : Exact}, 0 < a.denominator → 0
 
 example : @HalfUp = fun q n d => 2 * q * d ≤ 2 * n + d ∧ 2 * n + d < 2 * (q + 1) * d := rfl
 
-example : (∀ r msat, Settles .millisat r msat = (msat = r)) ∧
-    (∀ r msat, Settles .wholeSat r msat =
-      ∃ s, msat = 1000 * s ∧ s * 1000 ≤ r + 500 ∧ r + 500 < (s + 1) * 1000) ∧
-    (∀ r msat, Settles .floorSat r msat =
-      ∃ s, msat = 1000 * s ∧ s * 1000 ≤ r ∧ r < (s + 1) * 1000) :=
-  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
+example : @Floor = fun q n d => q * d ≤ n ∧ n < (q + 1) * d := rfl
+
+example : (∀ n d msat, Settles .millisat n d msat = HalfUp msat n d) ∧
+    (∀ n d msat, Settles .wholeSat n d msat = ∃ s, msat = 1000 * s ∧ HalfUp s n (1000 * d)) ∧
+    (∀ n d msat, Settles .floorSat n d msat = ∃ s, msat = 1000 * s ∧ Floor s n (1000 * d)) :=
+  ⟨fun _ _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
 
 example : type_of% @convertFiat_iff = (∀ (fiat : FiatAmount) (currency : String) (price : Exact)
     (prec : FiatConversionPrecision) (res : Amount),
@@ -92,7 +111,9 @@ example : type_of% @convertFiat_iff = (∀ (fiat : FiatAmount) (currency : Strin
       currency = fiat.currency ∧ 0 < price.numerator ∧ 0 < price.denominator ∧
       0 < fiat.amount.denominator ∧ res.msat ≤ 18446744073709551615 ∧
       (fiat.amount.numerator ≠ 0 → 0 < res.msat) ∧
-      ∃ r, r ≤ 18446744073709551615 ∧ Settles prec r res.msat ∧
+      Settles prec (fiat.amount.numerator * price.denominator * 100000000000)
+        (fiat.amount.denominator * price.numerator) res.msat ∧
+      ∃ r, r ≤ 18446744073709551615 ∧
         HalfUp r (fiat.amount.numerator * price.denominator * 100000000000)
           (fiat.amount.denominator * price.numerator)) := rfl
 

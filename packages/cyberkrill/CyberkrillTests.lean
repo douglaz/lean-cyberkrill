@@ -13,6 +13,7 @@ import CyberkrillTests.Rpc
 import CyberkrillTests.ListUtxos
 import CyberkrillTests.PsbtCommands
 import CyberkrillTests.MoveUtxos
+import CyberkrillTests.Signer
 import CyberkrillTests.PriceFeed
 import CyberkrillTests.GenerateInvoice
 import CyberkrillTests.FetchConfig
@@ -43,14 +44,19 @@ def main (args : List String) : IO UInt32 := do
       outputBoundaries
       privateOutput
       offlineBoundaries
+      jsonLimits
       jsonTextAgreement
       frozenkrillExport
       rpcPure
       listBoundaries
       psbtBoundaries
       moveBoundaries
+      signerDecode
+      signerNode
+      signerMove
       fiatBoundaries
       generateInvoiceOrdering
+      generateInvoiceVerified
       fetchConfigOrdering
       timeoutDefaults
       timeoutPropagation

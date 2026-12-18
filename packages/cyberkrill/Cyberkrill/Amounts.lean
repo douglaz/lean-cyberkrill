@@ -45,13 +45,10 @@ def Error.message : Error → String
 def parseAmount (s : String) : Except Error Bitcoin.Amount :=
   (Bitcoin.Amount.parseInput s).mapError .amount
 
-private def satsResult (a : Bitcoin.Amount) (sats : Nat) : Except Error Bitcoin.Amount :=
+/-- Whole satoshis for an amount: a nonzero amount is never turned into nothing. -/
+def satsResult (a : Bitcoin.Amount) (sats : Nat) : Except Error Bitcoin.Amount :=
   if a.msat != 0 && sats == 0 then .error .lessThanOneSat
   else .ok (Bitcoin.Amount.ofSats sats)
-
-/-- Shared by later on-chain output consumers; half up, with no wire bound. -/
-def wholeSat (a : Bitcoin.Amount) : Except Error Bitcoin.Amount :=
-  satsResult a ((a.msat + 500) / 1000)
 
 def floorSat (a : Bitcoin.Amount) : Except Error Bitcoin.Amount :=
   satsResult a (a.msat / 1000)

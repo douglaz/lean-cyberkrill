@@ -280,43 +280,64 @@ def expectMined (ctx : Context) (node : Node) (name psbt : String) (inputs : Arr
     s!"inputs {sent.inputs}, outputs {repr sent.outputs}, fee {sent.fee}, vsize {sent.vsize}"
   return sent
 
-/-- `onchain-create-psbt`: a fee left by the outputs, a fee predicted from `--fee-rate`, the two
-output files, and Core's verdict on both transactions. -/
+/-- `onchain-create-psbt`: the fee is the one the PSBT pays, from what the node says each input is
+worth, whether or not it is still unspent; the two output files; Core's verdict on the
+transactions; and the refusals that write no PSBT. -/
 def createPsbt (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir fun dir => do
   let coins ← node.pay "spend" #[100000000, 80000000]
   node.mine
   let destination ← node.call (some "miner") "getnewaddress"
   let change ← node.call (some "spend") "getnewaddress"
+  let outputs := fun (rest : Nat) => #["--outputs", s!"{destination}:0.4btc,{change}:{rest}sats"]
   let create := fun (coin : Coin) (rest : Nat) (more : Array String) =>
-    psbtCommand node "onchain-create-psbt" (#["--inputs", coin.outpoint,
-      "--outputs", s!"{destination}:0.4btc,{change}:{rest}sats"] ++ more)
-  -- Without --fee-rate the fee is whatever the outputs leave: here 1000 sat.
+    psbtCommand node "onchain-create-psbt" (#["--inputs", coin.outpoint] ++ outputs rest ++ more)
+  let (json, raw) := (dir / "psbt.json", dir / "psbt.base64")
+  let files := #["-o", json.toString, "--psbt-output", raw.toString]
+  -- The addresses are regtest's. Read as mainnet's, which is the default, they name no script.
+  ctx.refuses "create-psbt for another network"
+    (#["onchain-create-psbt"] ++ connect node "spend" ++ #["--inputs", coins[0]!.outpoint] ++
+      outputs 59999000 ++ #["-o", (dir / "refused.json").toString, "--psbt-output",
+        (dir / "refused.base64").toString]) "psbtRequestMismatch"
+  ctx.expect "a refused create-psbt writes no PSBT and no JSON"
+    (!(← (dir / "refused.base64").pathExists) && (← IO.FS.readFile (dir / "refused.json")).isEmpty)
+  ctx.refuses "create-psbt with an input given twice"
+    (create coins[0]! 159998000 #["--inputs", coins[0]!.outpoint]) "duplicateInput"
+  ctx.refuses "create-psbt with outputs above the input" (create coins[0]! 60000001 #[])
+    "insufficientFunds"
+  -- One input and two outputs are predicted at 141 virtual bytes.
+  ctx.refuses "create-psbt above 10000 sat/vB" (create coins[0]! 58589999 #[]) "feeTooHigh"
+  let costly ← ctx.succeeds "create-psbt --allow-high-fee" (create coins[0]! 58589999 #["--allow-high-fee"])
+  ctx.expect "create-psbt --allow-high-fee reports the high fee" ((← nat costly "fee_sats") == 1410001)
+    costly.compress
+  -- The fee is whatever the outputs leave: here 1000 sat, found from the unspent output.
+  let before := (← node.served).size
   let plain ← ctx.succeeds "create-psbt" (create coins[0]! 59999000 #[])
-  ctx.expect "create-psbt reports no predicted fee and no change position"
-    ((← nat plain "fee_sats") == 0 && (← field plain "change_position").isNull) plain.compress
+  ctx.expect "create-psbt reports the fee its PSBT pays and no change position"
+    ((← nat plain "fee_sats") == 1000 && (← field plain "change_position").isNull &&
+      (← node.served).extract before == #["createpsbt", "gettxout"]) plain.compress
   let (inputs, outputs) ← decoded ctx node "create-psbt" (← str plain "psbt")
   ctx.expect "create-psbt spends the input and pays both outputs"
     (inputs == #[coins[0]!.outpoint] &&
       outputs.contains (destination, 40000000) && outputs.contains (change, 59999000) &&
       outputs.size == 2) s!"{inputs} {outputs}"
   let _ ← expectMined ctx node "create-psbt" (← str plain "psbt") inputs outputs 1000
-  -- With --fee-rate the binary predicts a fee; outputs that leave exactly that fee must give a
-  -- transaction Core measures at that rate.
-  let quote ← ctx.succeeds "create-psbt --fee-rate" (create coins[1]! 40000000 #["--fee-rate", "2sats"])
-  let fee ← nat quote "fee_sats"
-  let (json, raw) := (dir / "psbt.json", dir / "psbt.base64")
-  let r ← ctx.cyberkrill (create coins[1]! (40000000 - fee)
-    #["--fee-rate", "2sats", "-o", json.toString, "--psbt-output", raw.toString])
+  -- That input is now spent, so its value comes from the transaction that made it.
+  node.indexed
+  let before := (← node.served).size
+  let again ← ctx.succeeds "create-psbt from a spent input" (create coins[0]! 59998000 #[])
+  ctx.expect "create-psbt finds a spent input's value in its transaction"
+    ((← nat again "fee_sats") == 2000 &&
+      (← node.served).extract before == #["createpsbt", "gettxout", "getrawtransaction"]) again.compress
+  -- --fee-rate changes nothing: the fee reported is still the 1500 sat the outputs leave.
+  let r ← ctx.cyberkrill (create coins[1]! 39998500 (#["--fee-rate", "2sats"] ++ files))
   ctx.expect "create-psbt -o and --psbt-output print nothing"
     (r.exitCode == 0 && r.stdout.isEmpty && r.stderr.isEmpty) r.describe
   let written ← Suite.json "create-psbt output file" (← IO.FS.readFile json)
   let psbt ← str written "psbt"
   ctx.expect "create-psbt files hold the JSON and the bare PSBT"
-    ((← IO.FS.readFile raw) == psbt && (← nat written "fee_sats") == fee && fee > 0) written.compress
+    ((← IO.FS.readFile raw) == psbt && (← nat written "fee_sats") == 1500) written.compress
   let (inputs, outputs) ← decoded ctx node "create-psbt --fee-rate" psbt
-  let sent ← expectMined ctx node "create-psbt --fee-rate" psbt inputs outputs fee
-  ctx.expect "create-psbt --fee-rate predicted the fee for the size Core measured"
-    (inputs == #[coins[1]!.outpoint] && feeFits fee 2 sent) s!"fee {fee}, vsize {sent.vsize}"
+  let _ ← expectMined ctx node "create-psbt --fee-rate" psbt inputs outputs 1500
 
 /-- `onchain-create-funded-psbt`: Core adds the change. The fee and the change position the
 binary reports are the ones in Core's PSBT, at the rate asked for. -/
@@ -360,6 +381,18 @@ def createFundedPsbt (ctx : Context) (node : Node) : IO Unit := do
     ((← int result "change_position") == -1 && (← nat result "fee_sats") == 700 &&
       inputs == #[coin.outpoint] && outputs == #[(destination, coin.sats - 700)]) result.compress
   let _ ← expectMined ctx node "create-funded-psbt without change" (← str result "psbt") inputs outputs 700
+  -- Core funds at any rate under its wallet's own limit; the command refuses above 10000 sat/vB.
+  let spare ← node.pay "spend" #[20000000]
+  node.mine
+  ctx.refuses "create-funded-psbt above 10000 sat/vB"
+    (funded spare[0]! 10000000 #["--fee-rate", "20000sats"]) "feeTooHigh"
+  let costly ← ctx.succeeds "create-funded-psbt --allow-high-fee"
+    (funded spare[0]! 10000000 #["--fee-rate", "20000sats", "--allow-high-fee"])
+  ctx.expect "create-funded-psbt --allow-high-fee reports Core's fee"
+    ((← nat costly "fee_sats") ≥ 20000 * 110) costly.compress
+  ctx.refuses "create-funded-psbt for another network"
+    (#["onchain-create-funded-psbt"] ++ connect node "spend" ++ #["--inputs", spare[0]!.outpoint,
+      "--outputs", s!"{destination}:10000000sats", "--fee-rate", "5sats"]) "psbtRequestMismatch"
 
 /-- `onchain-create-funded-psbt` with a two-branch descriptor as its input: every coin of the
 descriptor is spent, and the change goes to the first change address that never received. -/
@@ -427,6 +460,18 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
   let untouched ← node.call none "gettxout" #[small.txid, toString small.vout]
   ctx.expect "move-utxos --max-amount pays the whole selection and leaves the rest unspent"
     (sent.outputs.map (·.sats) == #[50000000 - 500] && !untouched.isEmpty) untouched
+  -- The coin left unspent, given twice, is refused, not counted twice.
+  ctx.refuses "move-utxos with an input given twice" (move #[small, small] #["--fee", "500sats"])
+    "duplicateInput"
+  -- One input and one output are predicted at 110 virtual bytes.
+  ctx.refuses "move-utxos above 10000 sat/vB" (move #[small] #["--fee", "1100001sats"]) "feeTooHigh"
+  let costly ← ctx.succeeds "move-utxos --allow-high-fee"
+    (move #[small] #["--fee", "1100001sats", "--allow-high-fee"])
+  ctx.expect "move-utxos --allow-high-fee reports the high fee" ((← nat costly "fee_sats") == 1100001)
+    costly.compress
+  ctx.refuses "move-utxos for another network"
+    (#["onchain-move-utxos"] ++ connect node "spend" ++ #["--inputs", small.outpoint,
+      "--destination", destination, "--fee", "500sats"]) "psbtRequestMismatch"
 
 /-- What v1 does not route: `--wallet-file` on the PSBT commands, and `--descriptor` with
 `--bitcoin-dir` on every Core command. Each is refused by name before any request. -/
