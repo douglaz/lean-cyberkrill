@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.CoreRpc
+import Bitcoin.Hex
 import Cyberkrill.Fiat
 import Cyberkrill.JsonBounds
 import Lightning.Lnurl.Url
@@ -220,15 +221,36 @@ def readCache (path : System.FilePath) : IO (Except Error Rat) := do
     return cachedPrice bytes
   catch _ => return .error (failure "dcaCache: read failed")
 
-/-- Keep a price for later runs. A cache that cannot be written is a warning, not a failure. -/
+private def writeAndFlush (handle : IO.FS.Handle) (text : String) : IO Unit := do
+  handle.putStr text
+  handle.flush
+
+private def writeFileAtomic (tmp target : System.FilePath) (text : String) : IO Unit := do
+  let handle ← IO.FS.Handle.mk tmp .writeNew
+  try
+    writeAndFlush handle text
+    IO.FS.rename tmp target
+  catch e =>
+    try
+      IO.FS.removeFile tmp
+    catch _ =>
+      pure ()
+    throw e
+
+/-- Keep a price for later runs. A cache that cannot be written is a warning, not a failure.
+The entry is written to a fresh temporary file in the cache directory, flushed, and renamed
+into place so concurrent readers never observe partial JSON. -/
 def writeCache (directory currency date : String) (price : Rat) (warn : String → IO Unit) :
     IO Unit := do
   let created ← try IO.FS.createDirAll directory; pure true catch _ => pure false
   if !created then warn "dcaCacheWarning: Failed to create cache directory\n"
   else
     try
-      IO.FS.writeFile (cacheFile directory currency date) (Json.mkObj [
+      let nonce := Bitcoin.Hex.encode (← IO.getRandomBytes 8)
+      let tmp := System.FilePath.mk directory / s!".btc_{currency.toLower}_{date}.{nonce}.tmp"
+      let text := (Json.mkObj [
         ("date", .str date), ("currency", .str currency), ("price", render price)]).pretty
+      writeFileAtomic tmp (cacheFile directory currency date) text
     catch _ => warn "dcaCacheWarning: Failed to write cache file\n"
 
 /-- The price of a currency in a history answer, at `market_data.current_price`. -/

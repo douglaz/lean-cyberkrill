@@ -176,6 +176,14 @@ def dcaCache : IO Unit := do
     check "cache file fields" (written == Json.mkObj [("date", .str "2024-01-01"),
       ("currency", .str "USD"), ("price", .num ⟨420005, 1⟩)])
     check "cache read back" ((← readCache path).toOption == some (84001 / 2) && (← warnings.get).isEmpty)
+    check "cache write leaves no temp files"
+      ((← (System.FilePath.mk directory).readDir).map (·.fileName) == #["btc_usd_2024-01-01.json"])
+    writeCache directory "usd" "2024-01-04" 10000 warn
+    writeCache directory "usd" "2024-01-04" 20000 warn
+    check "cache overwrite" (
+      (← readCache (cacheFile directory "usd" "2024-01-04")).toOption == some 20000 &&
+      (← (System.FilePath.mk directory).readDir).all (fun e => !e.fileName.endsWith ".tmp") &&
+      (← warnings.get).isEmpty)
     -- A file as the Reference writes it.
     IO.FS.writeFile (cacheFile directory "eur" "2024-01-01")
       "{\n  \"date\": \"2024-01-01\",\n  \"currency\": \"eur\",\n  \"price\": 38123.456789\n}"
@@ -219,7 +227,9 @@ def dcaCache : IO Unit := do
     writeCache (root / "taken").toString "usd" "2024-01-03" 1 warn
     check "cache warnings" ((← warnings.get) == #["dcaCacheWarning: Failed to create cache directory\n",
       "dcaCacheWarning: Failed to write cache file\n"])
-    IO.println "cache written, read, hit and warned about: 6/6"
+    check "failed cache rename cleans up temp file"
+      ((← (root / "taken").readDir).map (·.fileName) == #["btc_usd_2024-01-03.json"])
+    IO.println "cache written, replaced, read, hit and warned about: 9/9"
   finally
     IO.FS.removeDirAll root
 
