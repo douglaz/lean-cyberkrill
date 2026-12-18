@@ -41,7 +41,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def respond(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        segments = self.path.split("?")[0].split("/")
+        route = self.path.split("?")[0]
+        segments = route.split("/")
         options = {}
         for segment in segments:
             name, _, value = segment.partition("-")
@@ -53,11 +54,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         final = b"HTTP/1.1 302 Found\r\nLocation: /status-404/final\r\nX-Stage: final\r\n" \
             b"Content-Length: 0\r\n\r\n"
         early = b"HTTP/1.1 103 Early Hints\r\nLink: </interim>; rel=preload\r\nX-Stage: interim\r\n\r\n" + final
-        if self.path == "/early-hints":
+        if route == "/early-hints":
             return self.raw(early)
-        if self.path == "/early-hints-bare-lf":
+        if route == "/early-hints-bare-lf":
             return self.raw(early.replace(b"\r\n", b"\n"))
-        if self.path == "/early-hints-location":
+        if route == "/early-hints-location":
             return self.raw(b"HTTP/1.1 103 Early Hints\r\nLocation: /stall\r\n\r\n" + final)
         if self.path == "/bare-lf":
             return self.raw(b"HTTP/1.1 200 OK\nX-Line-Ending: bare\nContent-Length: 2\n\nok")

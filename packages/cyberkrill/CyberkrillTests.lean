@@ -16,6 +16,7 @@ import CyberkrillTests.MoveUtxos
 import CyberkrillTests.PriceFeed
 import CyberkrillTests.GenerateInvoice
 import CyberkrillTests.FetchConfig
+import CyberkrillTests.Timeouts
 
 open CyberkrillTests
 
@@ -41,6 +42,9 @@ def main (args : List String) : IO UInt32 := do
       fiatBoundaries
       generateInvoiceOrdering
       fetchConfigOrdering
+      timeoutParsing
+      timeoutPropagation
+      timeoutTransfers
     | _ => throw (IO.userError "usage: CyberkrillTests")
     return 0
   catch e =>
