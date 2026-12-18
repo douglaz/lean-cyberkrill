@@ -389,5 +389,8 @@ def dcaCommand : IO Unit := do
       (← scanCheck "missing success" "{\"unspents\":[]}"))
   check "completed empty scantxoutset succeeds"
     (((← scanCheck "completed empty scan" "{\"success\":true,\"unspents\":[]}").toOption.map (·.isEmpty)) == some true)
+  check "non-array scantxoutset unspents fails"
+    (failedWith "dcaRpc: Missing unspents"
+      (← scanCheck "non-array unspents" "{\"success\":true,\"unspents\":\"not-an-array\"}"))
 
 end CyberkrillTests

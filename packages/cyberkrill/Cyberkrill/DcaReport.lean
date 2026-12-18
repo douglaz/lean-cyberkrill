@@ -347,9 +347,9 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
       | .error e => return .error e | .ok scan => pure scan
     unless (scan.getObjValAs? Bool "success").toOption == some true do
       return .error (failure "dcaRpc: Scan did not complete")
-    let some unspents := (scan.getObjVal? "unspents").toOption
+    let some unspents := (scan.getObjValAs? (Array Json) "unspents").toOption
       | return .error (failure "dcaRpc: Missing unspents")
-    scanned := scanned ++ unspents.getArr?.toOption.getD #[]
+    scanned := scanned ++ unspents
   let mut result := #[]
   for item in scanned do
     let txid := (item.getObjValAs? String "txid").toOption.getD ""
