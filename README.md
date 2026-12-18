@@ -674,7 +674,7 @@ or provenance file beside them.
 ### Third-party notices and Phase 10b obligations
 
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) lists, for the static binary's 27 archives and
-for the third-party code and data compiled into every build, each component's version, licence,
+for the third-party code and data compiled into the Lean packages and the app, each component's version, licence,
 copyright notice and licence files. Distributing the static binary carries these obligations. Phase
 10b's owner decides how a release meets them; nothing is published yet.
 

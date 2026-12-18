@@ -21,26 +21,13 @@ git -C "$TMP_ROOT/lean-miniscript" apply --check "$REPO_ROOT"/docs/upstream-patc
 | [`lean-miniscript-0003-base64-tail-recursive.patch`](lean-miniscript-0003-base64-tail-recursive.patch) | same | `LeanMiniscript/Bitcoin/Base64.lean` | Base64 encoding and decoding grow the call stack with the input; a 48,000,000-byte round trip overflows it. |
 | [`lean-miniscript-0004-psbt-field-checks.patch`](lean-miniscript-0004-psbt-field-checks.patch) | same | `LeanMiniscript/Psbt/Fields.lean` | Decoding accepts xpub versions, sighash types, leaf versions and proprietary key lengths that rust-bitcoin 0.32.8 refuses. |
 
-## How they were checked
-
-- `git apply --check` passed for each patch alone, and for each upstream's patches together in the
-  order above, on clones at the pinned commits.
-- The patched modules compile with this repository's Lean v4.35.0: in lean4-hash,
-  `lake build --wfail` of the four SHA-256 modules; in lean-miniscript, `lake build` of the five
-  patched modules and of the modules that import them (`Psbt.FieldsExamples`, `Psbt.FieldsProofs`,
-  `Psbt.CodecExamples`, `Psbt.ParseProofs`, `Psbt.Roles`, `Psbt.RoleSupport`,
-  `Psbt.CombinerProofs`, `Psbt.Finalizer`, `Psbt.RoleExamples`, `Bitcoin.Base64Examples`). The
-  patched files print no warnings; unpatched files those modules import print deprecation warnings
-  for the same names. `Psbt.ExtractionProofs` was not reached: it imports `Script.EvaluatorProofs`,
-  which fails with three `split` errors on Lean v4.35.0 with or without the patches.
-- They were not built with upstream's own toolchains (lean4-hash pins v4.33.1, lean-miniscript
-  v4.32.0). Whether the replacement lemma names exist there was not checked.
-
 ## What upstream still has
 
 - The deprecated names remain in upstream files this port did not copy: lean4-hash's
   `Hash/Sha3/Fast.lean` and `Hash/Sha3/Roundtrips.lean`, and fourteen other lean-miniscript files.
   The patches cover only the files the fixes were made in.
+- Upstream repositories pin older Lean toolchains (`lean4-hash` pins v4.33.1 and `lean-miniscript`
+  pins v4.32.0).
 
 ## Entries in `upstream-fixes.md` without a patch
 

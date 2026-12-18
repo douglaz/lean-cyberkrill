@@ -64,6 +64,7 @@ cp "$repo/packages/bitcoin/BitcoinTests/PsbtVectors.lean" "$work/PsbtVectors.lea
 printf '%s\n%s\n' "$lean" "$rust" > "$work/binaries"
 
 cat > "$work/compare.py" <<'PY'
+from decimal import Decimal
 import json, os, re, subprocess, sys
 
 work = sys.argv[1]
@@ -81,7 +82,7 @@ def parse(out):
     """The JSON value printed, or the stripped text when it is not JSON."""
     text = out.decode("utf-8", "replace")
     try:
-        return ("json", json.loads(text))
+        return ("json", json.loads(text, parse_float=Decimal))
     except ValueError:
         return ("text", text.strip())
 
@@ -111,7 +112,7 @@ def val_equal(lv, rv):
     return lv[0] == rv[0] and json_equal(lv[1], rv[1])
 
 
-def row(command, case, lean_r, rust_r, documented=None):
+def row(command, case, lean_r, rust_r, documented=None, must_differ=False):
     """documented(lean_exit, lean_value, ref_exit, ref_value) names the README difference a
     mismatch is, or returns None."""
     (lc, lo), (rc, ro) = lean_r, rust_r
@@ -121,7 +122,7 @@ def row(command, case, lean_r, rust_r, documented=None):
         return lv, rv
     same_outcome = (lc == 0) == (rc == 0)
     same_value = lc != 0 or val_equal(lv, rv)
-    if same_outcome and same_value:
+    if not must_differ and same_outcome and same_value:
         verdict, why = "EQUAL", ""
     else:
         why = documented(lc, lv, rc, rv) if documented else None
@@ -148,8 +149,10 @@ version_doc = ("Files and flags: version prints the port's own version, 0.1.0; t
 row("version", "-", *both(["version"]),
     lambda lc, lv, rc, rv: version_doc if (
         lc == 0 and rc == 0 and diff_keys(lv, rv) == {"version"}
-        and lv[1].get("version") == "0.1.0" and rv[1].get("version") == "0.2.0"
-    ) else None)
+        and "version" in lv[1] and lv[1]["version"] == "0.1.0"
+        and "version" in rv[1] and rv[1]["version"] == "0.2.0"
+    ) else None,
+    must_differ=True)
 
 # convert-amount: unit amounts only (a fiat amount makes a request) ------------------------
 precision = "Amounts and JSON numbers: precision below one millisatoshi is refused, as are exponent forms and inf, nan and infinity"
@@ -261,20 +264,22 @@ for set_name, n in expected.items():
                 return v2_fields_doc
             if (lc == 0 and rc == 0 and title == "PSBT with 0 inputs"
                     and diff_keys(lv, rv) == {"fee"}
-                    and lv[1].get("fee") is None
-                    and type(rv[1].get("fee")) is int and rv[1].get("fee") == 0):
+                    and "fee" in lv[1] and lv[1]["fee"] is None
+                    and "fee" in rv[1] and type(rv[1]["fee"]) is int and rv[1]["fee"] == 0):
                 return fee_doc
             return None
-        row("onchain-decode-psbt", f"{set_name}: {title[:60]}", *both(["onchain-decode-psbt", b64]), documented)
+        row("onchain-decode-psbt", f"{set_name}: {title[:60]}", *both(["onchain-decode-psbt", b64]), documented,
+            must_differ=(title == "PSBT with 0 inputs"))
 
 # generate-mnemonic: exit status and word count only; nothing it prints is shown or kept.
 def mnemonic(binary, args):
     p = subprocess.run([binary, "generate-mnemonic", *args], capture_output=True, timeout=60,
                        env={"HOME": os.environ["HOME"], "PATH": "/nonexistent"})
     try:
-        j = json.loads(p.stdout)
-        if (isinstance(j, dict) and isinstance(j.get("mnemonic"), str)
-                and type(j.get("words")) is int and type(j.get("entropy_bits")) is int):
+        j = json.loads(p.stdout, parse_float=Decimal)
+        if (isinstance(j, dict) and set(j.keys()) == {"mnemonic", "words", "entropy_bits"}
+                and isinstance(j["mnemonic"], str)
+                and type(j["words"]) is int and type(j["entropy_bits"]) is int):
             shape = (len(j["mnemonic"].split()), j["words"], j["entropy_bits"])
         else:
             shape = None
