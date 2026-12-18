@@ -1,0 +1,71 @@
+# Third-party notices
+
+lean-cyberkrill's own code is dual-licensed under MIT or Apache-2.0 (`LICENSE-MIT`,
+`LICENSE-APACHE`). This file lists the third-party material that ends up in what the project builds
+and the licence each comes under. Phase 10b's owner decides how a release meets the obligations
+summarized in [`README.md`](README.md#third-party-notices-and-phase-10b-obligations).
+
+Versions and licences were read from the pinned nixpkgs (`fe13242281a67641c0102cdb1087f0ebe586c7df`,
+`pkgsStatic`), from the source archives those derivations fetch, and, for Lean and mimalloc, from the
+sources `nix/musl/lean-musl.nix` pins. The full licence texts are in the files named below, inside
+each pinned source; a release ships them with the binary.
+
+## 1. The static release binary
+
+`nix build .#cyberkrill-static` links members from the 27 archives in README's static link table.
+Each archive comes from one component below.
+
+| Archives | Component and version | Licence (SPDX) | Copyright notice | Licence files in the source |
+|---|---|---|---|---|
+| `libInit.a`, `libStd.a`, `libLean.a`, `libleancpp.a`, `libleanrt.a` | [Lean 4](https://github.com/leanprover/lean4) v4.35.0 (`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) | Apache-2.0 | Per-file headers: Microsoft Corporation, Lean FRO, LLC, and other contributors | `LICENSE` (no `NOTICE` file) |
+| inside `libleanrt.a` | [mimalloc](https://github.com/microsoft/mimalloc) v3.4.5, compiled into Lean's runtime (`mimalloc.cpp.o`) | MIT | Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen | `LICENSE` |
+| `libgmp.a` | [GMP](https://gmplib.org) 6.3.0 | LGPL-3.0-or-later OR GPL-2.0-or-later | Per-file headers: Free Software Foundation, Inc. | `COPYING.LESSERv3`, `COPYINGv3`, `COPYINGv2` |
+| `libuv.a` | [libuv](https://github.com/libuv/libuv) 1.52.1 | MIT; `tree.h` BSD-2-Clause; `inet_pton`/`inet_ntop` ISC | Copyright (c) 2015-present libuv project contributors; Copyright Joyent, Inc. and other Node contributors; `tree.h` Niels Provos; `src/inet.c` Internet Systems Consortium, Inc. | `LICENSE`, `LICENSE-extra` |
+| `libssl.a`, `libcrypto.a` | [OpenSSL](https://www.openssl.org) 3.5.8 | Apache-2.0 | Copyright 1995-2026 The OpenSSL Project Authors | `LICENSE.txt` (no `NOTICE` file) |
+| `libsecp256k1.a` | [libsecp256k1](https://github.com/bitcoin-core/secp256k1) 0.8.0 | MIT | Copyright (c) 2013 Pieter Wuille | `COPYING` |
+| `libcurl.a` | [curl](https://curl.se) 8.22.0 | curl | Copyright (c) 1996 - 2026, Daniel Stenberg, and many contributors | `COPYING` |
+| `libnghttp2.a` | [nghttp2](https://github.com/nghttp2/nghttp2) 1.70.0 | MIT | Copyright (c) 2012, 2014, 2015, 2016 Tatsuhiro Tsujikawa; Copyright (c) 2012, 2014, 2015, 2016 nghttp2 contributors | `COPYING` |
+| `libnghttp3.a` | [nghttp3](https://github.com/ngtcp2/nghttp3) 1.17.0 | MIT | Copyright (c) 2019 nghttp3 contributors | `COPYING` |
+| `libngtcp2.a`, `libngtcp2_crypto_ossl.a` | [ngtcp2](https://github.com/ngtcp2/ngtcp2) 1.23.0 | MIT | Copyright (c) 2016 ngtcp2 contributors | `COPYING` |
+| `libssh2.a` | [libssh2](https://libssh2.org) 1.11.1 | BSD-3-Clause | Copyright (C) 2004-2007 Sara Golemon, and the other holders `COPYING` lists | `COPYING` |
+| `libpsl.a` | [libpsl](https://github.com/rockdaboot/libpsl) 0.21.5 | MIT | Copyright (C) 2014-2024 Tim Rühsen | `COPYING` |
+| inside `libpsl.a` | The [Public Suffix List](https://github.com/publicsuffix/list) at `0f1fa47ec45056a19c2fdcd32a08442de9715d12` (nixpkgs `publicsuffix-list` 0-unstable-2026-09-02), built in | MPL-2.0 | — | `LICENSE` |
+| `libidn2.a` | [libidn2](https://gitlab.com/libidn/libidn2) 2.3.8 | LGPL-3.0-or-later OR GPL-2.0-or-later; its Unicode data under the Unicode licence | Per-file headers: Simon Josefsson, Tim Rühsen; Unicode, Inc. | `COPYING.LESSERv3`, `COPYINGv2`, `COPYING.unicode` |
+| `libunistring.a` | [libunistring](https://www.gnu.org/software/libunistring/) 1.4.2 | LGPL-3.0-or-later OR GPL-2.0-or-later | Per-file headers: Free Software Foundation, Inc. | `COPYING.LIB`, `COPYING`; GPL-2.0 by reference in `README` |
+| `libzstd.a` | [zstd](https://github.com/facebook/zstd) 1.5.7 | BSD-3-Clause OR GPL-2.0-only, taken under BSD-3-Clause | Copyright (c) Meta Platforms, Inc. and affiliates | `LICENSE` |
+| `libbrotlidec.a`, `libbrotlicommon.a` | [brotli](https://github.com/google/brotli) 1.2.0 | MIT | Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors | `LICENSE` |
+| `libz.a` | [zlib](https://zlib.net) 1.3.2 | Zlib | (C) 1995-2026 Jean-loup Gailly and Mark Adler | `LICENSE` |
+| `libc.a` | [musl](https://musl.libc.org) 1.2.6 | MIT | Copyright © 2005-2020 Rich Felker, et al. | `COPYRIGHT` |
+| `libstdc++.a`, `libgcc.a`, `libgcc_eh.a` | [GCC](https://gcc.gnu.org) 16.2.0 runtime libraries | GPL-3.0-or-later WITH GCC-exception-3.1 | Free Software Foundation, Inc. | `COPYING3`, `COPYING.RUNTIME` |
+
+Lean's sources carry one change in this build: `nix/musl/lean-musl.nix` rewrites three link-flag
+lines of `src/CMakeLists.txt`. No file compiled into the binary changes.
+
+## 2. Compiled into every build of the libraries and the app
+
+These are in the Lean code itself, so the default `nix build`, the static binary and any build of
+the libraries contain them. Each has its notice beside the files in the tree, except lean4-cli,
+which the flake fetches.
+
+| Material | Source | Licence | Notice |
+|---|---|---|---|
+| SHA-256 code and proofs in `packages/sha256/Sha256/` | [pure-algebra/lean4-hash](https://github.com/pure-algebra/lean4-hash) @ `ab7eda433f0390fde7aa240189761540c9744c79` | MIT, Copyright (c) 2026 The Fold Lab | `packages/sha256/Sha256/LICENSE-MIT` |
+| CompactSize, transaction, Base64 and PSBT code and proofs in `packages/bitcoin/Bitcoin/`, and the Base58 vectors | [febyeji/lean-miniscript](https://github.com/febyeji/lean-miniscript) @ `cb9bc5f2f80987ad18b696a9c660f90f4bc1b6bd` | MIT, Copyright (c) 2026 Yeji Han | `packages/bitcoin/Bitcoin/LICENSE-miniscript` |
+| The command-line parser (`Cli`) | [leanprover/lean4-cli](https://github.com/leanprover/lean4-cli) @ `c24fe6078c630e89b489bffe59b3e20ac30d12c8`, a flake input | MIT, Copyright (c) 2021 mhuisi | `LICENSE` in that source; not in this tree |
+| The BIP39 English wordlist (`Bitcoin/Bip39Wordlist.lean`, from `Bitcoin/bip39-english.txt`) | [bitcoin/bips](https://github.com/bitcoin/bips) @ `130b8e0fa7f30fa45532f080b87b8db27a79e46e`, `bip-0039/english.txt` | MIT, per BIP39's `License:` header | `packages/bitcoin/Bitcoin/LICENSE-bip39`, `bip39-english.txt.provenance` |
+| BIP173 and BIP350 vectors (`Bitcoin/AddressVectors.lean`, `Bitcoin/Bech32Vectors.lean`) | bitcoin/bips @ `130b8e0` | BSD-2-Clause | `packages/bitcoin/Bitcoin/LICENSE-bips` |
+| Bitcoin Core address and Base58 vectors (`Bitcoin/CoreAddressVectors.lean`, `Bitcoin/Base58Vectors.lean`) | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin) @ `9be056a8a72b624dae9623b2f7bded92c2a21c91` | MIT, Copyright (c) 2009-2026 The Bitcoin Core developers | `packages/bitcoin/Bitcoin/LICENSE-bitcoin-core` |
+| BOLT #11 examples (`Lightning/Vectors.lean`) and BOLT #1 BigSize values (`FedimintInvite/Vectors.lean`) | [lightning/bolts](https://github.com/lightning/bolts) @ `191462825ae341f0a27098765c075f01ca9bc6c2` | CC-BY-4.0, lightning/bolts contributors; extracted and reformatted | Attribution in each module's docstring |
+
+The static binary's symbol table shows each of these modules linked (`initialize_bitcoin_Bitcoin_AddressVectors`,
+`initialize_lightning_Lightning_Vectors`, `initialize_Cli_Cli` and the others).
+
+## 3. In the source tree only
+
+Test vectors that only `lake test` and the suites read are not in any binary. Each keeps its notice
+or provenance file beside it: `packages/bitcoin/Bitcoin/LICENSE-psbt-bips` (BIP174, BIP370 and
+BIP371 vectors, BSD-2-Clause), `packages/bitcoin/test-data/` (BIP32 and BIP39 vectors, with
+`LICENSE-python-mnemonic`), `packages/secp256k1/` (BIP340 and BOLT #11 vectors),
+`packages/lightning/test-data/bolt11.json.provenance`, `packages/sha256/testdata/` (NIST CAVP) and
+`packages/fedimint-invite/test-data/README.md`. The Wycheproof vectors are a flake input read at test
+time and are not in the tree.

@@ -333,7 +333,7 @@ neither script runs in a check.
   support, which the default build's libcurl has. No command uses it.
 
 The link takes members from these archives, all built by the pinned nixpkgs (musl, static) or,
-for Lean's, by `lean-musl`. The third-party notices derive from this list.
+for Lean's, by `lean-musl`. [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) derives from this list.
 
 | Archives | From |
 |---|---|
@@ -657,3 +657,49 @@ or provenance file beside them.
 - The same indexer finds packages by searching for a `lake-manifest.json` at a repository's root.
   This repository has none there, so Reservoir cannot discover any of its packages while they
   live in subdirectories. [`docs/package-split.md`](docs/package-split.md) weighs splitting them out.
+
+### Third-party notices and Phase 10b obligations
+
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) lists, for the static binary's 27 archives and
+for the third-party code and data compiled into every build, each component's version, licence,
+copyright notice and licence files. Distributing the static binary carries these obligations. Phase
+10b's owner decides how a release meets them; nothing is published yet.
+
+- **LGPL-3.0: relinking.** Three archives come under LGPL-3.0-or-later (or GPL-2.0-or-later):
+  `libgmp.a` (GMP 6.3.0, which Lean's runtime uses for big numbers), and `libidn2.a` (libidn2
+  2.3.8) and `libunistring.a` (libunistring 1.4.2), which libcurl and libpsl use for international
+  domain names. The GPL-2.0 option does not help: the binary also contains Apache-2.0 code (Lean,
+  OpenSSL), which GPL-2.0 cannot take. Conveying a binary that links them statically
+  (LGPL-3.0 §4) needs a prominent notice that the libraries are used and are under the LGPL, the
+  GPL-3.0 and LGPL-3.0 texts, the libraries' own source (nixpkgs applies no `patches` to the three
+  at the pinned revision), and one of these, for the owner to pick:
+  - **Source to relink from** (§4(d)(0)): the application is free software, and its source at the
+    release tag with `flake.lock` rebuilds the binary (`nix build .#cyberkrill-static`). A user
+    relinks against a changed library by overriding that nixpkgs package. The release names the
+    tag and keeps the source and the three library tarballs available.
+  - **Relinkable objects** (§4(d)(0)): ship the Lean module objects, the C shims, every
+    non-LGPL archive and the link line the build prints, so the binary relinks without Lean or
+    Nix. A larger release, and the build must keep and package those files.
+  - **Dynamic linking** (§4(d)(1)): link the three as shared libraries. The binary would then
+    need a loader and those `.so` files, so it would no longer run without a shared library or
+    dynamic loader as described under "The static binary".
+  - **Remove them**: build Lean with `-DUSE_GMP=OFF` (Lean's built-in big numbers, which its CMake
+    describes as having "some performance cost"), and libcurl and libpsl without libidn2 (no
+    international domain names: LNURL, Lightning-address and guardian URLs already refuse
+    non-ASCII hosts, and the price feeds and CoinGecko have fixed ASCII URLs; `--rpc-url` was not
+    checked). Not tried; the static link table and the checks would change.
+- **Notices.** MIT (mimalloc, musl, libsecp256k1, nghttp2, nghttp3, ngtcp2, libpsl, brotli, lean4-cli,
+  the copied lean4-hash and lean-miniscript code, the BIP39 wordlist, Bitcoin Core's vectors),
+  BSD-2-Clause and BSD-3-Clause (libssh2, zstd, libuv's `tree.h`, the BIP173 and BIP350 vectors), ISC
+  (libuv's `inet.c`), curl and Unicode licences: the release carries each copyright notice and
+  licence text. Zlib asks for none in a binary; carrying it costs nothing.
+- **Apache-2.0** (Lean 4.35.0, OpenSSL 3.5.8): a copy of the licence. Neither ships a `NOTICE`
+  file. The one change to Lean's sources is the CMake link-flag rewrite, which changes no file
+  compiled into the binary.
+- **MPL-2.0** (the Public Suffix List built into `libpsl.a`): say where its source is (the
+  `publicsuffix/list` revision in `THIRD-PARTY-NOTICES.md`) and include the MPL-2.0 text. The list
+  is unmodified.
+- **CC-BY-4.0** (the BOLT #11 and BOLT #1 values compiled into the libraries): attribution to the
+  lightning/bolts contributors, a link to the licence, and the note "extracted and reformatted".
+- **GCC runtime library exception** (`libstdc++.a`, `libgcc.a`, `libgcc_eh.a`): no condition on the
+  binary, which GCC compiled. Listed for completeness.
