@@ -23,6 +23,7 @@ structure Node where
   port : Nat
   auth : Auth
   child : IO.Process.Child stdio
+  reaped : IO.Ref Bool
 
 def Node.url (node : Node) (wallet : String) : String :=
   s!"http://127.0.0.1:{node.port}/wallet/{wallet}"
@@ -31,7 +32,7 @@ def Node.url (node : Node) (wallet : String) : String :=
 def Node.cookieDir (node : Node) : String := (node.dataDir / "regtest").toString
 
 private def cliArgs (dataDir : System.FilePath) (port : Nat) (auth : Auth) : Array String :=
-  #["-regtest", s!"-datadir={dataDir}", s!"-rpcport={port}"] ++
+  #["-regtest", s!"-datadir={dataDir}", "-rpcconnect=127.0.0.1", s!"-rpcport={port}"] ++
     (match auth with
       | .cookie => #[]
       | .password user password => #[s!"-rpcuser={user}", s!"-rpcpassword={password}"])
@@ -41,7 +42,7 @@ def Node.call (node : Node) (wallet : Option String) (method : String)
     (params : Array String := #[]) : IO String := do
   let args := cliArgs node.dataDir node.port node.auth ++
     (wallet.map (fun name => #[s!"-rpcwallet={name}"])).getD #[] ++ #[method] ++ params
-  let r ← run "bitcoin-cli" args
+  let r ← run "bitcoin-cli" args 30
   unless r.exitCode == 0 do fail s!"bitcoin-cli {method}" r.describe
   return r.stdout.trimAscii.toString
 
@@ -50,7 +51,7 @@ def Node.callJson (node : Node) (wallet : Option String) (method : String)
   json s!"bitcoin-cli {method}" (← node.call wallet method params)
 
 private def daemonArgs (dataDir : System.FilePath) (port : Nat) (auth : Auth) : Array String :=
-  #["-regtest", "-server=1", "-listen=0", "-dns=0", "-dnsseed=0", "-discover=0",
+  #["-regtest", "-server=1", "-networkactive=0", "-listen=0", "-dns=0", "-dnsseed=0", "-discover=0",
     "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", s!"-rpcport={port}", s!"-datadir={dataDir}",
     "-fallbackfee=0.0001", "-txindex=1", "-printtoconsole=0"] ++
     (match auth with
@@ -62,41 +63,44 @@ private def choosePort : IO Nat := do
   let random ← IO.getRandomBytes 2
   return 20000 + (random[0]!.toNat * 256 + random[1]!.toNat) % 40000
 
+/-- Polling can reap the process, so later cleanup must remember a terminal result. -/
+private def Node.hasEnded (node : Node) : IO Bool := do
+  if ← node.reaped.get then return true
+  if (← node.child.tryWait).isNone then return false
+  node.reaped.set true
+  return true
+
 /-- Wait for the child to end, for at most `tenths` tenths of a second. -/
-private def ended (child : IO.Process.Child stdio) (tenths : Nat) : IO Bool := do
+private def ended (node : Node) (tenths : Nat) : IO Bool := do
   for _ in [:tenths] do
-    if (← child.tryWait).isSome then return true
+    if ← node.hasEnded then return true
     IO.sleep 100
-  return (← child.tryWait).isSome
+  node.hasEnded
 
-/-- Stop the node: ask it, then signal it, then kill it. Never leaves it running. A node that
-has already ended is not asked: whatever answers on its port by then is not ours. -/
+/-- SIGTERM lets Core shut down cleanly. Signal the child directly, since another process
+may be listening on the selected port when startup fails. -/
 private def stop (node : Node) : IO Unit := do
-  if (← node.child.tryWait).isSome then return
-  let asked ← run "bitcoin-cli" (cliArgs node.dataDir node.port node.auth ++ #["stop"])
-  if asked.exitCode == 0 && (← ended node.child 300) then return
+  if ← node.hasEnded then return
   try node.child.kill catch _ => pure ()
-  if ← ended node.child 100 then return
-  let _ ← run "kill" #["-9", toString node.child.pid]
-  let _ ← ended node.child 50
+  if ← ended node 300 then return
+  let killed ← run "kill" #["-KILL", toString node.child.pid] 5
+  unless ← ended node 50 do fail "stop regtest node" killed.describe
 
-/-- Start one node, waiting until it answers RPC. A node that exits at once, as on a port
-already in use, is started again on another port. -/
-private def start (dataDir : System.FilePath) (auth : Auth) : IO Node := do
-  for attempt in [:5] do
-    let dir := dataDir / s!"node{attempt}"
-    IO.FS.createDirAll dir
-    let port ← choosePort
-    let child ← IO.Process.spawn
-      { toStdioConfig := stdio, cmd := "bitcoind", args := daemonArgs dir port auth }
-    let node : Node := { dataDir := dir, port, auth, child }
-    for _ in [:600] do
-      if (← child.tryWait).isSome then break
-      let ready ← run "bitcoin-cli" (cliArgs dir port auth ++ #["getblockcount"])
-      if ready.exitCode == 0 then return node
-      IO.sleep 100
-    stop node
-  fail "regtest node" "bitcoind did not answer RPC on five ports"
+private def Node.logPath (node : Node) : System.FilePath := node.dataDir / "regtest" / "debug.log"
+
+/-- Only use the port once the RPC server identifies itself as the node we started. -/
+private def ready (node : Node) : IO Bool := do
+  let deadline := (← IO.monoMsNow) + 60000
+  for _ in [:600] do
+    if (← node.hasEnded) || (← IO.monoMsNow) ≥ deadline then return false
+    let r ← run "bitcoin-cli"
+      (cliArgs node.dataDir node.port node.auth ++ #["-rpcclienttimeout=1", "getrpcinfo"]) 2
+    if r.exitCode == 126 || r.exitCode == 127 then fail "start bitcoin-cli" r.describe
+    if r.exitCode == 0 then
+      let path := (Json.parse r.stdout >>= (·.getObjValAs? String "logpath")).toOption
+      return path == some node.logPath.toString && !(← node.hasEnded)
+    IO.sleep 100
+  return false
 
 private def lastLines (path : System.FilePath) (count : Nat) : IO String := do
   try
@@ -107,15 +111,24 @@ private def lastLines (path : System.FilePath) (count : Nat) : IO String := do
 /-- Run `action` against a fresh node, then stop the node and delete its directory, also when
 `action` fails. The end of the node's log is printed on failure. -/
 def withNode {α : Type} (auth : Auth) (action : Node → IO α) : IO α :=
-  IO.FS.withTempDir fun dir => do
-    let node ← start dir auth
-    let logged : IO α := do
+  IO.FS.withTempDir fun dataDir => do
+    for attempt in [:5] do
+      let dir := dataDir / s!"node{attempt}"
+      IO.FS.createDirAll dir
+      let dir ← IO.FS.realPath dir
+      let port ← choosePort
+      let reaped ← IO.mkRef false
+      let child ← IO.Process.spawn
+        { toStdioConfig := stdio, cmd := "bitcoind", args := daemonArgs dir port auth }
+      let node : Node := { dataDir := dir, port, auth, child, reaped }
       try
-        action node
+        if ← ready node then return ← action node
+        IO.eprintln s!"regtest node did not become ready:\n{← lastLines node.logPath 30}"
       catch e =>
-        IO.eprintln s!"regtest node log, last lines:\n{← lastLines (node.dataDir / "regtest" / "debug.log") 30}"
+        IO.eprintln s!"regtest node log, last lines:\n{← lastLines node.logPath 30}"
         throw e
-    try logged finally stop node
+      finally stop node
+    fail "regtest node" "bitcoind did not answer RPC on five ports"
 
 /-- Whole satoshis of a BTC amount as Core prints it. -/
 def sats (value : Json) : IO Nat :=

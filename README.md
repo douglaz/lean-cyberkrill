@@ -106,8 +106,8 @@ between. There are no stand-in servers, no captured outputs and no committed rec
   it. The node makes every wallet, key and address during the run, and the wallet exports for
   `--wallet-file` are written from its public keys; nothing is committed. Bitcoin Core judges the
   result: each PSBT from `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`
-  is decoded, signed, finalized, accepted and mined by Core, and the fee Core measures is compared
-  with the fee the binary reported. `onchain-list-utxos` is checked by address, by descriptor and by
+  is decoded, signed, finalized, accepted and mined by Core, and the suite checks the fee Core
+  measures against the intended fee. `onchain-list-utxos` is checked by address, by descriptor and by
   wallet export against coins the suite paid. The refusals are checked too: wrong credentials, a
   port with nothing behind it, `--wallet-file` on the PSBT commands, and `--descriptor` with
   `--bitcoin-dir`.
@@ -251,8 +251,8 @@ reason is one of these.
   guardians the Live suite reaches have no such page: they answer `GET` with status 405 and `POST`
   as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
   or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTPS and reads
-  guardian names and the consensus version from that reply. The federation ID is still taken from
-  the invite, with a warning on stderr that the configuration does not state it.
+  guardian names and the consensus version from that reply. If the reply omits the federation ID,
+  the port uses the invite's ID and warns on stderr.
 
 **Network limits.** The Reference sets no time limits on these requests.
 

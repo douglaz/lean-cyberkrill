@@ -191,10 +191,14 @@ def isRpcReply (value : Json) : Bool :=
 /-- The configuration in a `client_config` reply, laid out as `/config` lays it out. fedimintd
 writes the members of the global section beside `modules`. -/
 def rpcConfig (reply : Json) : Except FetchError Json := do
+  unless (reply.getObjValAs? String "jsonrpc").toOption == some "2.0" &&
+      (reply.getObjValAs? Nat "id").toOption == some 1 &&
+      (reply.getObjVal? "error").toOption.isNone do throw (.decode "fmRpcError")
   let .ok result := reply.getObjVal? "result" | throw (.decode "fmRpcError")
   unless (result.getObjVal? "api_endpoints").isOk do throw (.decode "fmRpcError")
-  return Json.mkObj [("global", result),
-    ("modules", (result.getObjVal? "modules").toOption.getD (Json.mkObj []))]
+  return Json.mkObj <| [("global", result),
+    ("modules", (result.getObjVal? "modules").toOption.getD (Json.mkObj []))] ++
+    ((result.getObjVal? "federation_id").toOption.map fun id => ("federation_id", id)).toList
 
 private def fromGuardian (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.AcquiredResponse))
     (limits : Limits) (guardian : String) : IO (Except FetchError Json) := do
@@ -221,9 +225,9 @@ private def fromGuardian (request : HttpCurl.Request → IO (Except HttpCurl.Err
   -- A guardian that answers, but with an error status or as a JSON-RPC server, has no
   -- `/config`: fedimintd serves its configuration as the JSON-RPC method `client_config`.
   let asked := match result, config with
-    | .ok r, .ok value => successful r && isRpcReply value
+    | .ok _, .ok value => isRpcReply value
     | .ok r, .error _ => !successful r
-    | .error _, _ => false
+    | .error _, _ => get.toOption.any (!successful ·)
   unless asked do return config
   let api ← match normalized (apiUrl guardian) with
     | .error e => return .error (urlError e)

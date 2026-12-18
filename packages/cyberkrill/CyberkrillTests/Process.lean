@@ -27,9 +27,21 @@ def Run.describe (r : Run) : String :=
   s!"$ {r.cmd} {String.intercalate " " r.args.toList}\nexit {r.exitCode}\n" ++
     s!"stdout: {clip r.stdout}\nstderr: {clip r.stderr}"
 
-def run (cmd : String) (args : Array String) (cwd : Option System.FilePath := none) : IO Run := do
-  let out ← IO.Process.output { cmd, args, cwd }
-  return { cmd, args, exitCode := out.exitCode, stdout := out.stdout, stderr := out.stderr }
+/-- Bound the command and its process group even while a reader is blocked on a pipe. -/
+def run (cmd : String) (args : Array String) (seconds : Nat := 120) : IO Run := do
+  let child ← IO.Process.spawn {
+    cmd := "timeout", args := #["--kill-after=5s", toString seconds, cmd] ++ args
+    stdin := .null, stdout := .piped, stderr := .piped }
+  let (stdout, stderr) ← try
+    let stdout ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+    let stderr ← child.stderr.readToEnd
+    pure (← IO.ofExcept stdout.get, stderr)
+  catch e =>
+    -- timeout forwards SIGTERM to its process group and escalates after the grace period.
+    try child.kill catch _ => pure ()
+    let _ ← child.wait
+    throw e
+  return { cmd, args, exitCode := ← child.wait, stdout, stderr }
 
 /-- Where the checks of one suite run are counted, and where the binary under test is. -/
 structure Context where

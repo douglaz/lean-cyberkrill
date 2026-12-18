@@ -428,17 +428,25 @@ Older funds may be missed. Expansion and deduplication retain first-seen order. 
 a `<0;1>` descriptor is imported by itself: for the two together Core's `getdescriptorinfo`
 names only the first. -/
 def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO (Except Error (Array Utxo)) := do
-  let descriptors := if (descriptor.splitOn "<0;1>").length > 1 then
-    #[descriptor.replace "<0;1>" "0", descriptor.replace "<0;1>" "1"] else #[descriptor]
+  let multipath := (descriptor.splitOn "<0;1>").length > 1
+  let body := (descriptor.splitOn "#").headD descriptor
+  -- The supplied checksum covers the original multipath descriptor. Check it before
+  -- expanding the branches, which each get their own checksum from Core.
+  if multipath && body != descriptor then
+    if let .error e ← client.getDescriptorInfo descriptor then return .error e
+  let descriptors := if multipath then
+    #[body.replace "<0;1>" "0", body.replace "<0;1>" "1"] else #[descriptor]
   let mut result := #[]
   for desc in descriptors do
     let info ← match ← client.getDescriptorInfo desc with
       | .error e => return .error e
       | .ok info => pure info
     let _ ← client.importDescriptors #[(info.descriptor, info.isRange)]
-    let addresses ← match ← client.deriveAddresses info.descriptor (some (0, 99)) with
-      | .error _ => pure #[]
+    let addresses ← match ← client.deriveAddresses info.descriptor (if info.isRange then some (0, 99) else none) with
+      | .error e => return .error e
       | .ok addresses => pure addresses
+    -- Core interprets an empty filter as all addresses in the wallet.
+    if addresses.isEmpty then continue
     let utxos ← client.listUnspent 0 9999999 (some addresses)
     match utxos with
     | .error e => return .error e

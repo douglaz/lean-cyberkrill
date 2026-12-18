@@ -135,7 +135,7 @@
       localSuite =
         assert recordingPkgs.bitcoind.version == "31.1";
         pkgs.runCommand "cyberkrill-local-suite" {
-          nativeBuildInputs = [ recordingPkgs.bitcoind ];
+          nativeBuildInputs = [ recordingPkgs.bitcoind pkgs.coreutils ];
           CYBERKRILL_BIN = "${cyberkrill}/bin/cyberkrill";
         } ''
           export HOME=$TMPDIR
@@ -145,6 +145,7 @@
 
       # The Live suite reaches public services, so no check runs it: `nix run .#live-suite`.
       liveSuite = pkgs.writeShellScriptBin "cyberkrill-live-suite" ''
+        export PATH=${pkgs.coreutils}/bin:$PATH
         export CYBERKRILL_BIN=${cyberkrill}/bin/cyberkrill
         export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
         exec ${cyberkrill.suites}/bin/cyberkrill-live-suite "$@"

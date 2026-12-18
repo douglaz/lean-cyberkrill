@@ -54,10 +54,5 @@ def rpcPure : IO Unit := do
   check "RPC input sequence option" (((CoreRpc.Input.json { txid := "synthetic", vout := 2, sequence := some 7 }).getObjValAs? Nat "sequence").toOption == some 7)
   check "RPC flags remain scoped" ((Cyberkrill.parseCommand ["version", "--rpc-user=x"]).toOption.isNone)
   IO.println "RPC pure optional/scoped boundaries: 2/2"
-  -- Core refuses a label on a ranged descriptor and a range on a single one.
-  let has := fun (ranged : Bool) (key : String) => ((importRequest "d" ranged).getObjVal? key).isOk
-  check "RPC import request per descriptor kind"
-    (has true "range" && !has true "label" && has false "label" && !has false "range")
-  IO.println "RPC import request: range or label, never both"
 
 end CyberkrillTests

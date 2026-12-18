@@ -16,6 +16,11 @@ permissions:
   contents: read
   issues: write
 
+# Serialize scheduled runs so two failures cannot both create the tracking issue.
+concurrency:
+  group: live-suite-${{ github.event_name == 'schedule' && 'scheduled' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   live-suite:
     runs-on: ubuntu-latest

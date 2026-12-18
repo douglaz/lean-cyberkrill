@@ -211,19 +211,27 @@ private keys and lists what is paid to it. Only for a node with a user and passw
 def listDescriptors (ctx : Context) (node : Node) : IO Unit := do
   let cold ← makeCold node
   let both := s!"wpkh({cold.key}/<0;1>/*)"
+  let info ← node.callJson none "getdescriptorinfo" #[both]
+  let checked := s!"{both}#{← str info "checksum"}"
+  let address ← node.call (some "miner") "getnewaddress"
+  let single := s!"addr({address})"
   let list := fun (descriptor : String) => listing node "watch" #["--descriptor", descriptor]
-  expectListing ctx "descriptor, nothing paid yet"
-    (← ctx.succeeds "list a descriptor" (list cold.receiving)) #[]
+  expectListing ctx "single-address descriptor, nothing paid yet"
+    (← ctx.succeeds "list a single-address descriptor" (list single)) #[]
   expectListing ctx "two-branch descriptor, nothing paid yet"
     (← ctx.succeeds "list a two-branch descriptor" (list both)) #[]
   let coins ← node.payTo #[(← firstAddress node cold.receiving, 6000000),
-    (← firstAddress node cold.change, 2000000)]
+    (← firstAddress node cold.change, 2000000), (address, 1000000)]
   node.mine
+  expectListing ctx "single-address descriptor lists only its own coin"
+    (← ctx.succeeds "list a paid single-address descriptor" (list single)) #[(coins[2]!, 1)]
+  expectListing ctx "two-branch descriptor lists receiving then change"
+    (← ctx.succeeds "list a paid two-branch descriptor with checksum" (list checked))
+    #[(coins[0]!, 1), (coins[1]!, 1)] (ordered := true)
   expectListing ctx "descriptor lists the coin paid to it"
     (← ctx.succeeds "list a paid descriptor" (list cold.receiving)) #[(coins[0]!, 1)]
-  expectListing ctx "two-branch descriptor lists receiving then change"
-    (← ctx.succeeds "list a paid two-branch descriptor" (list both))
-    #[(coins[0]!, 1), (coins[1]!, 1)] (ordered := true)
+  ctx.refuses "two-branch descriptor with an invalid checksum"
+    (list (both ++ "#invalid")) "rpcError"
 
 /-- The binary's own decoder and Core's agree on what a PSBT spends and pays. Returns the
 inputs as outpoints and the outputs as address and satoshis, both in transaction order. -/

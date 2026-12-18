@@ -24,13 +24,18 @@ def fetchConfigOrdering : IO Unit := do
   check "config guardian URLs" (FetchConfig.apiUrl "wss://guardian.example/ws/" == "https://guardian.example/ws/" &&
     FetchConfig.configUrl "wss://guardian.example/ws/" == "https://guardian.example/ws/config")
   let reply ← getOk "config JSON-RPC reply"
-    (Json.parse "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"api_endpoints\":{},\"modules\":{\"0\":{}}}}")
+    (Json.parse "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"api_endpoints\":{},\"modules\":{\"0\":{}},\"federation_id\":\"stated\"}}")
   let refusal ← getOk "config JSON-RPC error" (Json.parse "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700}}")
   let direct ← getOk "config direct reply" (Json.parse "{\"jsonrpc\":\"2.0\",\"global\":{\"api_endpoints\":{}}}")
-  check "config JSON-RPC replies" (FetchConfig.isRpcReply reply && FetchConfig.isRpcReply refusal &&
-    !FetchConfig.isRpcReply direct && (FetchConfig.rpcConfig refusal).toOption.isNone &&
-    ((FetchConfig.rpcConfig reply).toOption.bind fun config =>
-      (config.getObjVal? "modules").toOption.bind (·.getObjVal? "0" |>.toOption)).isSome)
-  IO.println "config JSON-RPC reply recognition: 2/2"
+  check "config JSON-RPC reply recognition" (FetchConfig.isRpcReply reply &&
+    FetchConfig.isRpcReply refusal && !FetchConfig.isRpcReply direct)
+  let config ← getOk "config JSON-RPC result" ((FetchConfig.rpcConfig reply).mapError (·.message))
+  check "config JSON-RPC result keeps modules and any stated federation ID"
+    ((config.getObjValAs? String "federation_id").toOption == some "stated" &&
+      (config.getObjVal? "modules" >>= (·.getObjVal? "0")).isOk)
+  check "config JSON-RPC refuses errors, mismatched IDs and wrong versions"
+    ([refusal, reply.setObjVal! "error" .null, reply.setObjVal! "id" (toJson (2 : Nat)),
+      reply.setObjVal! "jsonrpc" (.str "1.0")].all (fun value => (FetchConfig.rpcConfig value).toOption.isNone))
+  IO.println "config JSON-RPC URL and reply checks: 4/4"
 
 end CyberkrillTests
