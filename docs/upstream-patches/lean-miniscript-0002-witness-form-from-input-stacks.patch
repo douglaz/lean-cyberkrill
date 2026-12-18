@@ -1,0 +1,25 @@
+Subject: Bitcoin/Deserialization: choose the witness form from the inputs' stacks only
+Upstream: https://github.com/febyeji/lean-miniscript @ cb9bc5f2f80987ad18b696a9c660f90f4bc1b6bd
+Licence: MIT, as the upstream files it changes.
+
+`serializeWitnessTransaction` picks the BIP144 form when any stack is non-empty, but writes
+only the first `tx.inputs.size` stacks. A non-empty stack beyond the inputs therefore yields
+the witness form with every written stack empty, which `parseTransaction` rejects as
+`superfluousWitness`. Decide from the stacks that are written.
+
+diff --git a/LeanMiniscript/Bitcoin/Deserialization.lean b/LeanMiniscript/Bitcoin/Deserialization.lean
+index 801620a..5ff12d0 100644
+--- a/LeanMiniscript/Bitcoin/Deserialization.lean
++++ b/LeanMiniscript/Bitcoin/Deserialization.lean
+@@ -155,9 +155,9 @@ def Transaction.txid (tx : Transaction) : ByteArray :=
+ 
+ /-- BIP144 serialization. The marker and flag are emitted only when some
+ witness stack is nonempty, as in Core; otherwise this is the legacy form.
+-Missing stacks are treated as empty. -/
++Missing stacks are treated as empty, and stacks beyond the inputs are ignored. -/
+ def serializeWitnessTransaction (tx : Transaction) (witnesses : List (List ByteArray)) : ByteArray :=
+-  if witnesses.all List.isEmpty then serializeTransaction tx
++  if (witnesses.take tx.inputs.size).all List.isEmpty then serializeTransaction tx
+   else
+     ⟨(unsignedLE 4 tx.version.toNat ++ [0, 1] ++ compactSize tx.inputs.size).toArray⟩ ++
+       tx.inputs.foldl (fun bytes input => bytes ++ serializeTxInput input) ByteArray.empty ++

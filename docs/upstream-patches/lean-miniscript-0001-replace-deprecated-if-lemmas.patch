@@ -1,0 +1,143 @@
+Subject: Bitcoin/DeserializationProofs, Psbt/CodecProofs: replace if_* lemmas deprecated in Lean 4.35
+Upstream: https://github.com/febyeji/lean-miniscript @ cb9bc5f2f80987ad18b696a9c660f90f4bc1b6bd
+Licence: MIT, as the upstream files it changes.
+
+Lean 4.35 deprecates `if_true`, `if_false`, `if_pos` and `if_neg`. Use `ite_true`,
+`ite_false`, `ite_eq_left` and `ite_eq_right`. No theorem statement or proof strategy changes.
+
+diff --git a/LeanMiniscript/Bitcoin/DeserializationProofs.lean b/LeanMiniscript/Bitcoin/DeserializationProofs.lean
+index 0072de8..74a8bd2 100644
+--- a/LeanMiniscript/Bitcoin/DeserializationProofs.lean
++++ b/LeanMiniscript/Bitcoin/DeserializationProofs.lean
+@@ -41,7 +41,7 @@ theorem readCompactSize_compactSize {value : Nat} (bound : value < 2 ^ 64)
+         rw [decodeLE_unsignedLE]; exact Nat.mod_eq_of_lt (by omega)
+       have taken := takeExact_append (unsignedLE 2 value) rest
+       rw [length] at taken
+-      simp only [small, two, if_false, if_true, List.cons_append, readCompactSize]
++      simp only [small, two, ite_false, ite_true, List.cons_append, readCompactSize]
+       simp [taken, decoded, small]
+     · by_cases four : value ≤ 4294967295
+       · have length := unsignedLE_length 4 value
+@@ -49,7 +49,7 @@ theorem readCompactSize_compactSize {value : Nat} (bound : value < 2 ^ 64)
+           rw [decodeLE_unsignedLE]; exact Nat.mod_eq_of_lt (by omega)
+         have taken := takeExact_append (unsignedLE 4 value) rest
+         rw [length] at taken
+-        simp only [small, two, four, if_false, if_true, List.cons_append, readCompactSize]
++        simp only [small, two, four, ite_false, ite_true, List.cons_append, readCompactSize]
+         have notMinimal : ¬ value < 65536 := by omega
+         simp [taken, decoded, notMinimal]
+       · have length := unsignedLE_length 8 value
+@@ -57,7 +57,7 @@ theorem readCompactSize_compactSize {value : Nat} (bound : value < 2 ^ 64)
+           rw [decodeLE_unsignedLE]; exact Nat.mod_eq_of_lt (by omega)
+         have taken := takeExact_append (unsignedLE 8 value) rest
+         rw [length] at taken
+-        simp only [small, two, four, if_false, List.cons_append, readCompactSize]
++        simp only [small, two, four, ite_false, List.cons_append, readCompactSize]
+         have notMinimal : ¬ value < 4294967296 := by omega
+         simp [taken, decoded, notMinimal]
+ 
+@@ -123,12 +123,12 @@ theorem readCompactSize_ok {bytes rest : List UInt8} {value : Nat}
+     have tagBound := tag.toNat_lt
+     unfold readCompactSize at read
+     by_cases small : tag.toNat < 253
+-    · simp only [small, if_true, Except.ok.injEq, Prod.mk.injEq] at read
++    · simp only [small, ite_true, Except.ok.injEq, Prod.mk.injEq] at read
+       obtain ⟨rfl, rfl⟩ := read
+       have tagEq : UInt8.ofNat tag.toNat = tag := UInt8.ofNat_toNat
+       refine ⟨?_, by omega⟩
+       simp [compactSize, small, tagEq]
+-    · simp only [small, if_false] at read
++    · simp only [small, ite_false] at read
+       cases takenEq : takeExact (if tag.toNat = 253 then 2 else if tag.toNat = 254 then 4 else 8)
+           tail with
+       | error error => simp [takenEq] at read
+@@ -140,41 +140,41 @@ theorem readCompactSize_ok {bytes rest : List UInt8} {value : Nat}
+         have bound := decodeLE_lt taken
+         subst split
+         by_cases two : tag.toNat = 253
+-        · simp only [two, if_true] at length read
++        · simp only [two, ite_true] at length read
+           rw [length] at roundTrip bound
+           by_cases low : decodeLE taken < 253
+           · simp [low] at read
+-          · simp only [low, if_false, Except.ok.injEq, Prod.mk.injEq] at read
++          · simp only [low, ite_false, Except.ok.injEq, Prod.mk.injEq] at read
+             obtain ⟨rfl, rfl⟩ := read
+             have tagEq : tag = 0xfd := UInt8.toNat_inj.mp (by simpa using two)
+             refine ⟨?_, by omega⟩
+             simp only [compactSize]
+-            rw [if_neg (by omega), if_pos (by omega), roundTrip, tagEq]
++            rw [ite_eq_right (by omega), ite_eq_left (by omega), roundTrip, tagEq]
+             rfl
+         · by_cases four : tag.toNat = 254
+           · have notTwo : (254 : Nat) ≠ 253 := by decide
+-            simp only [four, notTwo, if_false, if_true] at length read
++            simp only [four, notTwo, ite_false, ite_true] at length read
+             rw [length] at roundTrip bound
+             by_cases low : decodeLE taken < 65536
+             · simp [low] at read
+-            · simp only [low, if_false, Except.ok.injEq, Prod.mk.injEq] at read
++            · simp only [low, ite_false, Except.ok.injEq, Prod.mk.injEq] at read
+               obtain ⟨rfl, rfl⟩ := read
+               have tagEq : tag = 0xfe := UInt8.toNat_inj.mp (by simpa using four)
+               refine ⟨?_, by omega⟩
+               simp only [compactSize]
+-              rw [if_neg (by omega), if_neg (by omega), if_pos (by omega), roundTrip, tagEq]
++              rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega), roundTrip, tagEq]
+               rfl
+-          · simp only [two, four, if_false] at length
+-            simp only [two, four, if_false] at read
++          · simp only [two, four, ite_false] at length
++            simp only [two, four, ite_false] at read
+             rw [length] at roundTrip bound
+             by_cases low : decodeLE taken < 4294967296
+             · simp [low] at read
+-            · simp only [low, if_false, Except.ok.injEq, Prod.mk.injEq] at read
++            · simp only [low, ite_false, Except.ok.injEq, Prod.mk.injEq] at read
+               obtain ⟨rfl, rfl⟩ := read
+               have tagEq : tag = 0xff := UInt8.toNat_inj.mp (by simp; omega)
+               refine ⟨?_, by omega⟩
+               simp only [compactSize]
+-              rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), roundTrip, tagEq]
++              rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), roundTrip, tagEq]
+               rfl
+ 
+ theorem readByteVector_ok {bytes rest : List UInt8} {vector : ByteArray}
+diff --git a/LeanMiniscript/Psbt/CodecProofs.lean b/LeanMiniscript/Psbt/CodecProofs.lean
+index 311de0c..d1266d4 100644
+--- a/LeanMiniscript/Psbt/CodecProofs.lean
++++ b/LeanMiniscript/Psbt/CodecProofs.lean
+@@ -70,7 +70,7 @@ theorem decodeMapFuel_encode {map : KeyValueMap} (wellFormed : map.WellFormed)
+         simp [KeyValueMap.encode, Record.encode, encodeByteVector]
+       rw [shape]
+       simp only [decodeMapFuel, readCompactSize_compactSize keyBound, liftDecode_ok,
+-        bind, Except.bind, keyNonzero, if_false, taken,
++        bind, Except.bind, keyNonzero, ite_false, taken,
+         readByteVector_encode valueBound, tail]
+       have rebuilt : (⟨record.key.data.toList.toArray⟩ : ByteArray) = record.key := by simp
+       simp only [rebuilt, absent]
+@@ -113,7 +113,7 @@ theorem decodePsbtWith_encode
+   have body : psbt.encode.drop 5 = psbt.global.encode ++
+       (psbt.inputs.flatMap KeyValueMap.encode ++ psbt.outputs.flatMap KeyValueMap.encode) := by
+     simp [Psbt.encode, magicBytes]
+-  simp only [decodePsbtWith, header, body, ne_eq, not_true_eq_false, if_false, global,
++  simp only [decodePsbtWith, header, body, ne_eq, not_true_eq_false, ite_false, global,
+     bind, Except.bind, counted, inputs, outputs]
+   rfl
+ 
+@@ -144,13 +144,13 @@ theorem decodeMapFuel_ok {fuel : Nat} {bytes rest : List UInt8} {map : KeyValueM
+       obtain ⟨lengthSplit, _⟩ := readCompactSize_ok (liftDecode_eq_ok lengthRead)
+       simp only [lengthRead, bind, Except.bind] at read
+       by_cases empty : keyLength = 0
+-      · simp only [empty, if_true, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at read
++      · simp only [empty, ite_true, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at read
+         obtain ⟨rfl, rfl⟩ := read
+         subst empty
+         refine ⟨by simpa [KeyValueMap.encode, compactSize] using lengthSplit, ?_, ?_⟩
+         · simp
+         · simp [KeyValueMap.Unique]
+-      · simp only [empty, if_false] at read
++      · simp only [empty, ite_false] at read
+         cases keyRead : liftDecode (takeExact keyLength afterLength) with
+         | error error => simp [keyRead] at read
+         | ok pair =>
