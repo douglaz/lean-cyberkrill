@@ -226,9 +226,10 @@ Lean v4.35.0 from source that way, inside the Nix sandbox (`nix/musl/lean-musl.n
 
 ```bash
 nix build -L .#lean-musl
-./result/bin/lean --version     # Lean (version 4.35.0, x86_64-unknown-linux-musl, Release)
-# In a Lake package, statically linked executables:
-LEAN_CC=$PWD/result/bin/musl-static-cc ./result/bin/lake build
+TOOLCHAIN=$PWD/result
+"$TOOLCHAIN/bin/lean" --version # Lean (version 4.35.0, x86_64-unknown-linux-musl, Release)
+# From a Lake package directory, statically linked executables:
+LEAN_CC="$TOOLCHAIN/bin/musl-static-cc" "$TOOLCHAIN/bin/lake" build
 ```
 
 It is a package and not a check. `nix flake check` builds `checks.x86_64-linux.default` and
