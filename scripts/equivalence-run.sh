@@ -60,13 +60,13 @@ done
 
 work=$(mktemp -d) || setup_error "failed to create temporary directory"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/home" 
-cp "$repo/packages/lightning/test-data/bolt11.json" "$work/bolt11.json"
-cp "$repo/packages/fedimint-invite/test-data/primary.json" "$work/invites.json"
-cp "$repo/packages/bitcoin/BitcoinTests/PsbtVectors.lean" "$work/PsbtVectors.lean"
-printf '%s\n%s\n' "$lean" "$rust" > "$work/binaries"
+mkdir -p "$work/home" || setup_error "failed to create working directories"
+cp "$repo/packages/lightning/test-data/bolt11.json" "$work/bolt11.json" || setup_error "failed to stage bolt11 vectors"
+cp "$repo/packages/fedimint-invite/test-data/primary.json" "$work/invites.json" || setup_error "failed to stage invite vectors"
+cp "$repo/packages/bitcoin/BitcoinTests/PsbtVectors.lean" "$work/PsbtVectors.lean" || setup_error "failed to stage PSBT vectors"
+printf '%s\n%s\n' "$lean" "$rust" > "$work/binaries" || setup_error "failed to write binary paths"
 
-cat > "$work/compare.py" <<'PY'
+cat > "$work/compare.py" <<'PY' || setup_error "failed to write comparator script"
 from decimal import Decimal
 import json, os, re, subprocess, sys
 
@@ -319,8 +319,12 @@ counts = {k: sum(1 for r in rows if r[0] == k) for k in ["EQUAL", "DOCUMENTED_DI
 print(f"\nrows: {len(rows)}  EQUAL: {counts['EQUAL']}  DOCUMENTED_DIFF: {counts['DOCUMENTED_DIFF']}  "
       f"MISMATCH: {counts['MISMATCH']}")
 rc_final = 1 if counts["MISMATCH"] else 0
-with open(os.path.join(work, "verdict-status"), "w") as f:
+verdict_tmp = os.path.join(work, "verdict-status.tmp")
+verdict_path = os.path.join(work, "verdict-status")
+with open(verdict_tmp, "w") as f:
     f.write(f"{rc_final}\n")
+    f.flush()
+os.replace(verdict_tmp, verdict_path)
 sys.exit(rc_final)
 PY
 
@@ -330,7 +334,8 @@ set +e
 unshare -rn sh -c 'ip link set lo up || exit 2; HOME="$1/home" exec python3 -I "$1/compare.py" "$1"' _ "$work"
 status=$?
 set -e
-if [[ ! -f "$work/verdict-status" ]] || [[ "$status" != 0 && "$status" != 1 ]]; then
+verdict=$(cat "$work/verdict-status" 2>/dev/null || true)
+if [[ "$verdict" != "$status" ]] || [[ "$status" != 0 && "$status" != 1 ]]; then
     setup_error "offline runner failed before producing a verdict (status $status)"
 fi
 exit "$status"

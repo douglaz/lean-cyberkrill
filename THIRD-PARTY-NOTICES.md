@@ -76,9 +76,11 @@ compiled into test executables rather than kept solely as data files:
 - `CyberkrillTests`: a BOLT #11 example invoice
   (`packages/cyberkrill/CyberkrillTests/GenerateInvoice.lean`, CC-BY-4.0, attribution in the module
   docstring).
+- `Sha256Tests`: three NIST SHA-256 / FIPS 180-2 examples (public domain) and the Bitcoin mainnet
+  genesis header from Bitcoin Core v28.0 (MIT; `packages/sha256/Sha256Tests.lean`).
 
-The remaining test vectors are read from data files at test time and are not compiled into any
-binary; each keeps its notice or provenance file beside it: `packages/bitcoin/test-data/` (BIP32
+The test-data files below are read at test time and are not compiled into any binary; each keeps its
+notice or provenance file beside it: `packages/bitcoin/test-data/` (BIP32
 and BIP39 vectors, with `LICENSE-python-mnemonic`), `packages/secp256k1/` (BIP340 and BOLT #11
 data files, with `LICENSE-bip340` and `.provenance` sidecars),
 `packages/lightning/test-data/bolt11.json.provenance`, `packages/sha256/testdata/` (NIST CAVP) and
