@@ -269,7 +269,9 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
 - **Static musl release task (Phase 10).** Known to work: source-build the Lean 4.35 toolchain against
   musl (~36 min, no patches; prefetch mimalloc, cadical and leantar; turn the baked-in `.so` paths into
   `-l` flags) plus a `LEAN_CC` wrapper ending in `-Wl,-Bstatic`. The probe recipe is committed under
-  `nix/musl/` in Phase 0. Mixing the official glibc runtime with musl also links, but it is not shipped.
+  `nix/musl/` in Phase 0. Phase 10a (1 of 3) made it a sandboxed derivation, `nix/musl/lean-musl.nix`,
+  built by `nix build .#lean-musl` and kept out of `checks`; it needs one patch, the `-l` flags. Mixing
+  the official glibc runtime with musl also links, but it is not shipped.
 - **Safety.** Tests use only published vectors, published test mnemonics, the BOLT #11
   specification's published example private key (tests only), a throwaway regtest node's own data,
   and inputs written out in the test itself. Never anything from the owner's node, wallets or
