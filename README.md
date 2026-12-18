@@ -228,7 +228,8 @@ Lean v4.35.0 from source that way, inside the Nix sandbox (`nix/musl/lean-musl.n
 nix build -L .#lean-musl
 TOOLCHAIN=$PWD/result
 "$TOOLCHAIN/bin/lean" --version # Lean (version 4.35.0, x86_64-unknown-linux-musl, Release)
-# From a Lake package directory, statically linked executables:
+# Build statically linked executables inside a Lake package directory:
+cd path/to/lake-package
 LEAN_CC="$TOOLCHAIN/bin/musl-static-cc" "$TOOLCHAIN/bin/lake" build
 ```
 
@@ -242,10 +243,11 @@ build keeps to the cores Nix allows it.
   things Lean's CMake would download, each fetched by hash and put where CMake looks for it:
   mimalloc v3.4.5, cadical rel-2.1.2 (built with Lean's own `src/cadical.mk`), and the leantar
   v0.1.20 static musl binary.
-- **One patch to Lean.** CMake records GMP, libuv and OpenSSL in the link flags it compiles into
-  `leanc` and Lake as the `.so` paths it found. The derivation rewrites those three lines of
+- **One CMake patch to Lean.** CMake records GMP, libuv and OpenSSL in the link flags it compiles
+  into `leanc` and Lake as the `.so` paths it found. The derivation rewrites those three lines of
   `src/CMakeLists.txt` to `-lgmp`, `-luv` and `-lssl -lcrypto`, which a static link can resolve
-  against archives. Nothing else in the Lean source changes.
+  against archives. That is the only CMake change (besides `patchShebangs` on Lean's helper
+  scripts for the Nix sandbox).
 - **Beyond the probe's CMake call.** `-DLEAN_PLATFORM_TARGET=x86_64-unknown-linux-musl`, because
   CMake asks the compiler for the triple with an option only clang has, and gcc leaves it empty.
   git stays among the build tools, as in the probe's shell: CMake will not configure Lean's
