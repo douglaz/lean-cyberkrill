@@ -18,6 +18,7 @@ import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.CoreRpcProofs
 import Cyberkrill.TimeoutProofs
 import Cyberkrill.DcaReportProofs
+import Cyberkrill.GenerateInvoiceProofs
 import Cyberkrill.ProofPin
 
 /-! # Cyberkrill

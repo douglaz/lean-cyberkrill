@@ -6,6 +6,7 @@ import Cyberkrill.CoreRpcProofs
 import Cyberkrill.DcaReportProofs
 import Cyberkrill.FiatProofs
 import Cyberkrill.FrozenkrillProofs
+import Cyberkrill.GenerateInvoiceProofs
 import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.MoveUtxosProofs
 import Cyberkrill.TimeoutProofs
@@ -77,6 +78,20 @@ example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.I
       chosen.map (fun entry => PsbtCommands.outpoint entry.1) = (Psbt.outpoints tx).map some ∧
       (Psbt.outpoints tx).Nodup ∧ tx.outputs.size = 1 ∧
       (Psbt.totalOut tx + result.feeSats) * 1000 = MoveUtxos.sum chosen) := rfl
+
+/-! ## The invoice `ln-generate-invoice` hands on -/
+
+example : type_of% @GenerateInvoice.verifyInvoice_spec = (∀ (amount : Amount) (metadata : String)
+    (parts : Lightning.Bolt11.Parts), GenerateInvoice.verifyInvoice amount metadata parts = true ↔
+      parts.hrp.amount = some amount ∧
+        parts.description = some (.inr (Sha256.sha256String metadata).bytes)) := rfl
+
+example : type_of% @GenerateInvoice.accepted_verified = (∀ {address : String} {amount : Amount}
+    {comment : Option String} {pay : Lightning.LnurlPayRequest} {response answer : Lean.Json},
+    GenerateInvoice.accepted address amount comment pay response = .ok answer →
+    ∃ reply invoice, Lightning.LnurlPayCallback.fromJson response = .ok reply ∧
+      LightningCli.parseInvoice reply.pr = .ok invoice ∧
+      GenerateInvoice.verifyInvoice amount pay.metadata invoice.toParts = true) := rfl
 
 /-! ## Fiat conversion -/
 

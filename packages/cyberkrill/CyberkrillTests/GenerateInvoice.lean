@@ -26,4 +26,33 @@ def generateInvoiceOrdering : IO Unit := do
     check "LNURL no action before writer" ((← events.get) == ["open"])
   IO.println "LNURL injected writer ordering: 3/3"
 
+/-- What `ln-generate-invoice` accepts as the service's invoice, on the BOLT #11 examples: the
+one for 20 mBTC that commits to the hash of a description, and one that spells its description
+out. No service is involved. -/
+def generateInvoiceVerified : IO Unit := do
+  let rows ← getOk "BOLT rows" ((← load "../lightning/test-data/bolt11.json").getObjValAs? (Array Json) "valid")
+  let invoice := fun name => do
+    let some row := rows.find? (fun row => (row.getObjValAs? String "name").toOption == some name)
+      | throw (IO.userError "assertion failed: BOLT case")
+    text row "invoice"
+  let (hashed, spelled) := (← invoice "L466", ← invoice "L410")
+  let list := "One piece of chocolate cake, one icecream cone, one pickle, one slice of swiss cheese, " ++
+    "one slice of salami, one lollypop, one piece of cherry pie, one sausage, one cupcake, " ++
+    "and one slice of watermelon"
+  let answer := fun (pr : String) (msat : Nat) (metadata : String) =>
+    GenerateInvoice.accepted "user@example.com" ⟨msat⟩ none
+      { callback := "", minSendable := ⟨1⟩, maxSendable := ⟨msat⟩, metadata, tag := "payRequest",
+        commentAllowed := none } (Json.mkObj [("pr", .str pr)])
+  let mismatch := fun (result : Except Error Json) => match result with
+    | .error e => e.message.startsWith "lnurlInvoiceMismatch:"
+    | .ok _ => false
+  check "LNURL invoice for the amount asked and the metadata sent is accepted"
+    ((answer hashed 2000000000 list).isOk)
+  check "LNURL invoice for another amount is refused"
+    (mismatch (answer hashed 1999999999 list) && mismatch (answer hashed 2000000001 list))
+  check "LNURL invoice that commits to other metadata is refused" (mismatch (answer hashed 2000000000 (list ++ ".")))
+  check "LNURL invoice without a description hash is refused"
+    (mismatch (answer spelled 250000000 "1 cup coffee"))
+  IO.println "LNURL invoice checked against the request: 4/4"
+
 end CyberkrillTests

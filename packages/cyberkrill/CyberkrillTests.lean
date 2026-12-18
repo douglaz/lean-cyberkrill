@@ -55,6 +55,7 @@ def main (args : List String) : IO UInt32 := do
       signerMove
       fiatBoundaries
       generateInvoiceOrdering
+      generateInvoiceVerified
       fetchConfigOrdering
       timeoutDefaults
       timeoutPropagation
