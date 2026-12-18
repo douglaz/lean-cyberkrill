@@ -370,11 +370,18 @@ def fundedCommandResult (raw : Json) : Except Error FundedPsbt := do
     (position + 2147483648) % 4294967296 - 2147483648 else -1
   return { psbt := ← string raw "psbt", fee, changePosition := position }
 
-/-- Item-level import failures are returned intact, just as Core reports them. -/
-def Client.importDescriptors (client : Client) (descriptors : Array String) : IO (Except Error (Array Json)) := do
-  let imports := descriptors.map fun descriptor => Json.mkObj [
-    ("desc", .str descriptor), ("timestamp", .str "now"), ("range", toJson #[0, 1000]),
-    ("watchonly", .bool true), ("label", .str "cyberkrill_import")]
+/-- One `importdescriptors` entry. Core refuses a range on a descriptor that has none and a
+label on a descriptor that has a range, so each kind is sent only what Core takes: the first
+1001 addresses of a ranged descriptor, or the label of a single one. -/
+def importRequest (descriptor : String) (ranged : Bool) : Json := Json.mkObj <|
+  [("desc", .str descriptor), ("timestamp", .str "now"), ("watchonly", .bool true)] ++
+    (if ranged then [("range", toJson #[0, 1000])] else [("label", .str "cyberkrill_import")])
+
+/-- Each descriptor comes with whether it is ranged. Item-level import failures are returned
+intact, just as Core reports them. -/
+def Client.importDescriptors (client : Client) (descriptors : Array (String × Bool)) :
+    IO (Except Error (Array Json)) := do
+  let imports := descriptors.map fun (descriptor, ranged) => importRequest descriptor ranged
   return (← client.call "importdescriptors" #[.arr imports]).bind fun raw => shape raw.getArr?
 
 structure ChainInfo where
@@ -417,10 +424,10 @@ def Client.getBlock (client : Client) (hash : String) (verbosity : Option Nat :=
       transactions := ← shape (raw.getObjValAs? (Array String) "tx"), raw }
 
 /-- Import without historical rescan; ignore import failure and continue listing.
-Older funds may be missed. Expansion and deduplication retain first-seen order. -/
+Older funds may be missed. Expansion and deduplication retain first-seen order. Each branch of
+a `<0;1>` descriptor is imported by itself: for the two together Core's `getdescriptorinfo`
+names only the first. -/
 def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO (Except Error (Array Utxo)) := do
-  if let .ok info ← client.getDescriptorInfo descriptor then
-    let _ ← client.importDescriptors #[info.descriptor]
   let descriptors := if (descriptor.splitOn "<0;1>").length > 1 then
     #[descriptor.replace "<0;1>" "0", descriptor.replace "<0;1>" "1"] else #[descriptor]
   let mut result := #[]
@@ -428,6 +435,7 @@ def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO
     let info ← match ← client.getDescriptorInfo desc with
       | .error e => return .error e
       | .ok info => pure info
+    let _ ← client.importDescriptors #[(info.descriptor, info.isRange)]
     let addresses ← match ← client.deriveAddresses info.descriptor (some (0, 99)) with
       | .error _ => pure #[]
       | .ok addresses => pure addresses
