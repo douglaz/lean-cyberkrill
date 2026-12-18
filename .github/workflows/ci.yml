@@ -25,7 +25,7 @@ jobs:
         run: >-
           rc=0; grep -rEn --exclude-dir=.lake '[tuvxyzUVYZ]prv[1-9A-HJ-NP-Za-km-z]{100,}' packages || rc=$?; test "$rc" -eq 1
 
-      - name: nix flake check (warning-free builds, tests, link checks and the proof bar)
+      - name: nix flake check (warning-free builds, tests, link checks, the proof bar and the Local suite)
         run: nix flake check -L
 
       - name: nix build
