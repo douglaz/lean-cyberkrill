@@ -639,3 +639,21 @@ ignored.
 Dual-licensed under MIT or Apache-2.0, at your option: [`LICENSE-MIT`](LICENSE-MIT),
 [`LICENSE-APACHE`](LICENSE-APACHE). Code and vectors copied from other projects keep their own notice
 or provenance file beside them.
+
+### Licence metadata, re-checked for v1
+
+- GitHub detects the repository's licence as `Apache-2.0`, in both the REST `license.spdx_id` and
+  the GraphQL `licenseInfo.spdxId`, from the two root files
+  (`curl -fsS https://api.github.com/repos/douglaz/lean-cyberkrill`).
+- `nix develop -c lake reservoir-config`, run in each of the seven packages, reports
+  `"license": "MIT OR Apache-2.0"` and `licenseFiles` naming the root `LICENSE-MIT` and
+  `LICENSE-APACHE` (through `../../`). Every package also reports `"readmeFile": null`, as none has
+  its own `README.md`, and an empty `homepage`.
+- The docstring of `license` in Lake v4.35.0 (`Lake/Config/PackageConfig.lean`) still says
+  Reservoir "currently only supports single identifier SPDX expressions". Reservoir's indexer
+  ([leanprover/reservoir](https://github.com/leanprover/reservoir) @ `5c4ddb0`,
+  `scripts/utils/repo.py`) still takes a package's licence from GitHub's `licenseInfo.spdxId`, so a
+  listed package would show Apache 2.0. The lakefiles keep the accurate expression (`plan.md` §5).
+- The same indexer finds packages by searching for a `lake-manifest.json` at a repository's root.
+  This repository has none there, so Reservoir cannot discover any of its packages while they
+  live in subdirectories. [`docs/package-split.md`](docs/package-split.md) weighs splitting them out.
