@@ -8,7 +8,8 @@ libsecp256k1 and libcurl.
 
 The port is Equivalent to the Reference, cyberkrill at commit `27cad1faba86260b06665a89f0af5134d23525c2`.
 [`CONTEXT.md`](CONTEXT.md) defines those words, and [`plan.md`](plan.md) holds the scope, the decisions
-and what is left before v1: proofs about the app's own money code and a static binary.
+and what is left before v1: proofs about the app's own money code and the release of the static
+binary.
 
 ## Packages
 
@@ -266,8 +267,91 @@ build keeps to the cores Nix allows it.
   its line, and the executable built with the default `LEAN_CC` must load through musl.
 
 `nix/musl/build-lean-musl.sh`, run from `nix develop .#musl`, is the earlier probe of the same
-build outside the sandbox. The static `cyberkrill` binary built with this toolchain is the next
-step and is not here yet.
+build outside the sandbox.
+
+### The static binary
+
+`nix build .#cyberkrill-static` links `cyberkrill` statically against musl with that toolchain
+(`nix/musl/cyberkrill-static.nix`). The binary needs nothing at run time, no shared library, no
+loader and no Nix store path, so it runs on x86_64 Linux without Nix.
+
+```bash
+nix build -L .#cyberkrill-static
+./result/bin/cyberkrill version
+nix develop -c bash scripts/check-one-openssl.sh --static result/bin/cyberkrill \
+  "$(nix eval --raw .#cyberkrill-static.opensslVersion)"
+nix develop -c bash scripts/check-static-empty-root.sh result/bin/cyberkrill
+```
+
+Like `lean-musl` it is a package and not a check, so `nix flake check` does not build it, and
+neither script runs in a check.
+
+- **How it links.** Lake builds the app with `musl-static-cc` as `LEAN_CC`. With `STATIC_LINK=1`
+  the `secp256k1` and `http-curl` lakefiles name `libsecp256k1.a` and `libcurl.a` in
+  `SECP256K1_LIB_DIR` and `CURL_LIB_DIR` instead of the shared libraries, and `http-curl` adds
+  libcurl's own dependencies, the archives `CURL_STATIC_DEPS` lists in link order. The link line
+  is then the Lean module objects and the three C shims; `-lsecp256k1`; `-lcurl` and its
+  dependencies; and the toolchain's own flags: Lean's libraries, `-lstdc++`, and then
+  `-lgmp -luv -lssl -lcrypto -lm -ldl -pthread`. The compiler adds `libgcc.a`, `libgcc_eh.a` and
+  musl's `libc.a` last. The build prints the whole line.
+- **Exactly one OpenSSL.** libcurl, libssh2 and ngtcp2's OpenSSL backend call OpenSSL, and none
+  of their archives carries a copy. The toolchain's `-lssl -lcrypto` resolve them all to the one
+  static OpenSSL on the search path, nixpkgs' `pkgsStatic.openssl`, which libcurl is built
+  against. The build checks that `pkg-config --static libcurl` points at no other OpenSSL and that
+  `CURL_STATIC_DEPS` lists exactly the libraries pkg-config names besides OpenSSL and libc.
+- **What the build checks.** It links a second time with `-Wl,--trace,--trace`, requires the same
+  bytes, and prints each archive the link took members from. `nuke-refs` blanks the Nix store
+  paths compiled into the libraries as text (OpenSSL's configuration directory, the public suffix
+  list's source path, Lean's header path in assertion messages); none is read by the commands, and
+  Nix refuses the output if it still refers to any store path (`allowedReferences = [ ]`). Then
+  `scripts/check-one-openssl.sh --static` and `cyberkrill version` run on the installed binary.
+- **`scripts/check-one-openssl.sh --static <binary> [<version>]`** passes when `file` reports a
+  statically linked executable, `readelf -lW` shows no `INTERP` or `DYNAMIC` header, `ldd` refuses
+  it as "not a dynamic executable", `nm --defined-only` finds OpenSSL's symbols with
+  `OpenSSL_version`, `SSL_CTX_new`, `SSL_new`, `EVP_DigestInit_ex` and `CRYPTO_malloc` each defined
+  exactly once, and every `OpenSSL X.Y.Z` string in the file names the same version, the given one
+  when there is one. Without `--static` the script is the dynamic check that
+  `scripts/check-link-spike.sh` runs.
+- **`scripts/check-static-empty-root.sh <binary>`** runs the binary in an empty root directory,
+  under `unshare -rnm` and `chroot`, with no `/nix`, `/lib` or `/usr`. The root holds the binary, a
+  throwaway test CA certificate, two input files, and `/dev/urandom` bound from the host, which
+  the Lean runtime opens when it starts. Every run has an empty environment apart from the
+  variable it names. It runs `version`, `convert-amount`, `ln-decode-invoice`,
+  `ln-encode-invoice` (with the BOLT #11 example key, decoded again), `fm-encode-invite`,
+  `fm-decode-invite`, `onchain-decode-psbt` and `generate-mnemonic`, whose words it never prints,
+  only the exit status and the word count. Then `fm-fetch-config` reads an invite whose guardian
+  is `wss://127.0.0.1:8443/` from a TLS endpoint in the same network namespace, which has only
+  the loopback interface: with `SSL_CERT_FILE` naming the test CA; with `SSL_CERT_FILE` and
+  `NIX_SSL_CERT_FILE` unset and the test CA at `/etc/ssl/certs/ca-certificates.crt`; with no CA,
+  which must fail before any request; and with a CA that did not sign the endpoint, which must
+  fail. The endpoint serves one configuration written in the script and stands for no service.
+  The script prints each command, its exit status, its output and the root's file listing.
+- **Differences from the default build.** The static libcurl has no GSS-API (Kerberos)
+  support, which the default build's libcurl has. No command uses it.
+
+The link takes members from these archives, all built by the pinned nixpkgs (musl, static) or,
+for Lean's, by `lean-musl`. The third-party notices derive from this list.
+
+| Archives | From |
+|---|---|
+| `libInit.a`, `libStd.a`, `libLean.a`, `libleancpp.a`, `libleanrt.a` | Lean 4.35.0 |
+| `libgmp.a` | GMP 6.3.0 |
+| `libuv.a` | libuv 1.52.1 |
+| `libssl.a`, `libcrypto.a` | OpenSSL 3.5.8 |
+| `libsecp256k1.a` | libsecp256k1 0.8.0 |
+| `libcurl.a` | curl 8.22.0 |
+| `libnghttp2.a` | nghttp2 1.70.0 |
+| `libnghttp3.a` | nghttp3 1.17.0 |
+| `libngtcp2.a`, `libngtcp2_crypto_ossl.a` | ngtcp2 1.23.0 |
+| `libssh2.a` | libssh2 1.11.1 |
+| `libpsl.a` | libpsl 0.21.5, with the public suffix list built in |
+| `libidn2.a` | libidn2 2.3.8 |
+| `libunistring.a` | libunistring 1.4.2 |
+| `libzstd.a` | zstd 1.5.7 |
+| `libbrotlidec.a`, `libbrotlicommon.a` | brotli 1.2.0 |
+| `libz.a` | zlib 1.3.2 |
+| `libc.a` | musl 1.2.6 |
+| `libstdc++.a`, `libgcc.a`, `libgcc_eh.a` | GCC 16.2.0 |
 
 ## How behaviour is checked
 
