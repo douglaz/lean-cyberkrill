@@ -118,14 +118,10 @@ def dcaFigures : IO Unit := do
     branches "wpkh(key/<0;1>/*)#checksum" == #["wpkh(key/0/*)", "wpkh(key/1/*)"] &&
     branches "wpkh(key/<0;1>/*)" == #["wpkh(key/0/*)", "wpkh(key/1/*)"] &&
     branches "wpkh(key/0/*)#checksum" == #["wpkh(key/0/*)#checksum"] &&
-    checksumFirst "wpkh(key/<0;1>/*)#checksum" && !checksumFirst "wpkh(key/<0;1>/*)" &&
-    !checksumFirst "wpkh(key/0/*)#checksum" &&
     branches "wsh(sortedmulti(2,keyA/<0;1>/*,keyB/<0;1>/*))#checksum" ==
       #["wsh(sortedmulti(2,keyA/0/*,keyB/0/*))", "wsh(sortedmulti(2,keyA/1/*,keyB/1/*))"] &&
-    checksumFirst "wsh(sortedmulti(2,keyA/<0;1>/*,keyB/<0;1>/*))#checksum" &&
     branches "wsh(sortedmulti(2,keyA/<0;1>/*,keyB/<2;3>/*))#checksum" ==
-      #["wsh(sortedmulti(2,keyA/<0;1>/*,keyB/<2;3>/*))#checksum"] &&
-    !checksumFirst "wsh(sortedmulti(2,keyA/<0;1>/*,keyB/<2;3>/*))#checksum")
+      #["wsh(sortedmulti(2,keyA/<0;1>/*,keyB/<2;3>/*))#checksum"])
   check "currency codes" (["usd", "EUR", "brl", "x", "abcdefgh12345678"].all currencyValid &&
     !["", "../x", "us d", "us/d", "usd\n", "abcdefgh123456789", "üsd", "us.d"].any currencyValid)
   let directory := fun rpc home => (cookieDirectory rpc home).toOption

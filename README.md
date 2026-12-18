@@ -70,19 +70,23 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
 
 - Bitcoin Core finds the coins: `getblockchaininfo`, then `scantxoutset` (indexes 0 to 200 of a
   descriptor with `*`), then `getrawtransaction` and `getblock` for each coin, which needs
-  `txindex=1`. When `<0;1>` is the descriptor's only multipath selector, both branches are scanned separately
-  (checking any `#checksum` with Core first); descriptors with other multipath selectors are
-  passed to Core intact.
+  `txindex=1`. When `<0;1>` is the descriptor's only multipath selector, Core validates the original
+  descriptor and each branch is scanned separately. The report retries the scans up to twice if
+  their chain tips differ. Descriptors with other multipath selectors are passed to Core intact.
 - With none of `--bitcoin-dir`, `--rpc-user` and `--rpc-password`, the cookie is read from
   `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. `--rpc-url` defaults
   to `http://127.0.0.1:8332`.
 - One price for each day comes from CoinGecko's history
   (`https://api.coingecko.com/api/v3/coins/bitcoin/history?date=DD-MM-YYYY`), in `--currency`
   (default `usd`). Lookups are 300 ms apart and follow at most ten redirects.
-- `--cache-dir` keeps each price in `btc_<currency>_<YYYY-MM-DD>.json` and reads it from there the
-  next time. A file that is there but holds no price stops the report (`dcaCache`).
+- `--cache-dir` keeps each price in `btc_<currency>_<YYYY-MM-DD>.json` with a lowercase currency
+  in the filename. An unreadable file, a missing price, or a mismatched date or currency stops
+  the report (`dcaCache`).
 - Today's price is required (`dcaCurrentPrice`). A coin whose day has no price keeps `null` for
   `price_at_purchase` and `cost_basis`, with a warning on stderr, and the report still succeeds.
+  CoinGecko's unauthenticated history can refuse dates more than a year old. A matching cache
+  entry supplies the price for such a day. Coins with unknown costs still contribute their full
+  current value to unrealized profit, so missing prices can overstate the gain.
 - `-o` writes the file only once the whole report exists; a failed report leaves none.
 
 ### Time limits
@@ -98,9 +102,10 @@ cyberkrill onchain-list-utxos --addresses bc1q… --bitcoin-dir ~/.bitcoin --tim
 ```
 
 - `--connect-timeout <DURATION>` limits connecting, for each request.
-- `--timeout <DURATION>` limits each whole request: each price feed, each redirect hop of an invoice
-  or guardian request, each Bitcoin Core call. For a price lookup of `onchain-dca-report` it is one
-  limit for the lookup with all its redirects.
+- `--timeout <DURATION>` limits each whole request. LNURL discovery, callback and each redirect hop
+  receive their own budget, as do each guardian's GET, POST fallbacks and redirect hops. Each price
+  feed and Bitcoin Core call also receives its own budget. Each `onchain-dca-report` price lookup
+  shares one budget across its redirects.
 - A duration is whole milliseconds (`500ms`), whole seconds (`10s`) or a bare number of seconds
   (`10`), from `1ms` to `3600s`. Anything else, zero included, is refused with `invalidTimeout`
   before any request is made, so the HTTP client is never told "no limit". A flag given twice is
@@ -343,8 +348,9 @@ reason is one of these.
   leaves every other character as it is. Rust also escapes some non-ASCII characters, by a Unicode
   table the port does not carry, so a directory name with such a character prints differently.
   With `--rpc-user` and `--rpc-password` the field is `BitcoinCore { rpc_credentials }`.
-- When `<0;1>` is the only multipath selector, its checksum is checked by Core and then left off each branch (mixed multipath descriptors are sent to Core intact). The
-  Reference keeps it on both branches, where it no longer matches, so Core refuses the scan.
+- When `<0;1>` is the only multipath selector, Core validates the original descriptor and its
+  checksum if present. The port omits that checksum when scanning each branch. The Reference
+  keeps it on both branches, where it no longer matches, so Core refuses the scan.
 - Prices and figures are exact decimals; a quotient that repeats is printed to 24 places. The
   Reference computes in binary64.
 - A price lookup sends `User-Agent: cyberkrill/0.1.0`. CoinGecko answers a request without one

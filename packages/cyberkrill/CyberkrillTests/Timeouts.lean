@@ -4,6 +4,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import CyberkrillTests.Support
 import HttpCurlTestSupport
+import Std.Async.System
 
 /-! The time limits of every command that makes a request: what each request is given when the
 flags are left out and when they are set, that a bad limit is refused before any request, and
@@ -56,11 +57,12 @@ private def recording (seen : Seen) : Services :=
       now := pure 0
       today := pure "2024-01-02" } }
 
-/-- An invite naming one guardian, written here. -/
-private def inviteFor (url : String) : IO String :=
+/-- An invite naming guardians in the order they should be tried. -/
+private def inviteFor (url : String) (others : List String := []) : IO String :=
   getOk "invite for a guardian URL" (InviteCli.encode (Json.mkObj [
     ("federation_id", .str (String.ofList (List.replicate 64 '0'))),
-    ("guardians", .arr #[Json.mkObj [("peer_id", toJson (0 : Nat)), ("url", .str url)]]),
+    ("guardians", .arr ((url :: others).zipIdx.map fun (guardian, id) =>
+      Json.mkObj [("peer_id", toJson id), ("url", .str guardian)]).toArray),
     ("api_secret", .null)]).compress false)
 
 private def failedWith {α : Type} (start : String) : Except Error α → Bool
@@ -72,6 +74,24 @@ private def noPrice : Except Error (Option Rat) → Bool
   | _ => false
 
 private def invalidTimeout : String := TimeoutFlags.invalid.message ++ "\n"
+
+/-- The parsed payment parameters go directly to the callback step. The HTTPS endpoint only
+delays and echoes the request, and its test certificate is used inside the supervised child. -/
+private def callbackTransfers : IO Unit := withEndpoint true fun endpoint => do
+  Std.Async.System.setEnvVar "SSL_CERT_FILE" endpoint.caCert.toString
+  let seen ← IO.mkRef #[]
+  let request := fun (req : HttpCurl.Request) => do
+    seen.modify (·.push (req.connectTimeoutMs, req.totalTimeoutMs))
+    HttpCurl.request req
+  let callback := fun (delay : String) (timeouts : TimeoutConfig) =>
+    let pay : Lightning.LnurlPayRequest :=
+      ⟨endpoint.url ++ delay, ⟨10000⟩, ⟨1000⟩, "", "payRequest", none⟩
+    GenerateInvoice.fetchCallback "user@lnurl.invalid" ⟨5000⟩ none pay request timeouts
+  let result ← callback "/delay-50" { connectMs := some 2000, totalMs := some 5000 }
+  check "LNURL callback below its limit" (failedWith "malformedResponse: JSON" result)
+  let result ← callback "/delay-1500" { connectMs := some 2000, totalMs := some 300 }
+  check "LNURL callback above its limit" (failedWith "lnurlTransport: HttpCurl.Error.timeout" result)
+  check "LNURL callback keeps both limits" ((← seen.get) == #[(2000, 5000), (2000, 300)])
 
 /-- Left out, a limit is the command's default; set, it is the value. The durations themselves
 are checked by the kernel beside `parseTimeoutMs_spec`. -/
@@ -226,6 +246,32 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
   let (status, _, err, _) ← timed productionServices (["fm-fetch-config", slowInvite] ++ short)
   check s!"guardian above its limit: {err}"
     (status == 1 && err.startsWith "fmAllGuardiansFailed: fmTimeout")
+  -- A fast error status goes through redirects and both POST fallbacks. The next guardian's
+  -- GET and POST each time out, with the same two limits.
+  let attempts ← IO.mkRef #[]
+  let observed := { productionServices with configRequest := fun req => do
+    let res ← HttpCurl.requestDetailed req
+    let timedOut := match res with
+      | .error (.timeout _ _) => true
+      | _ => false
+    attempts.modify (·.push (req.method, req.url,
+      req.connectTimeoutMs, req.totalTimeoutMs, timedOut))
+    return res }
+  let first := "/redirect-1/status-404"
+  let final := "/redirect-0/status-404"
+  let second := "/delay-1500"
+  let invite ← inviteFor ("ws://" ++ authority ++ first) ["ws://" ++ authority ++ second]
+  let (status, _, err, _) ← timed observed
+    ["fm-fetch-config", invite, "--connect-timeout", "2s", "--timeout", "300ms"]
+  let expected : Array (HttpCurl.Method × String × Bool) := #[
+    (.get, first ++ "/config", false), (.get, final ++ "/config", false),
+    (.post, first ++ "/config", false), (.get, final ++ "/config", false),
+    (.post, first, false), (.get, final, false),
+    (.get, second ++ "/config", true), (.post, second ++ "/config", true)]
+  check s!"guardian fallback keeps both limits: {err}" (status == 1 &&
+    err.startsWith "fmAllGuardiansFailed: fmTimeout" && (← attempts.get) ==
+      expected.map (fun (method, path, timedOut) =>
+        (method, endpoint.url ++ path, 2000, 300, timedOut)))
   -- The price history: an answer that is not a success is a missing price, in time or not at all.
   let history := fun (path : String) (timeouts : TimeoutConfig) => do
     let started ← IO.monoMsNow
@@ -243,6 +289,7 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
   let (result, elapsed) ← history "/redirect-2/delay-200/status-404" { totalMs := some 500 }
   check "history redirects above the lookup's limit"
     (failedWith "dcaHistoryTimeout:" result && elapsed < 1400)
-  IO.println "transfers below and above their limits: 14/14"
+  callbackTransfers
+  IO.println "transfers below and above their limits: 18/18"
 
 end CyberkrillTests

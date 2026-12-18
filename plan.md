@@ -71,8 +71,10 @@ Words such as Reference, Equivalent, Proof, Published vector, Local suite and Li
   milliseconds (`500ms`), whole seconds (`10s`) or a bare number of seconds, from 1 ms to one hour. Zero and
   every other value are refused before any request. A flag left out keeps the command's default:
   - price feeds: no connect limit of their own, 8 s for each feed;
-  - `ln-generate-invoice`: 1 s to connect, 2 s for each hop;
-  - `fm-fetch-config`: 10 s to connect, 60 s for each request;
+  - `ln-generate-invoice`: 1 s to connect and 2 s per request, including discovery, callback and
+    each redirect hop;
+  - `fm-fetch-config`: 10 s to connect and 60 s per request, including each guardian's GET, POST
+    fallbacks and redirect hops;
   - Bitcoin Core RPC: the HTTP client's 5 s to connect, 30 s for each call;
   - a price lookup of `onchain-dca-report`: no connect limit of its own, 30 s for the lookup with its
     redirects.

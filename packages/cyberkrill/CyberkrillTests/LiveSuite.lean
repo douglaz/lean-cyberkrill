@@ -45,7 +45,8 @@ def priceFeeds (ctx : Context) : IO Unit := do
 /-- `ln-generate-invoice`: an LNURL-pay service issues an invoice for 1000 satoshis, which
 `ln-decode-invoice` then reads. The invoice is never paid. -/
 def lnurlPay (ctx : Context) (address : String) : IO Unit := do
-  let r ← ctx.cyberkrill #["ln-generate-invoice", address, "1000sats"]
+  let r ← ctx.cyberkrill #["ln-generate-invoice", address, "1000sats",
+    "--connect-timeout", "3s", "--timeout", "10s"]
   ctx.expect s!"ln-generate-invoice {address}: exit 0" (r.exitCode == 0 && r.stderr.isEmpty) r.describe
   let value ← json "ln-generate-invoice" r.stdout
   let invoice ← str value "invoice"
