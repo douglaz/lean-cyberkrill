@@ -21,10 +21,19 @@ import CyberkrillTests.DcaReport
 
 open CyberkrillTests
 
+private def supervisedTimeoutTransfers : IO Unit := do
+  let child ← IO.Process.output {
+    cmd := "timeout", args := #["--kill-after=2s", "30s", (← IO.appPath).toString,
+      "--timeout-transfers"] }
+  IO.print child.stdout
+  IO.eprint child.stderr
+  check s!"deadline transfers exited with {child.exitCode} (30s outer limit)" (child.exitCode == 0)
+
 def main (args : List String) : IO UInt32 := do
   try
     match args with
     | ["--private-output", path] => return ← privateOutputChild path
+    | ["--timeout-transfers"] => timeoutTransfers
     | [] =>
       helpers
       capabilities
@@ -45,7 +54,7 @@ def main (args : List String) : IO UInt32 := do
       fetchConfigOrdering
       timeoutDefaults
       timeoutPropagation
-      timeoutTransfers
+      supervisedTimeoutTransfers
       dcaFigures
       dcaCache
       dcaLookups

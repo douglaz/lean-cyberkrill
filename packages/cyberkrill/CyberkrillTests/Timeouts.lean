@@ -4,6 +4,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import CyberkrillTests.Support
 import HttpCurlTestSupport
+import Std.Async.System
 
 /-! The time limits of every command that makes a request: what each request is given when the
 flags are left out and when they are set, that a bad limit is refused before any request, and
@@ -73,6 +74,24 @@ private def noPrice : Except Error (Option Rat) → Bool
   | _ => false
 
 private def invalidTimeout : String := TimeoutFlags.invalid.message ++ "\n"
+
+/-- The parsed payment parameters go directly to the callback step. The HTTPS endpoint only
+delays and echoes the request, and its test certificate is used inside the supervised child. -/
+private def callbackTransfers : IO Unit := withEndpoint true fun endpoint => do
+  Std.Async.System.setEnvVar "SSL_CERT_FILE" endpoint.caCert.toString
+  let seen ← IO.mkRef #[]
+  let request := fun (req : HttpCurl.Request) => do
+    seen.modify (·.push (req.connectTimeoutMs, req.totalTimeoutMs))
+    HttpCurl.request req
+  let callback := fun (delay : String) (timeouts : TimeoutConfig) =>
+    let pay : Lightning.LnurlPayRequest :=
+      ⟨endpoint.url ++ delay, ⟨10000⟩, ⟨1000⟩, "", "payRequest", none⟩
+    GenerateInvoice.fetchCallback "user@lnurl.invalid" ⟨5000⟩ none pay request timeouts
+  let result ← callback "/delay-50" { connectMs := some 2000, totalMs := some 5000 }
+  check "LNURL callback below its limit" (failedWith "malformedResponse: JSON" result)
+  let result ← callback "/delay-1500" { connectMs := some 2000, totalMs := some 300 }
+  check "LNURL callback above its limit" (failedWith "lnurlTransport: HttpCurl.Error.timeout" result)
+  check "LNURL callback keeps both limits" ((← seen.get) == #[(2000, 5000), (2000, 300)])
 
 /-- Left out, a limit is the command's default; set, it is the value. The durations themselves
 are checked by the kernel beside `parseTimeoutMs_spec`. -/
@@ -218,14 +237,6 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
     (["ln-generate-invoice", s!"delay-1500@{authority}", "5sats"] ++ short)
   check s!"LNURL above its limit: {err}"
     (status == 1 && err.startsWith "lnurlTransport: HttpCurl.Error.timeout")
-  -- Hand the callback step its parsed input directly. Only the transport endpoint is used.
-  let callback := fun (url : String) (timeouts : TimeoutConfig) => do
-    let pay : Lightning.LnurlPayRequest := ⟨url, ⟨10000⟩, ⟨1000⟩, "", "payRequest", none⟩
-    GenerateInvoice.fetchCallback "user@lnurl.invalid" ⟨5000⟩ none pay HttpCurl.request timeouts
-  let result ← callback quick { connectMs := some 2000, totalMs := some 5000 }
-  check "LNURL callback below its limit" (failedWith "malformedResponse: JSON" result)
-  let result ← callback slow { connectMs := some 2000, totalMs := some 300 }
-  check "LNURL callback above its limit" (failedWith "lnurlTransport: HttpCurl.Error.timeout" result)
   -- A guardian: asked for its configuration three ways, each under the limit of its own.
   let quickInvite ← inviteFor ("ws://" ++ authority ++ "/delay-50")
   let slowInvite ← inviteFor ("ws://" ++ authority ++ "/delay-1500")
@@ -273,6 +284,7 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
   let (result, elapsed) ← history "/redirect-2/delay-200/status-404" { totalMs := some 500 }
   check "history redirects above the lookup's limit"
     (failedWith "dcaHistoryTimeout:" result && elapsed < 1400)
+  callbackTransfers
   IO.println "transfers below and above their limits: 17/17"
 
 end CyberkrillTests
