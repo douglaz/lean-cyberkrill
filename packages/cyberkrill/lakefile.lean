@@ -39,6 +39,13 @@ lean_exe linkspike where
 lean_lib CyberkrillTestSupport where
   globs := #[.submodules `CyberkrillTests]
 
+/-- The Local suite: needs `bitcoind` and `bitcoin-cli` on `PATH`. `lake test` builds it and
+never runs it. Not a default target: `lake check` loads every default root at once, and each
+executable root defines `main`. -/
+lean_exe «cyberkrill-local-suite» where
+  root := `CyberkrillTests.LocalSuite
+
 @[test_driver]
 lean_exe CyberkrillTests where
   extraDepTargets := #[`cyberkrill]
+  needs := #[`@/«cyberkrill-local-suite»:exe]
