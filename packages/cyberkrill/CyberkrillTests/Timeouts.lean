@@ -73,18 +73,9 @@ private def noPrice : Except Error (Option Rat) → Bool
 
 private def invalidTimeout : String := TimeoutFlags.invalid.message ++ "\n"
 
-def timeoutParsing : IO Unit := do
-  let accepted := [("500ms", 500), ("10s", 10000), ("10", 10000), ("1ms", 1), ("1", 1000),
-    ("3600", 3600000), ("3600s", 3600000), ("3600000ms", 3600000), ("0500ms", 500)]
-  for (text, ms) in accepted do
-    check s!"duration {text}" ((TimeoutFlags.parseTimeoutMs text).toOption == some ms)
-  let refused := ["", "0", "0s", "0ms", "-1", "+1", "1.5", "1.5s", "1e3", "s", "ms", "10 s", " 10",
-    "10S", "10MS", "10m", "10h", "3601", "3601s", "3600001ms", "4294967296ms",
-    "18446744073709551616", "99999999999999999999999999s", "inf", "١٠"]
-  for text in refused do
-    check s!"refused duration {text}" (failedWith "invalidTimeout:" (TimeoutFlags.parseTimeoutMs text))
-  counted "durations accepted and refused" (accepted.length + refused.length) 34
-  -- Left out, a limit is the command's default; set, it is the value, and never zero.
+/-- Left out, a limit is the command's default; set, it is the value. The durations themselves
+are checked by the kernel beside `parseTimeoutMs_spec`. -/
+def timeoutDefaults : IO Unit := do
   let none : TimeoutConfig := {}
   let both : TimeoutConfig := { connectMs := some 1, totalMs := some 3600000 }
   check "limits left out and set" (none.connect 5000 == 5000 && none.total 0 == 0 &&

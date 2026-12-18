@@ -43,7 +43,7 @@ def main (args : List String) : IO UInt32 := do
       fiatBoundaries
       generateInvoiceOrdering
       fetchConfigOrdering
-      timeoutParsing
+      timeoutDefaults
       timeoutPropagation
       timeoutTransfers
       dcaFigures
