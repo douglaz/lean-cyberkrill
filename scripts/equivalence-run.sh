@@ -30,6 +30,7 @@ set -euo pipefail
 export LC_ALL=C
 
 usage_error() { echo "usage error: $*" >&2; exit 2; }
+setup_error() { echo "setup error: $*" >&2; exit 2; }
 reference_commit=27cad1faba86260b06665a89f0af5134d23525c2
 
 (( $# <= 2 )) || usage_error "equivalence-run.sh [<lean-binary> [<rust-binary>]]"
@@ -40,10 +41,12 @@ script_dir=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(cd "$script_dir/.." && pwd -P)
 
 if (( $# >= 1 )); then lean=$1; else
-    lean=$(cd "$repo" && nix build --no-link --print-out-paths .#default)/bin/cyberkrill
+    lean_out=$(cd "$repo" && nix build --no-link --print-out-paths .#default) || setup_error "failed to build .#default"
+    lean=$lean_out/bin/cyberkrill
 fi
 if (( $# == 2 )); then rust=$2; else
-    rust=$(nix build --no-link --print-out-paths "github:douglaz/cyberkrill/$reference_commit")/bin/cyberkrill
+    rust_out=$(nix build --no-link --print-out-paths "github:douglaz/cyberkrill/$reference_commit") || setup_error "failed to build Reference $reference_commit"
+    rust=$rust_out/bin/cyberkrill
 fi
 [[ -x $lean ]] || usage_error "not an executable: $lean"
 [[ -x $rust ]] || usage_error "not an executable: $rust"
@@ -55,7 +58,7 @@ for f in packages/lightning/test-data/bolt11.json packages/fedimint-invite/test-
     [[ -f $repo/$f ]] || usage_error "missing vector file: $f"
 done
 
-work=$(mktemp -d)
+work=$(mktemp -d) || setup_error "failed to create temporary directory"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/home" 
 cp "$repo/packages/lightning/test-data/bolt11.json" "$work/bolt11.json"
@@ -315,13 +318,19 @@ for verdict, command, case, lc, rc, why in rows:
 counts = {k: sum(1 for r in rows if r[0] == k) for k in ["EQUAL", "DOCUMENTED_DIFF", "MISMATCH"]}
 print(f"\nrows: {len(rows)}  EQUAL: {counts['EQUAL']}  DOCUMENTED_DIFF: {counts['DOCUMENTED_DIFF']}  "
       f"MISMATCH: {counts['MISMATCH']}")
-sys.exit(1 if counts["MISMATCH"] else 0)
+rc_final = 1 if counts["MISMATCH"] else 0
+with open(os.path.join(work, "verdict-status"), "w") as f:
+    f.write(f"{rc_final}\n")
+sys.exit(rc_final)
 PY
 
 echo "lean: $lean"
 echo "reference: $rust"
 set +e
-unshare -rn sh -c 'ip link set lo up && HOME="$1/home" exec python3 -I "$1/compare.py" "$1"' _ "$work"
+unshare -rn sh -c 'ip link set lo up || exit 2; HOME="$1/home" exec python3 -I "$1/compare.py" "$1"' _ "$work"
 status=$?
 set -e
+if [[ ! -f "$work/verdict-status" ]] || [[ "$status" != 0 && "$status" != 1 ]]; then
+    setup_error "offline runner failed before producing a verdict (status $status)"
+fi
 exit "$status"

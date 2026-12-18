@@ -31,8 +31,11 @@ below. [README.md](../README.md#differences-from-the-reference) gives the reason
   Trezor, Jade) is absent.
 - **The MCP server** (`mcp-server`) is absent.
 - **Electrum, Esplora and the BDK routes**: `--electrum` and `--esplora` on `onchain-dca-report`,
-  and `--descriptor` together with `--bitcoin-dir`, are refused with `unsupportedBackend`. The
-  three commands that create PSBTs refuse `--wallet-file` for the same reason. The five on-chain commands that talk to a node (`onchain-list-utxos`,
+  and `--descriptor` together with `--bitcoin-dir` on `onchain-list-utxos`,
+  `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`, are refused with
+  `unsupportedBackend` (`onchain-dca-report` requires `--descriptor` and accepts `--bitcoin-dir`
+  for cookie authentication). The three commands that create PSBTs refuse `--wallet-file` with
+  `unsupportedWalletFile`. The five on-chain commands that talk to a node (`onchain-list-utxos`,
   `onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos`, and
   `onchain-dca-report`) use Bitcoin Core over RPC; `onchain-decode-psbt` runs offline.
 
@@ -45,7 +48,8 @@ below. [README.md](../README.md#differences-from-the-reference) gives the reason
 - Error messages are worded differently and start with a name such as `feeUnitRequired:`. A failed
   command exits 1, usage errors included; the Reference exits 2 on a usage error. Test for success
   or failure, not for a particular message or non-zero status.
-- A flag given twice is refused.
+- A flag given twice is refused, except `--inputs` on `onchain-create-psbt`,
+  `onchain-create-funded-psbt` and `onchain-move-utxos`, which may be repeated.
 
 ### Amounts and fees
 

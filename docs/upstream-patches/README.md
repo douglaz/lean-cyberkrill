@@ -8,6 +8,7 @@ MIT, the licence of the files they change.
 
 ```bash
 REPO_ROOT=$PWD
+TMP_ROOT=$(mktemp -d)
 git clone https://github.com/febyeji/lean-miniscript "$TMP_ROOT/lean-miniscript"
 git -C "$TMP_ROOT/lean-miniscript" checkout cb9bc5f2f80987ad18b696a9c660f90f4bc1b6bd
 git -C "$TMP_ROOT/lean-miniscript" apply --check "$REPO_ROOT"/docs/upstream-patches/lean-miniscript-000*.patch
