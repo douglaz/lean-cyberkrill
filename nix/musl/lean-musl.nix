@@ -221,6 +221,7 @@ pkgs.runCommand "lean4-musl-${version}"
 
     # A hello program and static archive, built through the musl wrappers.
     export HOME=$TMPDIR
+    export LEAN_NUM_THREADS=$NIX_BUILD_CORES
     mkdir hello
     cd hello
     echo 'def greeting : String := "hello from lean-musl"' > Hello.lean
