@@ -289,6 +289,28 @@ def requestedValue (raw : Json) (index : Nat) : Except Error Amount := do
   let value ← (output.getObjVal? "value").mapError (fun _ => invalid)
   rpcInputAmount value
 
+/-- One input's Core RPC reply: either `gettxout` (carrying `"value"`) or a fallback
+`getrawtransaction` (carrying `vout[index].value`). -/
+inductive InputReply where
+  | txout (unspent : Json)
+  | rawTx (raw : Json) (vout : Nat)
+
+/-- Decode one input's Core RPC reply and add its whole-satoshi value to `total`, refusing
+fractional satoshis individually before they can enter a sum. -/
+def addInputReply (total : Nat) (reply : InputReply) : Except Error Nat := do
+  let amount ← match reply with
+    | .txout unspent =>
+      let value ← (unspent.getObjVal? "value").mapError
+        (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
+      rpcInputAmount value
+    | .rawTx raw vout => requestedValue raw vout
+  return total + amount.msat / 1000
+
+/-- Decode and sum Core input-value replies in whole satoshis, refusing fractional satoshis
+on any single reply before summing. -/
+def sumInputReplies (replies : List InputReply) : Except Error Nat :=
+  replies.foldlM addInputReply 0
+
 /-- What the node says the inputs are worth together, in whole satoshis: each from the unspent
 set, the mempool included, or else from the transaction that made it, which a spent output needs
 and only a node that indexes transactions can give. -/
@@ -298,15 +320,15 @@ def inputTotal (client : CoreRpc.Client) (inputs : Array CoreRpc.Input) : IO (Ex
     let unspent ← match ← rpc (client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true]) with
       | .error e => return .error e
       | .ok unspent => pure unspent
-    let value ← match unspent.getObjVal? "value" with
-      | .ok value => pure (rpcInputAmount value)
+    let reply ← match unspent.getObjVal? "value" with
+      | .ok _ => pure (.txout unspent)
       | .error _ =>
         match ← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true]) with
         | .error e => return .error e
-        | .ok raw => pure (requestedValue raw input.vout)
-    match value with
+        | .ok raw => pure (.rawTx raw input.vout)
+    match addInputReply total reply with
     | .error e => return .error e
-    | .ok value => total := total + value.msat / 1000
+    | .ok next => total := next
   return .ok total
 
 /-- Expand, probe and submit using one supplied client, including its limits. Nothing is handed

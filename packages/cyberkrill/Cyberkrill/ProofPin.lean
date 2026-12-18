@@ -76,6 +76,7 @@ example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.I
     ∃ tx fields chosen rest, PsbtCli.inspect psbt = .ok (tx, fields) ∧ result.psbt = psbt ∧
       tx.locktime = 0 ∧ (∀ input ∈ tx.inputs.toList, input.sequence = 0xffffffff) ∧
       chosen.Sublist (MoveUtxos.order values maximum) ∧ (chosen ++ rest).Perm values.toList ∧
+      (∀ entry ∈ chosen, entry.2.msat % 1000 = 0) ∧
       chosen.map (fun entry => PsbtCommands.outpoint entry.1) = (Psbt.outpoints tx).map some ∧
       (Psbt.outpoints tx).Nodup ∧ tx.outputs.size = 1 ∧
       (Psbt.totalOut tx + result.feeSats) * 1000 = MoveUtxos.sum chosen) := rfl
