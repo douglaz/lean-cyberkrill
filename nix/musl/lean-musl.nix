@@ -172,7 +172,8 @@ pkgs.runCommand "lean4-musl-${version}"
     done
     rm $out/bin/lake $out/bin/leanc
 
-    # Lake looks for `bin/llvm-ar` in the toolchain before `ar` on PATH.
+    # Lake resolves its sysroot through the unwrapped binary, so pass LEAN_AR explicitly
+    # (defaulting to $out/bin/llvm-ar, which points to musl binutils ar) alongside LEAN_CC.
     ln -s ${cc}/bin/ar $out/bin/llvm-ar
 
     cat > $out/bin/musl-cc <<EOF
@@ -192,7 +193,7 @@ pkgs.runCommand "lean4-musl-${version}"
     for program in lake leanc; do
       cat > $out/bin/$program <<EOF
     #!${p.runtimeShell}
-    LEAN_CC="\''${LEAN_CC:-$out/bin/musl-cc}" exec ${unwrapped}/bin/$program "\$@"
+    LEAN_CC="\''${LEAN_CC:-$out/bin/musl-cc}" LEAN_AR="\''${LEAN_AR:-$out/bin/llvm-ar}" exec ${unwrapped}/bin/$program "\$@"
     EOF
     done
     chmod +x $out/bin/musl-cc $out/bin/musl-static-cc $out/bin/lake $out/bin/leanc
@@ -218,30 +219,51 @@ pkgs.runCommand "lean4-musl-${version}"
       fi
     done
 
-    # A hello program, built three ways.
+    # A hello program and static archive, built through the musl wrappers.
     export HOME=$TMPDIR
     mkdir hello
     cd hello
-    echo 'def main : IO Unit := IO.println "hello from lean-musl"' > Main.lean
-    printf 'name = "hello"\n\n[[lean_exe]]\nname = "hello"\nroot = "Main"\n' > lakefile.toml
+    echo 'def greeting : String := "hello from lean-musl"' > Hello.lean
+    printf 'import Hello\ndef main : IO Unit := IO.println greeting\n' > Main.lean
+    printf 'name = "hello"\n\n[[lean_lib]]\nname = "Hello"\n\n[[lean_exe]]\nname = "hello"\nroot = "Main"\n' > lakefile.toml
     runs() {
-      [ "$("$1")" = "hello from lean-musl" ] || { echo "$1 printed the wrong text" >&2; exit 1; }
+      local out
+      out=$("$1") || { echo "$1 failed" >&2; exit 1; }
+      [ "$out" = "hello from lean-musl" ] || { echo "$1 printed the wrong text" >&2; exit 1; }
     }
     static() {
-      file "$1" | grep -q 'statically linked' || { file "$1" >&2; exit 1; }
-      if readelf -lW "$1" | grep -Eq 'INTERP|DYNAMIC'; then
+      local file_out headers
+      file_out=$(file "$1") || { echo "file failed on $1" >&2; exit 1; }
+      printf '%s\n' "$file_out" | grep -q 'statically linked' || { printf '%s\n' "$file_out" >&2; exit 1; }
+      headers=$(readelf -lW "$1") || { echo "readelf failed on $1" >&2; exit 1; }
+      if printf '%s\n' "$headers" | grep -Eq 'INTERP|DYNAMIC'; then
         echo "$1 has a dynamic section or an interpreter" >&2; exit 1
       fi
       runs "$1"
     }
 
+    # 0. Wrapped lake points LEAN_AR at bin/llvm-ar and archives a static library with no ar on PATH.
+    lake_ar=$($out/bin/lake env printenv LEAN_AR) || { echo "lake env printenv LEAN_AR failed" >&2; exit 1; }
+    [ "$lake_ar" = "$out/bin/llvm-ar" ] || { echo "unexpected LEAN_AR: $lake_ar" >&2; exit 1; }
+    (
+      PATH="$out/bin:${pkgs.coreutils}/bin"
+      if command -v ar >/dev/null 2>&1; then
+        echo "unexpected ar on minimal PATH" >&2; exit 1
+      fi
+      LEAN_CC=$out/bin/musl-static-cc $out/bin/lake build Hello:static
+    )
+    [ -f .lake/build/lib/libhello_Hello.a ] || { echo "missing libhello_Hello.a" >&2; exit 1; }
+    ar_info=$(file .lake/build/lib/libhello_Hello.a) || { echo "file failed on libhello_Hello.a" >&2; exit 1; }
+    printf '%s\n' "$ar_info" | grep -q 'current ar archive' || { printf '%s\n' "$ar_info" >&2; exit 1; }
+
     # 1. Lake with the static LEAN_CC.
     LEAN_CC=$out/bin/musl-static-cc $out/bin/lake build hello
     static .lake/build/bin/hello
 
-    # 2. lean and leanc with the static LEAN_CC.
-    $out/bin/lean -c Main.c Main.lean
-    LEAN_CC=$out/bin/musl-static-cc $out/bin/leanc Main.c -o hello-leanc
+    # 2. Standalone lean and leanc with the static LEAN_CC.
+    echo 'def main : IO Unit := IO.println "hello from lean-musl"' > Solo.lean
+    $out/bin/lean -c Solo.c Solo.lean
+    LEAN_CC=$out/bin/musl-static-cc $out/bin/leanc Solo.c -o hello-leanc
     static ./hello-leanc
 
     # 3. Lake with its default LEAN_CC: dynamic, and loaded through musl.

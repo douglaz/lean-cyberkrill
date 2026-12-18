@@ -250,15 +250,17 @@ that it comes from the Nix store. The build keeps to the cores Nix allows it.
   git stays among the build tools, as in the probe's shell: CMake will not configure Lean's
   optional checker targets without finding one, though it clones nothing.
 - **Compiler wrappers.** `bin/musl-cc` links dynamically against musl and is the default
-  `LEAN_CC` of `lake` and `leanc`, so neither picks up a glibc `cc` from `PATH`.
+  `LEAN_CC` of `lake` and `leanc`, while `LEAN_AR` defaults to `bin/llvm-ar` (musl `ar`), so
+  neither picks up a host `cc` or `ar` from `PATH`.
   `bin/musl-static-cc` is the `LEAN_CC` for static executables: its link line starts with
   `-static`, adds the static GMP, libuv and OpenSSL archives, and ends in `-Wl,-Bstatic`. It
   links executables only, not shared libraries.
 - **What the build checks.** The link flags `leanc` reports hold `-lgmp -luv -lssl -lcrypto` and
-  no `.so`. Every dynamically linked program in the toolchain loads through musl, and nothing
-  the toolchain needs at run time is glibc. A hello program is built with Lake and with `leanc`
-  through `musl-static-cc`, must be statically linked, and must print its line; built with the
-  default `LEAN_CC`, it must load through musl.
+  no `.so`. Every file under `bin` and `lib` with a `patchelf`-reported interpreter loads through
+  musl, and nothing the toolchain needs at run time is glibc. A hello library and program are
+  built cleanly: `Hello:static` archives `libhello_Hello.a` with no `ar` on `PATH`, the executable
+  built with Lake and with `leanc` through `musl-static-cc` must be statically linked and print
+  its line, and the executable built with the default `LEAN_CC` must load through musl.
 
 `nix/musl/build-lean-musl.sh`, run from `nix develop .#musl`, is the earlier probe of the same
 build outside the sandbox. The static `cyberkrill` binary built with this toolchain is the next
