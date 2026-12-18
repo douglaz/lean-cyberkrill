@@ -43,18 +43,6 @@ def moveBoundaries : IO Unit := do
       (["onchain-move-utxos", "--inputs", "a:0", "--destination", "destination", "--fee", "1sat", "-o", "json"] ++ extra)
     check ("move backend refusal " ++ error) (status == 1 && out.isEmpty && err.startsWith error &&
       (← events.get) == ["open"])
-  let values : Array (CoreRpc.Input × Amount) := #[
-    ({ txid := "a", vout := 0 }, ⟨2000⟩), ({ txid := "b", vout := 1 }, ⟨1000⟩),
-    ({ txid := "c", vout := 2 }, ⟨2000⟩)]
-  for (cap, names, amount) in [
-      (none, #["a", "b", "c"], 5000),
-      (some (Amount.mk 0), #[], 0),
-      (some ⟨1000⟩, #["a"], 2000),
-      (some ⟨2000⟩, #["a"], 2000),
-      (some ⟨3000⟩, #["a", "c"], 4000),
-      (some ⟨6000⟩, #["a", "c", "b"], 5000)] do
-    let (selected, total) := MoveUtxos.select values cap
-    check "move stable exact selection" (selected.map (·.txid) == names && total.msat == amount)
   for (value, index, expected) in [
       ("{\"vout\":[{\"n\":9,\"value\":0.00000001},{}]}", 0, some 1000),
       ("{\"txid\":false,\"vout\":[{}, {\"value\":0.00000002}]}", 1, some 2000),
@@ -67,6 +55,6 @@ def moveBoundaries : IO Unit := do
   for value in ["1,23USD", "1e500USD"] do
     let parsed := parseCommand ["onchain-move-utxos", "--max-amount", value, "--help"]
     check "move malformed fiat before help" (match parsed with | .error (.amount .invalidNumber) => true | _ => false)
-  IO.println "move argument ordering, selection and amount lookup checks passed"
+  IO.println "move argument ordering and amount lookup checks passed"
 
 end CyberkrillTests

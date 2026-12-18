@@ -118,9 +118,9 @@ Seven checks are mechanical and block a change:
 | Warning-free build | `lake build --wfail`, and `warningAsError` in every lakefile |
 | Standard axioms only, and kernel replay | `lake check` from the app. Lean resolves the import closure during the source checks. |
 | No unlisted `partial`, `unsafe`, `extern`, `csimp`, `native_decide`, `sorry` and the like | `scripts/check-proof-bar.sh` against `scripts/proof-bar-allowlist.txt` |
-| Witnesses that conditional theorems apply, and that refusals refuse | `Vectors` module of each library (`ProofPin` in `sha256`) |
+| Witnesses that conditional theorems apply, and that refusals refuse | `Vectors` module of each library (`ProofPin` in `sha256`); beside the theorems in the app |
 | Published vectors in the kernel | `Vectors` module of each library (`ProofPin` in `sha256`) |
-| Exact statements of headline theorems | `ProofPin` module of each library |
+| Exact statements of headline theorems | `ProofPin` module of each library and of the app |
 | Core lints | `lake lint --builtin-lint`, with `linter.extra` on |
 
 `lake check` runs without its own sandbox, because that sandbox hides the neighbouring packages a
@@ -129,23 +129,24 @@ has a sandbox around the whole check.
 
 ## What is proved
 
-The `ProofPin` module of each library states its headline theorems in full.
+The `ProofPin` module of each library and of the app states its headline theorems in full.
 
 | Library | Headline theorems |
 |---|---|
 | `sha256` | The compiled `hash` equals the FIPS 180-4 specification, digests are 32 bytes, and `sha256d` is the specification applied twice. |
-| `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. |
+| `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
 | `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
 | `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
+| `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient half up to a millisatoshi and then applies the requested precision. Both amounts must fit in 64 bits, and nonzero fiat must produce a positive result. |
 
 Known limits:
 
 - The BIP173 guarantee that up to four substituted characters are always detected is not proved;
   [`packages/bitcoin/docs/bech32-4-error-plan.md`](packages/bitcoin/docs/bech32-4-error-plan.md) has
   the plan.
-- No theorem covers the app itself yet: coin selection, fees, fiat conversion and the price median.
-  `plan.md` requires those proofs for v1. Nine parser functions in the app are `partial`, so nothing
-  can be proved about them until they are rewritten.
+- No theorem covers the price median yet, or the parsing of a fiat amount or a quote before it is
+  converted. `plan.md` requires the median proof for v1. Nine parser functions in the app are `partial`,
+  so nothing can be proved about them until they are rewritten.
 - Base58Check is proved sound (an accepted string has a matching checksum). It gives no guaranteed
   detection of typing errors, so none is claimed.
 
@@ -170,6 +171,8 @@ reason is one of these.
 **Amounts and JSON numbers**
 - Amounts are exact integers of millisatoshi and prices are exact decimals. The Reference rounds
   through binary64 and saturates at 64 bits, so its last digits can differ.
+- A fee from `--fee-rate` is the exact product of size and rate, rounded half up to a whole satoshi. The
+  Reference can land one satoshi lower: 110 vB at 1.15 sat/vB is 126.5, which is 127 here and 126 there.
 - Precision below one millisatoshi is refused, as are exponent forms and `inf`, `nan` and `infinity` in
   amounts.
 - `--fee-rate` and `--fee` need a unit, such as `15sats`; a bare number is refused with

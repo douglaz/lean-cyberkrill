@@ -40,12 +40,16 @@ def requestedValue (raw : Json) (index : Nat) : Except CoreRpc.Error Amount := d
   let value ← (output.getObjVal? "value").mapError (fun _ => .invalidResult)
   CoreRpc.amount value
 
-/-- Stable descending selection with an optional threshold, never a clamp. -/
-def select (values : Array (CoreRpc.Input × Amount)) (maximum : Option Amount) :
+/-- The order inputs are considered in: as given, or stably by descending amount under a threshold. -/
+def order (values : Array (CoreRpc.Input × Amount)) (maximum : Option Amount) :
+    List (CoreRpc.Input × Amount) :=
+  match maximum with
+  | none => values.toList
+  | some _ => values.toList.mergeSort (fun a b => a.2.msat ≥ b.2.msat)
+
+/-- Take inputs in order until an optional threshold is reached, never clamping the total. -/
+def select (ordered : List (CoreRpc.Input × Amount)) (maximum : Option Amount) :
     Array CoreRpc.Input × Amount := Id.run do
-  let ordered := match maximum with
-    | none => values.toList
-    | some _ => values.toList.mergeSort (fun a b => a.2.msat ≥ b.2.msat)
   let mut inputs := #[]
   let mut total : Amount := ⟨0⟩
   for (input, value) in ordered do
@@ -53,6 +57,20 @@ def select (values : Array (CoreRpc.Input × Amount)) (maximum : Option Amount) 
     inputs := inputs.push input
     total := ⟨total.msat + value.msat⟩
   return (inputs, total)
+
+/-- The fee for spending this many inputs to one output: predicted from a rate, or a given fee
+rounded down to a whole satoshi. Exactly one of the two must be present. -/
+def resolveFee (inputs : Nat) (feeRate fee : Option Amount) : Except Error Amount :=
+  match feeRate, fee with
+  | some rate, none => .ok (Fee.estimateFee (Fee.estimateWeight inputs 1) rate)
+  | none, some fee => .ok (Amount.ofSats (fee.msat / 1000))
+  | none, none => .error (.onchain "missingFee: Specify either --fee-rate or --fee")
+  | some _, some _ => .error (.onchain "feeConflict: Specify only one fee method")
+
+/-- The single output: everything selected, less the fee. -/
+def computeOutput (total fee : Amount) : Except Error Amount :=
+  if total.msat > fee.msat then .ok ⟨total.msat - fee.msat⟩
+  else .error (.onchain "insufficientFunds: Selected total must exceed the fee")
 
 /-- Expand and fetch every input before selection, retaining one supplied
 client, exact values, repeated inputs and the original lookup order. -/
@@ -69,16 +87,14 @@ def fetch (client : CoreRpc.Client) (args : Args) (maximum : Option Amount) :
     match requestedValue raw input.vout with
     | .error e => return .error (.onchain e.message)
     | .ok amount => values := values.push (input, amount)
-  let (selected, total) := select values maximum
+  let (selected, total) := select (order values maximum) maximum
   if selected.isEmpty then return .error (.onchain "emptySelection: No UTXOs selected")
-  let fee ← match args.feeRate, args.fee with
-    | some rate, none => pure (Fee.estimateFee (Fee.estimateWeight selected.size 1) rate)
-    | none, some fee => pure (Amount.ofSats (fee.msat / 1000))
-    | none, none => return .error (.onchain "missingFee: Specify either --fee-rate or --fee")
-    | some _, some _ => return .error (.onchain "feeConflict: Specify only one fee method")
-  unless total.msat > fee.msat do
-    return .error (.onchain "insufficientFunds: Selected total must exceed the fee")
-  let output : Amount := ⟨total.msat - fee.msat⟩
+  let fee ← match resolveFee selected.size args.feeRate args.fee with
+    | .error e => return .error e
+    | .ok fee => pure fee
+  let output ← match computeOutput total fee with
+    | .error e => return .error e
+    | .ok output => pure output
   match ← client.createPsbt selected #[(args.destination, output)] with
   | .error e => return .error (.onchain e.message)
   | .ok psbt => return do

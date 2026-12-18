@@ -10,6 +10,7 @@ import Bitcoin.Address
 import Bitcoin.AmountCli
 import Bitcoin.Bip39
 import Bitcoin.DecideExcept
+import Bitcoin.Fee
 import Bitcoin.Hex
 import Bitcoin.Psbt.Proofs
 import Bitcoin.Slip132
@@ -127,5 +128,13 @@ example : ¬ Psbt.valid noCurve noHashes { unsigned with inputs := [] } := by de
 example : (Psbt.Psbt.parse noCurve noHashes unsigned.serialize).isOk = true := by decide +kernel
 example : Psbt.Psbt.parse noCurve noHashes (unsigned.serialize.push 0) = .error .trailingData := by
   decide +kernel
+
+/-! ## Fees: the largest P2WPKH spend, then a half up, just under a half, and zero -/
+
+example : Fee.estimateWeight 1 1 = 438 ∧ Fee.vbytes 438 = 110 := by decide
+example : Fee.estimateFee 438 ⟨1150⟩ = Amount.ofSats 127 := by decide
+example : Fee.estimateFee 4 ⟨1499⟩ = Amount.ofSats 1 := by decide
+example : Fee.estimateFee 4 ⟨500⟩ = Amount.ofSats 1 := by decide
+example : Fee.estimateFee 4 ⟨499⟩ = ⟨0⟩ := by decide
 
 end Bitcoin.Vectors

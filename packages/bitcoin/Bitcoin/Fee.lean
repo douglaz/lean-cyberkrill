@@ -5,7 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Bitcoin.Amount
 import Bitcoin.CompactSize
 
-/-! P2WPKH weight prediction and cyberkrill-compatible binary64 fee estimation. -/
+/-! P2WPKH weight prediction and exact fee estimation. -/
 namespace Bitcoin.Fee
 
 /-- Predict P2WPKH_MAX inputs and 22-byte output scripts, including count prefixes. -/
@@ -26,11 +26,8 @@ def estimateWeight (inputs outputs : Nat) : Nat :=
 /-- Whole virtual bytes, rounding weight upward. -/
 def vbytes (weight : Nat) : Nat := (weight + 3) / 4
 
-/-- Whole-satoshi fee at a rate in msat/vB. Preserve division before multiplication,
-binary64 rounding, and the saturating Rust u64 boundary conversions. -/
+/-- Whole-satoshi fee at a rate in msat/vB, rounded half up. The arithmetic is exact at every size. -/
 def estimateFee (weight : Nat) (rate : Bitcoin.Amount) : Bitcoin.Amount :=
-  let v := (min (vbytes weight) 18446744073709551615).toUInt64.toFloat
-  let r := (min rate.msat 18446744073709551615).toUInt64.toFloat
-  Bitcoin.Amount.ofSats (v * (r / 1000.0)).round.toUInt64.toNat
+  Bitcoin.Amount.ofSats ((vbytes weight * rate.msat + 500) / 1000)
 
 end Bitcoin.Fee
