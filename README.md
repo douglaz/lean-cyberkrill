@@ -217,8 +217,57 @@ runs it; `.github/workflows/live-suite.yml` runs it every day and on
 demand. `CYBERKRILL_LIVE_LN_ADDRESS` and `CYBERKRILL_LIVE_FEDIMINT_INVITE` replace the Lightning
 address and the federation invite it asks.
 
-`nix/musl/` holds the recipe for building the toolchain against musl, for the static v1 release, and
 `nix develop .#recordings` is a shell with Bitcoin Core for regtest work.
+
+### The musl toolchain
+
+The static v1 release needs a Lean toolchain built against musl. `nix build .#lean-musl` builds
+Lean v4.35.0 from source that way, inside the Nix sandbox (`nix/musl/lean-musl.nix`):
+
+```bash
+nix build -L .#lean-musl
+TOOLCHAIN=$PWD/result
+"$TOOLCHAIN/bin/lean" --version # Lean (version 4.35.0, x86_64-unknown-linux-musl, Release)
+# Build statically linked executables inside a Lake package directory:
+cd path/to/lake-package
+LEAN_CC="$TOOLCHAIN/bin/musl-static-cc" "$TOOLCHAIN/bin/lake" build
+```
+
+It is a package and not a check. `nix flake check` builds `checks.x86_64-linux.default` and
+`checks.x86_64-linux.local`, neither of which depends on it, so the checks and the default
+`nix build` still use the official glibc release and do not pay for this build.
+The first build compiles Lean from source; subsequent builds reuse the Nix store output. The
+build keeps to the cores Nix allows it.
+
+- **Sources.** Lean at `eb6cafb7290e8bd5f2937522d8d804f58f02bafc` (tag v4.35.0), and the three
+  things Lean's CMake would download, each fetched by hash and put where CMake looks for it:
+  mimalloc v3.4.5, cadical rel-2.1.2 (built with Lean's own `src/cadical.mk`), and the leantar
+  v0.1.20 static musl binary.
+- **One CMake patch to Lean.** CMake records GMP, libuv and OpenSSL in the link flags it compiles
+  into `leanc` and Lake as the `.so` paths it found. The derivation rewrites those three lines of
+  `src/CMakeLists.txt` to `-lgmp`, `-luv` and `-lssl -lcrypto`, which a static link can resolve
+  against archives. That is the only CMake change (besides `patchShebangs` on Lean's helper
+  scripts for the Nix sandbox).
+- **Beyond the probe's CMake call.** `-DLEAN_PLATFORM_TARGET=x86_64-unknown-linux-musl`, because
+  CMake asks the compiler for the triple with an option only clang has, and gcc leaves it empty.
+  git stays among the build tools, as in the probe's shell: CMake will not configure Lean's
+  optional checker targets without finding one, though it clones nothing.
+- **Compiler wrappers.** `bin/musl-cc` links dynamically against musl and is the default
+  `LEAN_CC` of `lake` and `leanc`, while `LEAN_AR` defaults to `bin/llvm-ar` (musl `ar`), so
+  neither picks up a host `cc` or `ar` from `PATH`.
+  `bin/musl-static-cc` is the `LEAN_CC` for static executables: its link line starts with
+  `-static`, adds the static GMP, libuv and OpenSSL archives, and ends in `-Wl,-Bstatic`. It
+  links executables only, not shared libraries.
+- **What the build checks.** The link flags `leanc` reports hold `-lgmp -luv -lssl -lcrypto` and
+  no `.so`. Every file under `bin` and `lib` with a `patchelf`-reported interpreter loads through
+  musl, and nothing the toolchain needs at run time is glibc. A hello library and program are
+  built cleanly: `Hello:static` archives `libhello_Hello.a` with no `ar` on `PATH`, the executable
+  built with Lake and with `leanc` through `musl-static-cc` must be statically linked and print
+  its line, and the executable built with the default `LEAN_CC` must load through musl.
+
+`nix/musl/build-lean-musl.sh`, run from `nix develop .#musl`, is the earlier probe of the same
+build outside the sandbox. The static `cyberkrill` binary built with this toolchain is the next
+step and is not here yet.
 
 ## How behaviour is checked
 
