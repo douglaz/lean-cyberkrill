@@ -250,23 +250,28 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
   -- GET and POST each time out, with the same two limits.
   let attempts ← IO.mkRef #[]
   let observed := { productionServices with configRequest := fun req => do
+    let res ← HttpCurl.requestDetailed req
+    let timedOut := match res with
+      | .error (.timeout _ _) => true
+      | _ => false
     attempts.modify (·.push (req.method, req.url,
-      req.connectTimeoutMs, req.totalTimeoutMs))
-    HttpCurl.requestDetailed req }
+      req.connectTimeoutMs, req.totalTimeoutMs, timedOut))
+    return res }
   let first := "/redirect-1/status-404"
   let final := "/redirect-0/status-404"
   let second := "/delay-1500"
   let invite ← inviteFor ("ws://" ++ authority ++ first) ["ws://" ++ authority ++ second]
   let (status, _, err, _) ← timed observed
     ["fm-fetch-config", invite, "--connect-timeout", "2s", "--timeout", "300ms"]
-  let expected : Array (HttpCurl.Method × String) := #[
-    (.get, first ++ "/config"), (.get, final ++ "/config"),
-    (.post, first ++ "/config"), (.get, final ++ "/config"),
-    (.post, first), (.get, final),
-    (.get, second ++ "/config"), (.post, second ++ "/config")]
+  let expected : Array (HttpCurl.Method × String × Bool) := #[
+    (.get, first ++ "/config", false), (.get, final ++ "/config", false),
+    (.post, first ++ "/config", false), (.get, final ++ "/config", false),
+    (.post, first, false), (.get, final, false),
+    (.get, second ++ "/config", true), (.post, second ++ "/config", true)]
   check s!"guardian fallback keeps both limits: {err}" (status == 1 &&
     err.startsWith "fmAllGuardiansFailed: fmTimeout" && (← attempts.get) ==
-      expected.map (fun (method, path) => (method, endpoint.url ++ path, 2000, 300)))
+      expected.map (fun (method, path, timedOut) =>
+        (method, endpoint.url ++ path, 2000, 300, timedOut)))
   -- The price history: an answer that is not a success is a missing price, in time or not at all.
   let history := fun (path : String) (timeouts : TimeoutConfig) => do
     let started ← IO.monoMsNow
@@ -285,6 +290,6 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
   check "history redirects above the lookup's limit"
     (failedWith "dcaHistoryTimeout:" result && elapsed < 1400)
   callbackTransfers
-  IO.println "transfers below and above their limits: 17/17"
+  IO.println "transfers below and above their limits: 18/18"
 
 end CyberkrillTests
