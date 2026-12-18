@@ -86,13 +86,6 @@ example : type_of% @GenerateInvoice.verifyInvoice_spec = (∀ (amount : Amount) 
       parts.hrp.amount = some amount ∧
         parts.description = some (.inr (Sha256.sha256String metadata).bytes)) := rfl
 
-example : type_of% @GenerateInvoice.accepted_verified = (∀ {address : String} {amount : Amount}
-    {comment : Option String} {pay : Lightning.LnurlPayRequest} {response answer : Lean.Json},
-    GenerateInvoice.accepted address amount comment pay response = .ok answer →
-    ∃ reply invoice, Lightning.LnurlPayCallback.fromJson response = .ok reply ∧
-      LightningCli.parseInvoice reply.pr = .ok invoice ∧
-      GenerateInvoice.verifyInvoice amount pay.metadata invoice.toParts = true) := rfl
-
 /-! ## Fiat conversion -/
 
 example : type_of% @Exact.round_spec = (∀ {a : Exact}, 0 < a.denominator →

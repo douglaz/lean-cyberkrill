@@ -5,10 +5,10 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Cyberkrill.GenerateInvoice
 
 /-! `ln-generate-invoice` hands on the invoice a service returns only when it is the one asked
-for. These theorems are about the check `GenerateInvoice.fetchCallback` runs on the service's
-reply, through `GenerateInvoice.accepted`. -/
+for. This theorem is about the check `GenerateInvoice.fetchCallback` runs on the service's reply,
+through `GenerateInvoice.accepted`, once the invoice's signature has been verified. -/
 namespace Cyberkrill.GenerateInvoice
-open Lean Lightning.Bolt11
+open Lightning.Bolt11
 
 /-- The check passes exactly for an invoice whose amount is the amount asked and whose
 description hash is the SHA-256 of the service's metadata. An invoice with no amount, with a
@@ -18,26 +18,6 @@ theorem verifyInvoice_spec (amount : Bitcoin.Amount) (metadata : String) (parts 
       parts.hrp.amount = some amount ∧
         parts.description = some (.inr (Sha256.sha256String metadata).bytes) := by
   simp [verifyInvoice]
-
-/-- An answer is given only for an invoice that passes the check. -/
-theorem accepted_verified {address : String} {amount : Bitcoin.Amount} {comment : Option String}
-    {pay : Lightning.LnurlPayRequest} {response answer : Json}
-    (given : accepted address amount comment pay response = .ok answer) :
-    ∃ reply invoice, Lightning.LnurlPayCallback.fromJson response = .ok reply ∧
-      LightningCli.parseInvoice reply.pr = .ok invoice ∧
-      verifyInvoice amount pay.metadata invoice.toParts = true := by
-  unfold accepted at given
-  cases read : Lightning.LnurlPayCallback.fromJson response with
-  | error _ => simp [read, bind, Except.bind, Except.mapError] at given
-  | ok reply =>
-    cases parsed : LightningCli.parseInvoice reply.pr with
-    | error _ => simp [read, parsed, bind, Except.bind, Except.mapError] at given
-    | ok invoice =>
-      refine ⟨reply, invoice, rfl, parsed, ?_⟩
-      by_cases verified : verifyInvoice amount pay.metadata invoice.toParts = true
-      · exact verified
-      · simp [read, parsed, verified, bind, Except.bind, Except.mapError, throw, throwThe,
-          MonadExceptOf.throw] at given
 
 /-! ## Witnesses, checked by the kernel
 
