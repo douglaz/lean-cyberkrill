@@ -64,4 +64,101 @@ def signerDecode : IO Unit := do
       (← shown (honest [previous funding, witness (pay 9000 3)])) == (.null, 8000, .null, [.null]))
   IO.println "decoded values, totals and fee: 6/6"
 
+private def address (tag : UInt8) : String := (Address.encodeScript .regtest (script tag)).toOption.getD ""
+private def coin (tag : UInt8) (vout : Nat) : CoreRpc.Input := { txid := Hex.encode (txid tag), vout }
+private def refused {α : Type} (code : String) : Except Error α → Bool
+  | .error e => e.message.startsWith (code ++ ":")
+  | .ok _ => false
+private def feeOf : Except Error PsbtCommands.Result → Option Nat
+  | .ok result => some result.feeSats
+  | .error _ => none
+private def bare (tx : Transaction) : String := psbtText tx (tx.inputs.toList.map fun _ => [])
+
+/-- What `onchain-create-psbt` and `onchain-create-funded-psbt` accept as the node's answer. -/
+def signerNode : IO Unit := do
+  let inputs := #[coin 0xa1 0, coin 0xa2 1]
+  let outputs := #[(address 5, Amount.ofSats 4000), (address 6, Amount.ofSats 3000)]
+  let spends := #[spend (txid 0xa1) 0, spend (txid 0xa2) 1]
+  let honest : Transaction := ⟨2, spends, #[pay 3000 6, pay 4000 5], 0⟩
+  let exact := fun net tx => PsbtCommands.exact net inputs outputs (bare tx)
+  check "create: the transaction requested is accepted, its outputs in the node's order"
+    (exact (some .regtest) honest).isOk
+  check "create: any other transaction is refused"
+    ([⟨2, spends, #[pay 3000 6, pay 4000 5, pay 1 7], 0⟩, ⟨2, spends, #[pay 2999 6, pay 4000 5], 0⟩,
+      ⟨2, spends, #[pay 3000 7, pay 4000 5], 0⟩, ⟨2, spends, #[pay 4000 5], 0⟩,
+      ⟨2, spends.reverse, honest.outputs, 0⟩, ⟨2, spends.push (spend (txid 0xa3) 0), honest.outputs, 0⟩,
+      ⟨2, #[spend (txid 0xa1) 0, spend (txid 0xa2) 0], honest.outputs, 0⟩].all fun tx =>
+        refused "psbtRequestMismatch" (exact (some .regtest) tx))
+  check "create: addresses read for another network are refused"
+    (refused "psbtRequestMismatch" (exact (some .mainnet) honest))
+  check "create: an outpoint given twice is found under either spelling of its identifier"
+    (PsbtCommands.distinct inputs &&
+      !PsbtCommands.distinct (inputs.push { txid := (Hex.encode (txid 0xa1)).toUpper, vout := 0 }))
+  check "create: the fee is what the inputs leave, and outputs above them are refused"
+    (feeOf (PsbtCommands.created false honest 8000 "") == some 1000 &&
+      refused "insufficientFunds" (PsbtCommands.created false honest 6999 ""))
+  -- Two inputs and two outputs are predicted at 209 virtual bytes.
+  check "create: a fee above 10000 sat/vB is refused unless allowed"
+    (feeOf (PsbtCommands.created false honest 2097000 "") == some 2090000 &&
+      refused "feeTooHigh" (PsbtCommands.created false honest 2097001 "") &&
+      feeOf (PsbtCommands.created true honest 2097001 "") == some 2090001)
+  -- A funded answer: one input and a change output added, at the position the node names.
+  let more := spends.push (spend (txid 0xa3) 0)
+  let answer : Transaction := ⟨2, more, #[pay 4000 5, pay 2500 9, pay 3000 6], 0⟩
+  let reply := fun (tx : Transaction) (first fee : Nat) (position : Int) => Json.mkObj [
+    ("psbt", .str (psbtText tx ([first, 3000, 2000].take tx.inputs.size |>.map fun v => [witness (pay v 1)]))),
+    ("fee", CoreRpc.amountJson (.ofSats fee)), ("changepos", toJson position)]
+  let funded := fun allow change raw => PsbtCommands.funded (some .regtest) allow inputs outputs change raw
+  check "funded: the requested outputs with one change output where the node says are accepted"
+    (feeOf (funded false (some (address 9)) (reply answer 5000 500 1)) == some 500 &&
+      feeOf (funded false none (reply answer 5000 500 1)) == some 500 &&
+      feeOf (funded false none (reply ⟨2, more, #[pay 3000 6, pay 4000 5], 0⟩ 5000 3000 (-1))) == some 3000)
+  check "funded: a second extra output, a misplaced or redirected change, a missing input or a changed amount is refused"
+    ([funded false none (reply ⟨2, more, answer.outputs.push (pay 1 7), 0⟩ 5000 499 1),
+      funded false none (reply answer 5000 500 0), funded false none (reply answer 5000 500 (-1)),
+      funded false (some (address 8)) (reply answer 5000 500 1),
+      funded false none (reply ⟨2, more.extract 1 3, answer.outputs, 0⟩ 3000 500 1),
+      funded false none (reply ⟨2, more, #[pay 4001 5, pay 2499 9, pay 3000 6], 0⟩ 5000 500 1),
+      PsbtCommands.funded (some .mainnet) false inputs outputs none (reply answer 5000 500 1)].all
+        (refused "psbtRequestMismatch"))
+  check "funded: a fee other than the one the PSBT pays is refused"
+    (refused "psbtFeeMismatch" (funded false none (reply answer 5000 499 1)) &&
+      refused "psbtFeeMismatch" (funded false none (reply answer 5000 501 1)) &&
+      refused "psbtFeeMismatch" (funded false none (reply answer 4000 500 1)))
+  -- Three inputs and three outputs are predicted at 308 virtual bytes.
+  check "funded: a fee above 10000 sat/vB is refused unless allowed"
+    (feeOf (funded false none (reply answer 3084500 3080000 1)) == some 3080000 &&
+      refused "feeTooHigh" (funded false none (reply answer 3084501 3080001 1)) &&
+      feeOf (funded true none (reply answer 3084501 3080001 1)) == some 3080001)
+  IO.println "node answers to the PSBT commands: 10/10"
+
+/-- What `onchain-move-utxos` plans and accepts. -/
+def signerMove : IO Unit := do
+  let values := #[(coin 0xa1 0, Amount.ofSats 5000), (coin 0xa2 1, Amount.ofSats 3000)]
+  let fee := fun sats => MoveUtxos.plan values none none (some (Amount.ofSats sats))
+  let plan ← getOk "move plan" (fee 1000)
+  let spends := #[spend (txid 0xa1) 0, spend (txid 0xa2) 1]
+  let accept := fun tx => MoveUtxos.accept (some .regtest) (address 5) false plan (bare tx)
+  check "move: every selected input to the one output, less the fee, is accepted"
+    (feeOf (accept ⟨2, spends, #[pay 7000 5], 0⟩) == some 1000)
+  check "move: any other transaction is refused"
+    ([⟨2, spends, #[pay 7001 5], 0⟩, ⟨2, spends, #[pay 7000 6], 0⟩,
+      ⟨2, spends, #[pay 6999 5, pay 1 5], 0⟩, ⟨2, spends.reverse, #[pay 7000 5], 0⟩,
+      ⟨2, spends.push (spend (txid 0xa1) 0), #[pay 7000 5], 0⟩].all fun tx =>
+        refused "psbtRequestMismatch" (accept tx))
+  check "move: input values in the PSBT that are not the selected total are refused"
+    (refused "psbtFeeMismatch" (MoveUtxos.accept (some .regtest) (address 5) false plan
+      (psbtText ⟨2, spends, #[pay 7000 5], 0⟩ [[witness (pay 5000 1)], [witness (pay 3001 1)]])))
+  check "move: an outpoint offered twice is refused, not counted twice"
+    (refused "duplicateInput" (MoveUtxos.plan (values ++ values.extract 0 1) none none (some (Amount.ofSats 1000))))
+  -- Two inputs and one output are predicted at 178 virtual bytes.
+  let rich := #[(coin 0xa1 0, Amount.ofSats 5000), (coin 0xa2 1, Amount.ofSats 2000000)]
+  let costly := fun allow sats => do
+    let plan ← MoveUtxos.plan rich none none (some (Amount.ofSats sats))
+    MoveUtxos.accept (some .regtest) (address 5) allow plan (bare ⟨2, spends, #[pay (2005000 - sats) 5], 0⟩)
+  check "move: a fee above 10000 sat/vB is refused unless allowed"
+    (feeOf (costly false 1780000) == some 1780000 && refused "feeTooHigh" (costly false 1780001) &&
+      feeOf (costly true 1780001) == some 1780001)
+  IO.println "move-utxos plan and acceptance: 5/5"
+
 end CyberkrillTests

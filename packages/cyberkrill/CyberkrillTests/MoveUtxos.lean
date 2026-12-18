@@ -51,7 +51,7 @@ def moveBoundaries : IO Unit := do
       ("{\"vout\":[{\"value\":0.000000000001}]}", 0, none),
       ("{\"vout\":[]}", 0, none)] do
     let raw ← getOk "move synthetic JSON" (Json.parse value)
-    check "move narrow requested value" ((MoveUtxos.requestedValue raw index).toOption.map (·.msat) == expected)
+    check "move narrow requested value" ((PsbtCommands.requestedValue raw index).toOption.map (·.msat) == expected)
   for value in ["1,23USD", "1e500USD"] do
     let parsed := parseCommand ["onchain-move-utxos", "--max-amount", value, "--help"]
     check "move malformed fiat before help" (match parsed with | .error (.amount .invalidNumber) => true | _ => false)

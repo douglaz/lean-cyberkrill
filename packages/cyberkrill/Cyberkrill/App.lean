@@ -40,6 +40,9 @@ inductive Command where
   | dcaReport (args : DcaReport.Args)
   | help (text : String)
 
+private def allowHighFee : Cli.Flag :=
+  ⟨none, "allow-high-fee", "Accept a fee above 10000 sat/vB, which is otherwise refused as feeTooHigh", Unit⟩
+
 private def psbtFlags (funded : Bool) : Array Cli.Flag :=
   RpcFlags.flags ++ #[
     ⟨none, "descriptor", "Accepted without a directory; requires BDK with bitcoin-dir", String⟩,
@@ -47,7 +50,9 @@ private def psbtFlags (funded : Bool) : Array Cli.Flag :=
     ⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
     ⟨none, "inputs", "Repeatable txid:vout or output descriptor", String⟩,
     ⟨none, "outputs", "Required comma-separated address:amount entries", String⟩,
-    ⟨none, "fee-rate", "Optional rate with an explicit Bitcoin unit, for example 2.5sats", String⟩,
+    ⟨none, "fee-rate", if funded then "Optional rate with an explicit Bitcoin unit, for example 2.5sats"
+      else "Accepted and ignored: fee_sats is the fee the PSBT pays, inputs less outputs", String⟩,
+    allowHighFee,
     ⟨some "o", "output", "Write JSON to a file", String⟩,
     ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++
     (if funded then #[⟨none, "conf-target", "Confirmation target (unsigned 32-bit)", String⟩,
@@ -69,6 +74,7 @@ private def parser : Cli.Cmd :=
           ⟨none, "max-amount", "Selection threshold, floored to whole sats; bare values are BTC", String⟩,
           ⟨none, "fee-rate", "Rate with an explicit Bitcoin unit, for example 2.5sats", String⟩,
           ⟨none, "fee", "Absolute fee with an explicit Bitcoin unit, for example 1000sats", String⟩,
+          allowHighFee,
           ⟨some "o", "output", "Write JSON to a file", String⟩,
           ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++
           TimeoutFlags.flags "5s for Bitcoin Core, none for a price feed"
@@ -408,6 +414,7 @@ def parseCommand (args : List String) : Except Error Command := do
       inputs, destination, rpc, timeouts, feeRate := rate, fee,
       maxAmount := flag "max-amount", descriptor := flag "descriptor",
       walletFile := flag "wallet-file", network := (flag "network").getD "mainnet",
+      allowHighFee := p.hasFlag "allow-high-fee",
       output := flag "output", psbtOutput := flag "psbt-output" }
   | "onchain-create-psbt" | "onchain-create-funded-psbt" =>
     let funded := cmd.meta.name == "onchain-create-funded-psbt"
@@ -419,7 +426,8 @@ def parseCommand (args : List String) : Except Error Command := do
     return .createPsbt {
       funded, inputs, outputs, rpc, timeouts, feeRate := rate,
       descriptor := flag "descriptor", walletFile := flag "wallet-file",
-      network := (flag "network").getD "mainnet", output := flag "output",
+      network := (flag "network").getD "mainnet", allowHighFee := p.hasFlag "allow-high-fee",
+      output := flag "output",
       psbtOutput := flag "psbt-output", estimateMode := flag "estimate-mode",
       confTarget := (flag "conf-target").bind PsbtCommands.unsigned32 }
   | "onchain-list-utxos" =>

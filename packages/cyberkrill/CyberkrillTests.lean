@@ -51,6 +51,8 @@ def main (args : List String) : IO UInt32 := do
       psbtBoundaries
       moveBoundaries
       signerDecode
+      signerNode
+      signerMove
       fiatBoundaries
       generateInvoiceOrdering
       fetchConfigOrdering

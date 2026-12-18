@@ -22,6 +22,7 @@ structure Args where
   rpc : RpcFlags := {}
   timeouts : TimeoutConfig := {}
   network : String := "mainnet"
+  allowHighFee : Bool := false
   output : Option String := none
   psbtOutput : Option String := none
 
@@ -172,17 +173,135 @@ def Result.json (result : Result) : Json := Json.mkObj [
   ("psbt", .str result.psbt), ("fee_sats", toJson result.feeSats),
   ("change_position", result.changePosition)]
 
-private def checkedPsbt (psbt : String) : Except Error String := do
-  unless (Base64.decode psbt).isSome do throw (.offline "psbtBase64")
-  let _ ← PsbtCli.parse psbt
-  return psbt
+def mismatch : Error := .onchain "psbtRequestMismatch: The node's PSBT is not the transaction requested"
+def feeMismatch : Error := .onchain "psbtFeeMismatch: The fee reported is not the fee the PSBT pays"
+def feeTooHigh : Error :=
+  .onchain "feeTooHigh: The fee rate is above 10000 sat/vB; --allow-high-fee accepts it"
+def duplicateInput : Error := .onchain "duplicateInput: An input is given more than once"
 
-/-- Expand, probe and submit using one supplied client, including its limits. -/
+/-- The outpoint an input names, in the byte order a transaction carries. -/
+def outpoint (input : CoreRpc.Input) : Option OutPoint :=
+  (Hex.decode input.txid).bind fun txid =>
+    if txid.size = 32 ∧ input.vout < 4294967296 then
+      some ⟨⟨txid.data.reverse⟩, UInt32.ofNat input.vout⟩
+    else none
+
+/-- No outpoint is named twice. An input that names none is left for the node to refuse. -/
+def distinct (inputs : Array CoreRpc.Input) : Bool :=
+  decide (inputs.toList.filterMap outpoint).Nodup
+
+/-- What was asked of the node, as a transaction carries it: every input as an outpoint and every
+output as its script and whole satoshis. None when an input names no outpoint, an address is not
+one of this network, or an amount is not whole satoshis. -/
+def request (net : Address.Network) (inputs : Array CoreRpc.Input)
+    (outputs : Array (String × Amount)) : Option Psbt.Request :=
+  let points := inputs.toList.filterMap outpoint
+  let payments := outputs.toList.filterMap fun (address, value) =>
+    match Address.decodeScript net address with
+    | .ok script => if value.msat % 1000 = 0 then some (script, value.msat / 1000) else none
+    | .error _ => none
+  if points.length = inputs.size ∧ payments.length = outputs.size then some ⟨points, payments⟩
+  else none
+
+/-- The transaction a PSBT from the node signs. The spelling the node sent is checked before the
+parser trims it. -/
+def inspected (psbt : String) : Except Error (Transaction × List Psbt.InputFields) := do
+  unless (Base64.decode psbt).isSome do throw (.offline "psbtBase64")
+  PsbtCli.inspect psbt
+
+/-- Refuse a transaction that is not the one requested. -/
+def matched (mode : Psbt.Mode) (request : Option Psbt.Request) (tx : Transaction) : Except Error Unit :=
+  if request.any (Psbt.matchesRequest mode · tx) then .ok () else .error mismatch
+
+/-- Refuse a fee above the ceiling for the transaction's predicted size, unless allowed. -/
+def withinCeiling (allowHighFee : Bool) (tx : Transaction) (feeSats : Nat) : Except Error Unit :=
+  if !allowHighFee && Fee.aboveCeiling feeSats tx.inputs.size tx.outputs.size then .error feeTooHigh
+  else .ok ()
+
+/-- The transaction in the node's PSBT, when it spends exactly the inputs asked for, in order, to
+exactly the outputs asked for. -/
+def exact (net : Option Address.Network) (inputs : Array CoreRpc.Input)
+    (outputs : Array (String × Amount)) (psbt : String) :
+    Except Error (Transaction × List Psbt.InputFields) := do
+  let (tx, fields) ← inspected psbt
+  matched .exact (net.bind (request · inputs outputs)) tx
+  return (tx, fields)
+
+/-- `onchain-create-psbt`'s answer: the fee is what inputs worth `total` satoshis leave after the
+outputs. -/
+def created (allowHighFee : Bool) (tx : Transaction) (total : Nat) (psbt : String) :
+    Except Error Result := do
+  unless Psbt.totalOut tx ≤ total do throw (.onchain "insufficientFunds: Outputs exceed the inputs")
+  let feeSats := total - Psbt.totalOut tx
+  withinCeiling allowHighFee tx feeSats
+  return { psbt, feeSats, changePosition := .null }
+
+/-- `onchain-create-funded-psbt`'s answer from the node's reply: the PSBT spends every input asked
+for, pays exactly the outputs asked for and at most one more, at the change position the node
+names and to the change address when one was asked for. When the PSBT carries its inputs' values,
+the fee the node reports is the fee it pays. -/
+def funded (net : Option Address.Network) (allowHighFee : Bool) (inputs : Array CoreRpc.Input)
+    (outputs : Array (String × Amount)) (change : Option String) (raw : Json) : Except Error Result := do
+  let psbt ← (raw.getObjValAs? String "psbt").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
+  let (tx, fields) ← inspected psbt
+  let result ← (CoreRpc.fundedCommandResult raw).mapError (fun e => Error.onchain e.message)
+  let fee ← exactWholeSat result.fee
+  let feeSats := fee.msat / 1000
+  unless feeSats ≤ 18446744073709551615 do
+    throw (.onchain "invalidFee: Fee exceeds unsigned 64-bit satoshis")
+  let some net := net | throw mismatch
+  let script ← match change with
+    | none => pure none
+    | some address => match Address.decodeScript net address with
+      | .ok script => pure (some script)
+      | .error _ => throw mismatch
+  let position ← if result.changePosition = -1 then pure none
+    else if 0 ≤ result.changePosition then pure (some result.changePosition.toNat)
+    else throw mismatch
+  matched (.funded script position) (request net inputs outputs) tx
+  if let some total := Psbt.totalIn? tx fields then
+    unless Psbt.totalOut tx + feeSats = total do throw feeMismatch
+  withinCeiling allowHighFee tx feeSats
+  return { psbt, feeSats, changePosition := toJson result.changePosition }
+
+/-- Read only the requested array element, matching the command's response
+consumption. The strict CoreRpc.getRawTransaction API remains unchanged. -/
+def requestedValue (raw : Json) (index : Nat) : Except CoreRpc.Error Amount := do
+  let outputs ← (raw.getObjValAs? (Array Json) "vout").mapError (fun _ => .invalidResult)
+  let some output := outputs[index]? | throw .invalidResult
+  let value ← (output.getObjVal? "value").mapError (fun _ => .invalidResult)
+  CoreRpc.amount value
+
+/-- What the node says the inputs are worth together, in whole satoshis: each from the unspent
+set, the mempool included, or else from the transaction that made it, which a spent output needs
+and only a node that indexes transactions can give. -/
+def inputTotal (client : CoreRpc.Client) (inputs : Array CoreRpc.Input) : IO (Except Error Nat) := do
+  let mut total := 0
+  for input in inputs do
+    let unspent ← match ← rpc (client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true]) with
+      | .error e => return .error e
+      | .ok unspent => pure unspent
+    let value ← match unspent.getObjVal? "value" with
+      | .ok value => pure (CoreRpc.amount value)
+      | .error _ =>
+        match ← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true]) with
+        | .error e => return .error e
+        | .ok raw => pure (requestedValue raw input.vout)
+    match value with
+    | .error e => return .error (.onchain e.message)
+    | .ok value => total := total + value.msat
+  return (exactWholeSat ⟨total⟩).map (·.msat / 1000)
+
+/-- Expand, probe and submit using one supplied client, including its limits. Nothing is handed
+on unless the node's PSBT is the transaction requested. -/
 def fetch (client : CoreRpc.Client) (args : Args) (outputs : Array (String × Amount)) : IO (Except Error Result) := do
   let inputs ← match ← expand client args.inputs with
     | .error e => return .error e
     | .ok inputs => pure inputs
+  unless distinct inputs do return .error duplicateInput
   if outputs.any (fun (address, _) => address.contains ':') then return .error invalidOutput
+  -- The addresses are read for this network only once the node has answered.
+  let net := (PsbtCli.network args.network).toOption
   if args.funded then
     let change ← match ← rpc (changeAddress client args.inputs) with
       | .error e => return .error e
@@ -193,22 +312,19 @@ def fetch (client : CoreRpc.Client) (args : Args) (outputs : Array (String × Am
       (args.feeRate.map (fun a => [("fee_rate", Json.num ⟨Int.ofNat a.msat, 3⟩)])).getD []
     match ← rpc (client.walletCreateFundedPsbtCommand inputs outputs options) with
     | .error e => return .error e
-    | .ok raw => return do
-      let psbt ← (raw.getObjValAs? String "psbt").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
-      let psbt ← checkedPsbt psbt
-      let result ← (CoreRpc.fundedCommandResult raw).mapError (fun e => Error.onchain e.message)
-      let fee ← exactWholeSat result.fee
-      unless fee.msat / 1000 ≤ 18446744073709551615 do
-        throw (.onchain "invalidFee: Fee exceeds unsigned 64-bit satoshis")
-      return { psbt, feeSats := fee.msat / 1000, changePosition := toJson result.changePosition }
+    | .ok raw => return funded net args.allowHighFee inputs outputs change raw
   else
     match ← rpc (client.createPsbt inputs outputs) with
     | .error e => return .error e
-    | .ok psbt => return do
-      let psbt ← checkedPsbt psbt
-      return {
-        psbt, feeSats := (args.feeRate.map (fun rate =>
-          (Fee.estimateFee (Fee.estimateWeight inputs.size outputs.size) rate).msat / 1000)).getD 0,
-        changePosition := .null }
+    | .ok psbt =>
+      let (tx, fields) ← match exact net inputs outputs psbt with
+        | .error e => return .error e
+        | .ok inspected => pure inspected
+      let total ← match Psbt.totalIn? tx fields with
+        | some total => pure total
+        | none => match ← inputTotal client inputs with
+          | .error e => return .error e
+          | .ok total => pure total
+      return created args.allowHighFee tx total psbt
 
 end Cyberkrill.PsbtCommands

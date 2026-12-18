@@ -67,6 +67,17 @@ example : type_of% @MoveUtxos.computeOutput_spec = (∀ total fee out : Amount,
     MoveUtxos.computeOutput total fee = .ok out ↔
       out.msat + fee.msat = total.msat ∧ 0 < out.msat) := rfl
 
+example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.Input × Amount)}
+    {maximum feeRate fee : Option Amount} {p : MoveUtxos.Plan} {net : Option Address.Network}
+    {destination : String} {allow : Bool} {psbt : String} {result : PsbtCommands.Result},
+    MoveUtxos.plan values maximum feeRate fee = .ok p →
+    MoveUtxos.accept net destination allow p psbt = .ok result →
+    ∃ tx fields chosen rest, PsbtCli.inspect psbt = .ok (tx, fields) ∧ result.psbt = psbt ∧
+      chosen.Sublist (MoveUtxos.order values maximum) ∧ (chosen ++ rest).Perm values.toList ∧
+      chosen.map (fun entry => PsbtCommands.outpoint entry.1) = (Psbt.outpoints tx).map some ∧
+      (Psbt.outpoints tx).Nodup ∧ tx.outputs.size = 1 ∧
+      (Psbt.totalOut tx + result.feeSats) * 1000 = MoveUtxos.sum chosen) := rfl
+
 /-! ## Fiat conversion -/
 
 example : type_of% @Exact.round_spec = (∀ {a : Exact}, 0 < a.denominator →
