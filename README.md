@@ -125,6 +125,53 @@ cyberkrill onchain-list-utxos --addresses bc1q… --bitcoin-dir ~/.bitcoin --tim
 A request that runs out of time fails by name: `rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or a
 `timeout` in the transport error of an invoice request or a price feed.
 
+## Signing
+
+The on-chain commands hold no keys. They build an unsigned PSBT through Bitcoin Core and decode
+PSBTs; signing happens elsewhere, on the device or in the wallet that holds the keys. The only
+private key the program ever reads is the one given to `ln-encode-invoice -k`, which signs a
+Lightning invoice and never a transaction.
+
+A hand-off to a signer goes like this:
+
+1. **Create** the PSBT with `onchain-create-psbt`, `onchain-create-funded-psbt` or
+   `onchain-move-utxos`. Pass `--network` for the network the addresses belong to; it is `mainnet`
+   unless given.
+2. **Decode** it with `onchain-decode-psbt` and read the inputs, the outputs, their addresses and
+   the fee.
+3. **Sign** it on the device, checking the same outputs and fee on its screen.
+4. **Decode** what the device returns and compare it with step 2 before anything is broadcast.
+
+Before a PSBT is printed or written, the three commands that create one check what Bitcoin Core
+sent back against what was asked. Nothing is printed and no PSBT is written when a check fails.
+
+| Refusal | When |
+|---|---|
+| `psbtRequestMismatch` | The PSBT's transaction is not the one requested. For `onchain-create-psbt` and `onchain-move-utxos`: exactly the inputs asked for, in order, and exactly the outputs asked for, as scripts and amounts. For `onchain-create-funded-psbt`: every input asked for, every output asked for, and at most one more output, at the change position Core reports and, when the command chose the change address, paying that address. An address that is not one of the network given by `--network` is refused here too. |
+| `psbtFeeMismatch` | The PSBT carries its inputs' values and they do not give the fee reported: Core's `fee` for a funded PSBT, the selected total for `onchain-move-utxos`. |
+| `duplicateInput` | An outpoint is given twice, or once and again through a descriptor in `--inputs`. |
+| `insufficientFunds` | The outputs are worth more than the inputs. |
+| `feeTooHigh` | The fee is above 10,000 sat/vB, Bitcoin Core's own default ceiling, for the size predicted from the number of inputs and outputs. `--allow-high-fee` accepts such a fee. |
+
+`fee_sats` is the fee the PSBT pays:
+
+- `onchain-create-psbt`: the inputs less the outputs. Core's `createpsbt` puts no values in a
+  PSBT, so the command asks the node what each input is worth: `gettxout` for an unspent output,
+  the mempool included, and otherwise `getrawtransaction`, which for a spent output needs a node
+  that indexes transactions (`-txindex`). When the node knows neither, the command fails with the
+  node's error. `--fee-rate` is accepted and changes nothing.
+- `onchain-create-funded-psbt`: the fee Core reports, checked against the PSBT when it carries its
+  inputs' values, as a PSBT funded from the wallet does.
+- `onchain-move-utxos`: the fee given by `--fee`, or predicted from `--fee-rate`; the single output
+  is the selected total less that fee.
+
+`onchain-decode-psbt` shows an input's value only when the PSBT justifies it: a previous
+transaction must hash to the identifier the input names, and a witness output given beside it must
+agree with it. `total_input_value` is `null` when any input has no value, and `fee` is `null`
+unless every input has one and the inputs cover the outputs. The values come from the PSBT alone:
+for a segwit input that is what the PSBT's creator wrote, so the device's own display remains the
+check that counts.
+
 ## Building and checking
 
 The flake packages the official Lean v4.35.0 release for `x86_64-linux`, so Nix is the only
@@ -172,7 +219,11 @@ between. There are no stand-in servers, no captured outputs and no committed rec
   `--wallet-file` are written from its public keys; nothing is committed. Bitcoin Core judges the
   result: each PSBT from `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`
   is decoded, signed, finalized, accepted and mined by Core, and the suite checks the fee Core
-  measures against the intended fee. `onchain-list-utxos` is checked by address, by descriptor and by
+  measures against the fee the command reported. It also checks the refusals that write no PSBT:
+  addresses of another network, an input given twice, outputs above the inputs and a fee above the
+  ceiling, with `--allow-high-fee` accepting the last. PSBTs that differ from the request cannot
+  come from an honest node, so `lake test` builds them with the library and hands them to the
+  functions that judge Core's answer. `onchain-list-utxos` is checked by address, by descriptor and by
   wallet export against coins the suite paid. The refusals are checked too: wrong credentials, a
   port with nothing behind it, `--wallet-file` on the PSBT commands, and `--descriptor` with
   `--bitcoin-dir`.
@@ -246,11 +297,11 @@ The `ProofPin` module of each library and of the app states its headline theorem
 | Library | Headline theorems |
 |---|---|
 | `sha256` | The compiled `hash` equals the FIPS 180-4 specification, digests are 32 bytes, and `sha256d` is the specification applied twice. |
-| `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
+| `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A PSBT input has a value exactly when the PSBT justifies one: a previous transaction counts only when it hashes to the identifier the input names, and a witness output beside it must agree with it (`inputValue?_nonWitnessUtxo`). A PSBT has a fee exactly when every input has a value, and the fee plus the outputs is then the exact sum of those values, with no 64-bit wrap (`fee?_spec`). `matchesRequest` holds exactly when a transaction spends the requested inputs to the requested outputs: the same outpoints in order and the same scripts and amounts as a multiset, or, for a funded request, every requested outpoint and the requested outputs once the one output at the change position is set aside (`matchesRequest_spec`). A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
 | `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
 | `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
 | `http-curl` | `HttpCurl.parseFinalHeaders` reads the header text libcurl hands over, which holds every response head of an exchange. A head ended by CRLF and the same head ended by bare line feeds give the same fields when no line holds a carriage return. Any number of 1xx interim heads before the final head (a 103 Early Hints with its own `Location`, for one) contribute nothing; 101 is final. Lines after the final head's blank line, such as trailers, are ignored. `HttpCurl.requestFinalHeaders` returns those fields. |
-| `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient half up to a millisatoshi and then applies the requested precision. Both amounts must fit in 64 bits, and nonzero fiat must produce a positive result. No function the app defines is `partial`. A frozenkrill export, an invoice file and an invite file pass only as one JSON value with no trailing data, no known field written twice and no lone surrogate where a string is read; an unsigned field passes only when written in digits. `Frozenkrill.parseValue` refuses an export under another wallet name, and `CoreRpc.decodeValue` returns the `result` field of a JSON object if and only if `result` is present and `error` is absent or null. A change position counts only when written as an integer, never as `1.0`, `1e0` or `-0`. `CoreRpc.amount` reads a Core JSON amount exactly or refuses it, and `CoreRpc.amountJson` writes one that `CoreRpc.amount` reads back unchanged. Before a request is printed `CoreRpc.wireJson` canonicalizes zero `JsonNumber` values and preserves every nonzero `JsonNumber` value, string, boolean, and null. Only `changepos` is ever cleared in a funded-PSBT result. `TimeoutFlags.parseTimeoutMs` accepts a text if and only if it is digits followed by nothing, `s` or `ms` and comes to between 1 and 3,600,000 milliseconds; what it accepts is never zero and fits the HTTP client's 32-bit limit unchanged. In `onchain-dca-report` a price or an amount is exactly the JSON number read and lies strictly inside binary64's finite range; the profit is the value today less what was invested, and equals the sum of every coin's own gain; the average cost times the bitcoin with a known price is what was invested, and the percentage times what was invested is the profit times one hundred, each being zero instead of a division when its divisor is not positive. Through `JsonBounds.parse` (used for `onchain-dca-report` price-history replies and cache files), JSON reaches the parser only as at most one mebibyte of UTF-8 in which the reader is below 128 levels of nesting after every prefix and every number is within the limits on length, digits and exponent. `DcaReport.cachedPrice` accepts a cache entry only when its `date` and case-insensitive `currency` match the requested key, and `DcaReport.encodeCache` produces only buffers accepted back by `cachedPrice`. `DcaReport.scanResult` accepts a `scantxoutset` reply if and only if `success` is true with a `bestblock` string and an `unspents` array, and `DcaReport.mergeScans` never combines branches scanned at different `bestblock` tips. |
+| `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. A PSBT the command hands on spends exactly the chosen inputs, in order and each a different outpoint, and its one output and the reported fee add up to exactly what those inputs are worth (`MoveUtxos.accept_conserves`). `ln-generate-invoice` answers only with an invoice whose amount is the amount asked for and whose description hash is the SHA-256 of the service's metadata (`GenerateInvoice.verifyInvoice_spec`, `accepted_verified`). Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient once, to the precision asked for: half up to a millisatoshi or to a satoshi, or down to a satoshi. The nearest millisatoshi and the result must fit in 64 bits, and nonzero fiat must produce a positive result. No function the app defines is `partial`. A frozenkrill export, an invoice file and an invite file pass only as one JSON value with no trailing data, no known field written twice and no lone surrogate where a string is read; an unsigned field passes only when written in digits. `Frozenkrill.parseValue` refuses an export under another wallet name, and `CoreRpc.decodeValue` returns the `result` field of a JSON object if and only if `result` is present and `error` is absent or null. A change position counts only when written as an integer, never as `1.0`, `1e0` or `-0`. `CoreRpc.amount` reads a Core JSON amount exactly or refuses it, and `CoreRpc.amountJson` writes one that `CoreRpc.amount` reads back unchanged. Before a request is printed `CoreRpc.wireJson` canonicalizes zero `JsonNumber` values and preserves every nonzero `JsonNumber` value, string, boolean, and null. Only `changepos` is ever cleared in a funded-PSBT result. `TimeoutFlags.parseTimeoutMs` accepts a text if and only if it is digits followed by nothing, `s` or `ms` and comes to between 1 and 3,600,000 milliseconds; what it accepts is never zero and fits the HTTP client's 32-bit limit unchanged. In `onchain-dca-report` a price or an amount is exactly the JSON number read and lies strictly inside binary64's finite range; the profit is the value today less what was invested, and equals the sum of every coin's own gain; the average cost times the bitcoin with a known price is what was invested, and the percentage times what was invested is the profit times one hundred, each being zero instead of a division when its divisor is not positive. Through `JsonBounds.parse` (used for `onchain-dca-report` price-history replies and cache files), JSON reaches the parser only as at most one mebibyte of UTF-8 in which the reader is below 128 levels of nesting after every prefix and every number is within the limits on length, digits and exponent. `DcaReport.cachedPrice` accepts a cache entry only when its `date` and case-insensitive `currency` match the requested key, and `DcaReport.encodeCache` produces only buffers accepted back by `cachedPrice`. `DcaReport.scanResult` accepts a `scantxoutset` reply if and only if `success` is true with a `bestblock` string and an `unspents` array, and `DcaReport.mergeScans` never combines branches scanned at different `bestblock` tips. |
 
 Known limits:
 
@@ -270,6 +321,13 @@ Known limits:
   its HTTP status check are not proved), while `JsonBounds.parse_spec`, `cachedPrice_key`, and `encodeCache_valid` treat
   `Lean.Json.parse` as an opaque step. A
   test in `lake test` checks that the app's scanner and that parser accept the same texts.
+- The checks `onchain-create-psbt` and `onchain-create-funded-psbt` run on Core's PSBT call the
+  proved `matchesRequest`, `totalIn?` and `totalOut`; the two functions that combine them
+  (`PsbtCommands.exact`, `PsbtCommands.funded`) are tested, not proved. The fee of
+  `onchain-create-psbt` rests on what the node says each input is worth, and a funded PSBT that
+  carries no input values has its fee reported as Core gave it.
+- The fee ceiling is measured against the size predicted for P2WPKH inputs and 22-byte output
+  scripts, not the size of the signed transaction.
 - Base58Check is proved sound (an accepted string has a matching checksum). It gives no guaranteed
   detection of typing errors, so none is claimed.
 
@@ -301,6 +359,7 @@ reason is one of these.
 - `--fee-rate` and `--fee` need a unit, such as `15sats`; a bare number is refused with
   `feeUnitRequired`. The Reference reads it as BTC.
 - The help for price conversion says nine feeds with a quorum of three, which is what both do.
+- A fiat amount for an output is rounded once, half up to a whole satoshi, from the exact quotient.
 
 **BOLT #11**
 - The signing hash covers the invoice as written, as BOLT #11 says. The Reference hashes a re-encoding,
@@ -313,11 +372,36 @@ reason is one of these.
 - Refused, where the Reference accepts: non-canonical CompactSize key types and proprietary subtypes, a
   global extended key whose path length differs from its depth, and version 2 fields in a version 0
   PSBT.
+- `onchain-decode-psbt` gives an input a value only when the PSBT justifies it: a previous
+  transaction under another identifier, or one that disagrees with the witness output beside it,
+  gives none. Totals are exact sums that never wrap at 64 bits. `total_input_value` is `null` when
+  an input has no value, and `fee` is `null` unless every input has one and the inputs cover the
+  outputs, where a truncated subtraction prints 0. Among the published BIP174, BIP370 and BIP371
+  valid vectors this changes one output: the fee of "PSBT with 0 inputs" is `null`.
+
+**Creating PSBTs** (see [Signing](#signing))
+- `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos` refuse a PSBT from
+  Bitcoin Core that is not the transaction requested (`psbtRequestMismatch`) or whose own input
+  values do not give the fee reported (`psbtFeeMismatch`). The Reference makes neither check.
+- The addresses are read for the network given by `--network`, which the Reference ignores on these
+  commands. A regtest, testnet or signet address now needs its `--network`; without it the command
+  is refused with `psbtRequestMismatch` after Core has answered.
+- `fee_sats` of `onchain-create-psbt` is the fee the PSBT pays, inputs less outputs. The Reference
+  prints 0, or with `--fee-rate` a prediction that the PSBT need not pay. `--fee-rate` is still
+  accepted there and changes nothing. Outputs worth more than the inputs are refused with
+  `insufficientFunds`, and an input whose value the node cannot give fails with the node's error.
+- An outpoint given twice, or once and again through a descriptor, is refused with
+  `duplicateInput`. Without the refusal Core builds a PSBT that spends it twice, which no node
+  accepts, and `onchain-move-utxos` would count its value twice.
+- A fee above 10,000 sat/vB is refused with `feeTooHigh` unless `--allow-high-fee` is given.
 
 **LNURL**
 - URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,
   IPv6, other IPv4 spellings, non-ASCII hosts and `xn--` hosts are refused with `unsupportedUrlForm`,
   and other schemes with `unsupportedScheme`.
+- `ln-generate-invoice` refuses an invoice that is not for the amount asked, or whose description
+  hash is not the SHA-256 of the metadata the service sent, with `lnurlInvoiceMismatch` (LUD-06).
+  The Reference does not make this check.
 
 **Files and flags**
 - `generate-mnemonic -o FILE` creates a new file with mode `0600` and refuses an existing path with
@@ -366,13 +450,12 @@ seconds on a price lookup of `onchain-dca-report`. The port's defaults and the f
 them are under [Time limits](#time-limits). A reply to an invoice request, a guardian request, a
 Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB.
 
-- JSON replies to `ln-generate-invoice`, `fm-fetch-config`, and `onchain-dca-report` price history
-  and cache files may hold numbers of at most 2048 characters, 1024 digits and an exponent of at
-  most 1024, and nesting of at most 127 levels (fiat price-feed replies enforce nesting up to 127
-  levels, exact decimal bounds on selected quotes, and binary64 finite range on non-selected
-  numbers; Bitcoin Core RPC replies are not yet preflight-bounded, tracked in `lck-7li`). A URL or
-  redirect target in `fm-fetch-config` may be at most
-  8192 bytes.
+- JSON replies to `ln-generate-invoice`, `fm-fetch-config`, Bitcoin Core calls and
+  `onchain-dca-report` price history, its cache files, and the invoice, invite and wallet-export
+  files the commands read may hold numbers of at most 2048 characters, 1024 digits and an exponent
+  of at most 1024, and nesting of at most 127 levels (fiat price-feed replies enforce nesting up
+  to 127 levels, exact decimal bounds on selected quotes, and binary64 finite range on
+  non-selected numbers). A URL or redirect target in `fm-fetch-config` may be at most 8192 bytes.
 - libcurl decides some malformed replies to `fm-fetch-config` before the port sees them: folded header
   lines are joined, conflicting `Location` fields and a blank line before the status line are refused,
   chunked bodies are decoded by its rules, and a trailer field of 4096 bytes or more ends the body. The
