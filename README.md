@@ -234,8 +234,8 @@ LEAN_CC=$PWD/result/bin/musl-static-cc ./result/bin/lake build
 It is a package and not a check. `nix flake check` builds `checks.x86_64-linux.default` and
 `checks.x86_64-linux.local`, neither of which depends on it, so the checks and the default
 `nix build` still use the official glibc release and do not pay for this build.
-The first build took about 20 minutes with `--cores 8`, 19 of them in Lean's own build; after
-that it comes from the Nix store. The build keeps to the cores Nix allows it.
+The first build compiles Lean from source; subsequent builds reuse the Nix store output. The
+build keeps to the cores Nix allows it.
 
 - **Sources.** Lean at `eb6cafb7290e8bd5f2937522d8d804f58f02bafc` (tag v4.35.0), and the three
   things Lean's CMake would download, each fetched by hash and put where CMake looks for it:
