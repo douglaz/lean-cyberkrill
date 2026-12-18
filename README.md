@@ -54,6 +54,8 @@ mode-`0600` file atomically.
 | `onchain-dca-report` | Report what a descriptor's coins cost on the days they were bought and what they are worth today |
 
 Hardware wallets, Electrum, Esplora and the MCP server of the Reference are not ported.
+[`docs/migrating-from-cyberkrill.md`](docs/migrating-from-cyberkrill.md) lists what a user or a script
+of the Reference will find different.
 
 The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
 directory that holds Core's `.cookie` file (for regtest, the `regtest` directory inside the data
@@ -714,3 +716,14 @@ copyright notice and licence files. Distributing the static binary carries these
   lightning/bolts contributors, a link to the licence, and the note "extracted and reformatted".
 - **GCC runtime library exception** (`libstdc++.a`, `libgcc.a`, `libgcc_eh.a`): no condition on the
   binary, which GCC compiled. Listed for completeness.
+
+### Release material
+
+- [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md): the notices above, component by component.
+- [`docs/package-split.md`](docs/package-split.md): a split recommendation for each package.
+- [`docs/upstream-patches/`](docs/upstream-patches/README.md): the upstream fixes as local patches,
+  not yet sent.
+- [`docs/migrating-from-cyberkrill.md`](docs/migrating-from-cyberkrill.md): the guide for users of the
+  Reference.
+- `scripts/equivalence-run.sh`: the offline comparison with the Reference described under
+  [Equivalence](#equivalence).
