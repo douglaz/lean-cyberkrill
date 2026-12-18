@@ -179,11 +179,15 @@ def dcaCache : IO Unit := do
     check "cache write leaves no temp files"
       ((← (System.FilePath.mk directory).readDir).map (·.fileName) == #["btc_usd_2024-01-01.json"])
     writeCache directory "usd" "2024-01-04" 10000 warn
+    let snapshot := System.FilePath.mk directory / "snapshot.json"
+    IO.FS.hardLink (cacheFile directory "usd" "2024-01-04") snapshot
     writeCache directory "usd" "2024-01-04" 20000 warn
-    check "cache overwrite" (
+    check "cache overwrite replaces inode atomically" (
       (← readCache (cacheFile directory "usd" "2024-01-04")).toOption == some 20000 &&
+      (← readCache snapshot).toOption == some 10000 &&
       (← (System.FilePath.mk directory).readDir).all (fun e => !e.fileName.endsWith ".tmp") &&
       (← warnings.get).isEmpty)
+    IO.FS.removeFile snapshot
     -- A file as the Reference writes it.
     IO.FS.writeFile (cacheFile directory "eur" "2024-01-01")
       "{\n  \"date\": \"2024-01-01\",\n  \"currency\": \"eur\",\n  \"price\": 38123.456789\n}"
@@ -229,7 +233,41 @@ def dcaCache : IO Unit := do
       "dcaCacheWarning: Failed to write cache file\n"])
     check "failed cache rename cleans up temp file"
       ((← (root / "taken").readDir).map (·.fileName) == #["btc_usd_2024-01-03.json"])
-    IO.println "cache written, replaced, read, hit and warned about: 9/9"
+    -- Numeric-boundary cacheability: a history price whose serialized cache entry stays within
+    -- JsonBounds round-trips through the cache; one whose serialized exponent exceeds 1024 warns
+    -- instead of publishing an unreadable cache file that would fail the next run.
+    let boundaryRequests ← IO.mkRef 0
+    let boundaryWarnings ← IO.mkRef #[]
+    let boundaryWarn := fun (text : String) => boundaryWarnings.modify (·.push text)
+    let boundaryContext := fun (priceText : String) => ({
+      request := fun _ => do
+        boundaryRequests.modify (· + 1)
+        return .ok {
+          status := 200, headers := #[]
+          body := ("{\"market_data\":{\"current_price\":{\"usd\":" ++ priceText ++ "}}}").toUTF8 }
+      sleep := fun _ => pure () } : Context)
+    let cacheable ← historical (boundaryContext "0.0000000001e-1024")
+      {} "2024-01-05" "usd" (some directory) boundaryWarn
+    let cacheableAgain ← historical (boundaryContext "0.0000000001e-1024")
+      {} "2024-01-05" "usd" (some directory) boundaryWarn
+    check "boundary price round-trips through cache" (
+      priced cacheable == some (ofNumber ⟨1, 1034⟩) &&
+      priced cacheableAgain == some (ofNumber ⟨1, 1034⟩) &&
+      (← boundaryRequests.get) == 1 && (← boundaryWarnings.get).isEmpty &&
+      (← readCache (cacheFile directory "usd" "2024-01-05")).toOption == some (ofNumber ⟨1, 1034⟩))
+    boundaryRequests.set 0
+    let uncacheable ← historical (boundaryContext "0.00000000001e-1024")
+      {} "2024-01-06" "usd" (some directory) boundaryWarn
+    let uncacheableAgain ← historical (boundaryContext "0.00000000001e-1024")
+      {} "2024-01-06" "usd" (some directory) boundaryWarn
+    check "uncacheable boundary price warns without corrupting cache" (
+      priced uncacheable == some (ofNumber ⟨1, 1035⟩) &&
+      priced uncacheableAgain == some (ofNumber ⟨1, 1035⟩) &&
+      (← boundaryRequests.get) == 2 &&
+      !(← (cacheFile directory "usd" "2024-01-06").pathExists) &&
+      (← boundaryWarnings.get) == #["dcaCacheWarning: Failed to write cache file\n",
+        "dcaCacheWarning: Failed to write cache file\n"])
+    IO.println "cache written, replaced, read, hit, bounded and warned about: 11/11"
   finally
     IO.FS.removeDirAll root
 

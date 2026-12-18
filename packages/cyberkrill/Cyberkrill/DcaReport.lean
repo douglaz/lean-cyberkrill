@@ -221,14 +221,14 @@ def readCache (path : System.FilePath) : IO (Except Error Rat) := do
     return cachedPrice bytes
   catch _ => return .error (failure "dcaCache: read failed")
 
-private def writeAndFlush (handle : IO.FS.Handle) (text : String) : IO Unit := do
-  handle.putStr text
+private def writeAndFlush (handle : IO.FS.Handle) (bytes : ByteArray) : IO Unit := do
+  handle.write bytes
   handle.flush
 
-private def writeFileAtomic (tmp target : System.FilePath) (text : String) : IO Unit := do
+private def writeFileAtomic (tmp target : System.FilePath) (bytes : ByteArray) : IO Unit := do
   let handle ← IO.FS.Handle.mk tmp .writeNew
   try
-    writeAndFlush handle text
+    writeAndFlush handle bytes
     IO.FS.rename tmp target
   catch e =>
     try
@@ -238,20 +238,25 @@ private def writeFileAtomic (tmp target : System.FilePath) (text : String) : IO 
     throw e
 
 /-- Keep a price for later runs. A cache that cannot be written is a warning, not a failure.
-The entry is written to a fresh temporary file in the cache directory, flushed, and renamed
-into place so concurrent readers never observe partial JSON. -/
+The serialized bytes are validated with `cachedPrice` before publishing via a fresh temporary
+file in the cache directory and `IO.FS.rename` (with best-effort temp-file cleanup on write
+or rename failure), so concurrent readers never observe partial JSON and later runs never
+fail on a written entry. -/
 def writeCache (directory currency date : String) (price : Rat) (warn : String → IO Unit) :
     IO Unit := do
-  let created ← try IO.FS.createDirAll directory; pure true catch _ => pure false
-  if !created then warn "dcaCacheWarning: Failed to create cache directory\n"
-  else
-    try
-      let nonce := Bitcoin.Hex.encode (← IO.getRandomBytes 8)
-      let tmp := System.FilePath.mk directory / s!".btc_{currency.toLower}_{date}.{nonce}.tmp"
-      let text := (Json.mkObj [
-        ("date", .str date), ("currency", .str currency), ("price", render price)]).pretty
-      writeFileAtomic tmp (cacheFile directory currency date) text
-    catch _ => warn "dcaCacheWarning: Failed to write cache file\n"
+  let bytes := (Json.mkObj [
+    ("date", .str date), ("currency", .str currency), ("price", render price)]).pretty.toUTF8
+  match cachedPrice bytes with
+  | .error _ => warn "dcaCacheWarning: Failed to write cache file\n"
+  | .ok _ =>
+    let created ← try IO.FS.createDirAll directory; pure true catch _ => pure false
+    if !created then warn "dcaCacheWarning: Failed to create cache directory\n"
+    else
+      try
+        let nonce := Bitcoin.Hex.encode (← IO.getRandomBytes 8)
+        let tmp := System.FilePath.mk directory / s!".btc_{currency.toLower}_{date}.{nonce}.tmp"
+        writeFileAtomic tmp (cacheFile directory currency date) bytes
+      catch _ => warn "dcaCacheWarning: Failed to write cache file\n"
 
 /-- The price of a currency in a history answer, at `market_data.current_price`. -/
 def priceOf (value : Json) (currency : String) : Option Rat := do

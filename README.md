@@ -259,11 +259,12 @@ Known limits:
   proved, and so is the day a block time falls on, which `lake test` compares with the standard
   library's calendar on 8000 times up to year 9999.
 - `Lean.Json.parse` delegates to the toolchain's `partial` parser (`Lean.Json.Parser.anyCore`), so
-  no theorem reasons about it or names a function that calls it. The app's theorems say what its
-  own total functions do with the text and with each value the parser can return: they stop at
-  `Frozenkrill.parseValue` and `CoreRpc.decodeValue`. The steps before those, `Frozenkrill.parse`
-  and `CoreRpc.decodeResponse` with its HTTP status check, are not proved. A test in `lake test`
-  checks that the app's scanner and that parser accept the same texts.
+  no theorem reasons about its internals. The app's theorems say what its own total functions do
+  with the text and with each value the parser can return: `Frozenkrill.parseValue` and
+  `CoreRpc.decodeValue` take parsed values (`Frozenkrill.parse` and `CoreRpc.decodeResponse` with
+  its HTTP status check are not proved), while `JsonBounds.parse_spec` treats `Lean.Json.parse` as
+  an opaque step between its total size/UTF-8/bounds guard and its total `finiteNumbers` check. A
+  test in `lake test` checks that the app's scanner and that parser accept the same texts.
 - Base58Check is proved sound (an accepted string has a matching checksum). It gives no guaranteed
   detection of typing errors, so none is claimed.
 
