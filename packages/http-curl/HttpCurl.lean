@@ -2,6 +2,8 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
+import HttpCurl.FinalHeaders
+import HttpCurl.ProofPin
 
 /-! # HttpCurl
 
@@ -250,7 +252,8 @@ private def parseDetailedHeaders (bytes : ByteArray) : ParsedHeaders := Id.run d
 without embedded credentials are accepted. NUL in C-string inputs, invalid header
 names, CR/LF in values, and GET bodies return a structured error before connecting.
 HTTPS selects SSL_CERT_FILE per request, then the test hook, then system probes. -/
-private def requestImpl (req : Request) (detailed : Bool) : IO (Except Error AcquiredResponse) := do
+private def requestImpl (req : Request) (detailed : Bool) (finalHead : Bool := false) :
+    IO (Except Error AcquiredResponse) := do
   if hasNul req.url || !(req.url.startsWith "http://" || req.url.startsWith "https://") then
     return invalid
   let authority := ((req.url.splitOn "://").drop 1).headD ""
@@ -303,11 +306,13 @@ private def requestImpl (req : Request) (detailed : Bool) : IO (Except Error Acq
   else
     let some headerText := String.fromUTF8? raw.headers
       | return .error (.curl 8 "Invalid response header encoding")
-    for line in headerText.splitOn "\r\n" do
-      match line.splitOn ":" with
-      | name :: value :: rest =>
-        headers := headers.push (name.toLower, (String.intercalate ":" (value :: rest)).trimAscii.toString)
-      | _ => pure ()
+    if finalHead then headers := parseFinalHeaders headerText
+    else
+      for line in headerText.splitOn "\r\n" do
+        match line.splitOn ":" with
+        | name :: value :: rest =>
+          headers := headers.push (name.toLower, (String.intercalate ":" (value :: rest)).trimAscii.toString)
+        | _ => pure ()
   return .ok {
     status := raw.status
     headers := headers
@@ -331,6 +336,17 @@ def validResponseHeaders (bytes : ByteArray) : Bool :=
 The opt-in requestDetailed shares every input guard and resource bound. -/
 def request (req : Request) : IO (Except Error Response) := do
   let result ← requestImpl req false
+  return do
+    let acquired ← result
+    match acquired.bodyError with
+    | some error => throw error
+    | none => return acquired.toResponse
+
+/-- `request`, with the headers of the final response only: `parseFinalHeaders` leaves out the
+head of an interim response such as 103 Early Hints and any trailer, and reads lines that end
+in a bare line feed. A caller that follows a redirect reads `Location` from this. -/
+def requestFinalHeaders (req : Request) : IO (Except Error Response) := do
+  let result ← requestImpl req false true
   return do
     let acquired ← result
     match acquired.bodyError with

@@ -26,6 +26,7 @@ private def caseNames : Array String :=
   #["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9",
     "T10", "T11", "T12", "T13",
     "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9",
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7",
     "E1", "E2"]
 
 private def runCase (name http tls closed ca : String) : IO Unit := do
@@ -104,6 +105,54 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
     check "T13 one byte over limit" (match ← request { base with
         url := http ++ "/one-over", maxResponseBytes := 64 } with
       | .error (.tooLarge n) => n == 64 | _ => false)
+  | "F1" | "F2" =>
+    -- 103 Early Hints carries fields of its own before the final 302.
+    let url := http ++ (if name == "F1" then "/early-hints" else "/early-hints-bare-lf")
+    let r ← success s!"{name} final head" (← requestFinalHeaders { base with url })
+    check s!"{name} final status" (r.status == 302)
+    check s!"{name} only the fields of the final head, in order" (r.headers ==
+      #[("location", "/status-404/final"), ("x-stage", "final"), ("content-length", "0")])
+    if name == "F1" then
+      let legacy ← success "F1 legacy request" (← request { base with url })
+      check "F1 legacy request still lists every header line"
+        (legacy.headers.filter (·.1 == "x-stage") == #[("x-stage", "interim"), ("x-stage", "final")] &&
+          legacy.headers.contains ("link", "</interim>; rel=preload"))
+      -- An interim Location is never the one a caller reads, whether libcurl refuses the
+      -- exchange or hands it over.
+      let hinted ← requestFinalHeaders { base with url := http ++ "/early-hints-location" }
+      check "F1 an interim Location is never returned" (match hinted with
+        | .error _ => true
+        | .ok r => r.headers.filter (·.1 == "location") == #[("location", "/status-404/final")])
+  | "F3" =>
+    let r ← success "F3 bare line feeds" (← requestFinalHeaders { base with url := http ++ "/bare-lf" })
+    check "F3 status and body" (r.status == 200 && r.body == "ok".toUTF8)
+    check "F3 fields" (r.headers == #[("x-line-ending", "bare"), ("content-length", "2")])
+  | "F4" =>
+    let r ← success "F4 trailers" (← requestFinalHeaders { base with url := http ++ "/trailers" })
+    check "F4 status and body" (r.status == 200 && r.body == "ok".toUTF8)
+    check "F4 trailer lines are not headers"
+      (r.headers == #[("transfer-encoding", "chunked"), ("trailer", "X-After")])
+  | "F5" =>
+    let stable := fun (r : Response) => r.headers.filter (·.1 != "date")
+    let req := { base with headers := #[("X-Echo", "same")] }
+    let final ← success "F5 final head" (← requestFinalHeaders req)
+    let legacy ← success "F5 legacy request" (← request req)
+    check "F5 one head parses as before" (stable final == stable legacy &&
+      final.status == legacy.status && final.headers.contains ("x-echo-x-echo", "same"))
+  | "F6" =>
+    let quick ← success "F6 reply inside the limit"
+      (← requestFinalHeaders { base with url := http ++ "/delay-100/echo", totalTimeoutMs := 1500 })
+    check "F6 completed" (is2xx quick)
+    let start ← IO.monoMsNow
+    let slow ← requestFinalHeaders { base with url := http ++ "/delay-1500/echo", totalTimeoutMs := 300 }
+    check "F6 timeout kind" (match slow with | .error (.timeout 28 _) => true | _ => false)
+    check "F6 timeout bound" ((← IO.monoMsNow) - start <= 1200)
+  | "F7" =>
+    let r ← success "F7 redirect" (← requestFinalHeaders { base with url := http ++ "/redirect-2/x" })
+    check "F7 redirect is returned, not followed"
+      (r.status == 302 && r.headers.contains ("location", "/redirect-1/x"))
+    let missing ← success "F7 status" (← requestFinalHeaders { base with url := http ++ "/status-404/x" })
+    check "F7 status segment" (missing.status == 404)
   | "C1" => check "C1 environment CA" (is2xx (← success "C1 environment CA" (← request tlsReq)))
   | "C2" => check "C2 untrusted CA" (isTls (← request tlsReq))
   | "C3" => check "C3 ignore NIX CA" (isTls (← request tlsReq))
@@ -165,8 +214,8 @@ private def runTests (only : Option String) : IO Unit := do
           check s!"{name} child exit {result.exitCode}" (result.exitCode == 0)
           IO.println s!"{name}: PASS"
           count := count + 1
-        check "pinned case count" (count == if only.isSome then 1 else 24)
-        IO.println s!"http-curl cases: {count}/{if only.isSome then 1 else 24}"
+        check "pinned case count" (count == if only.isSome then 1 else 31)
+        IO.println s!"http-curl cases: {count}/{if only.isSome then 1 else 31}"
 
 def main (args : List String) : IO Unit := do
   match args with

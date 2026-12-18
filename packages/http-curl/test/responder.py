@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 # Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
-"""Loopback endpoint for the C binding's transport tests. It echoes requests and stands for no service."""
+"""Loopback endpoint for the C binding's transport tests. It echoes requests and stands for no service.
+
+Path segments ask for transport behaviour, in any combination: `delay-<ms>` waits before replying,
+`status-<code>` replies with that status, and `redirect-<n>` answers 302 to the same path with
+`n` one lower until it is zero."""
 import argparse
 import base64
 import http.server
@@ -29,8 +33,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.respond()
 
+    def raw(self, reply):
+        """Send a reply byte for byte, for heads the standard library would not write."""
+        self.wfile.write(reply)
+        self.wfile.flush()
+        self.close_connection = True
+
     def respond(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        segments = self.path.split("?")[0].split("/")
+        options = {}
+        for segment in segments:
+            name, _, value = segment.partition("-")
+            if name in ("delay", "status", "redirect") and value.isdigit():
+                options[name] = int(value)
+        if "delay" in options:
+            time.sleep(options["delay"] / 1000)
+        # An interim head with fields of its own, before the final redirect.
+        final = b"HTTP/1.1 302 Found\r\nLocation: /status-404/final\r\nX-Stage: final\r\n" \
+            b"Content-Length: 0\r\n\r\n"
+        early = b"HTTP/1.1 103 Early Hints\r\nLink: </interim>; rel=preload\r\nX-Stage: interim\r\n\r\n" + final
+        if self.path == "/early-hints":
+            return self.raw(early)
+        if self.path == "/early-hints-bare-lf":
+            return self.raw(early.replace(b"\r\n", b"\n"))
+        if self.path == "/early-hints-location":
+            return self.raw(b"HTTP/1.1 103 Early Hints\r\nLocation: /stall\r\n\r\n" + final)
+        if self.path == "/bare-lf":
+            return self.raw(b"HTTP/1.1 200 OK\nX-Line-Ending: bare\nContent-Length: 2\n\nok")
+        if self.path == "/trailers":
+            return self.raw(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-After\r\n\r\n"
+                            b"2\r\nok\r\n0\r\nX-After: body\r\nLocation: /trailer\r\n\r\n")
+        if options.get("redirect", 0) > 0:
+            target = "/".join(f"redirect-{options['redirect'] - 1}" if s.startswith("redirect-") else s
+                              for s in segments)
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path == "/empty-reply":
             self.close_connection = True
             return
@@ -47,7 +88,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
             return
-        status = 200
+        status = options.get("status", 200)
         if self.path == "/auth":
             expected = "Basic " + base64.b64encode(b"synthetic-user:synthetic-password").decode()
             status = 200 if self.headers.get("Authorization") == expected else 401
