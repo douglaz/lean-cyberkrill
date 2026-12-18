@@ -14,6 +14,7 @@ import Cyberkrill.CoreRpc
 import Cyberkrill.MoveUtxosProofs
 import Cyberkrill.FiatProofs
 import Cyberkrill.FrozenkrillProofs
+import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.ProofPin
 
 /-! # Cyberkrill

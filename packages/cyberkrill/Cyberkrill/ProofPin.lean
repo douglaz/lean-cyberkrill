@@ -4,6 +4,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.FiatProofs
 import Cyberkrill.FrozenkrillProofs
+import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.MoveUtxosProofs
 
 /-! # Statement pins
@@ -135,3 +136,60 @@ example : type_of% @parse_rejects_wrong_wallet = (∀ (text : String) (j : Json)
     string j "wallet" ≠ .ok "frozenkrill" → ∃ e, parse text = .error e) := rfl
 
 end Frozenkrill
+
+/-! ## The invoice file of `ln-encode-invoice` and the invite file of `fm-encode-invite` -/
+
+namespace InvoiceJson
+open Lean JsonText
+
+example : invoiceNumbers =
+    ["amount_msats", "timestamp_millis", "expiry_seconds", "min_final_cltv_expiry"] := rfl
+
+example : type_of% @parseSyntax_consumes = (∀ {cs : List Char} {value : Syntax}
+    {rest : Rest (skip cs).length}, parseSyntax cs = some (value, rest) →
+      rest.1.length < (skip cs).length) := rfl
+
+example : type_of% @digits_spec = (∀ literal : List Char,
+    digits literal = true ↔ literal ≠ [] ∧ ∀ c ∈ literal, '0' ≤ c ∧ c ≤ '9') := rfl
+
+example : type_of% @structFields_spec = (∀ (value : Syntax) (known : List String)
+    (fields : List (String × Syntax)), structFields value known = .ok fields ↔
+      value = .object fields true ∨
+      ∃ values, value = .array values ∧ values.length = known.length ∧
+        fields = known.zip values) := rfl
+
+example : type_of% @checkObject_spec = (∀ (value : Syntax) (known numbers : List String)
+    (fields : List (String × Syntax)), checkObject value known numbers = .ok fields ↔
+      structFields value known = .ok fields ∧
+      ((fields.map (·.1)).filter (known.contains ·)).Nodup ∧
+      ∀ field ∈ fields, fieldValid known numbers field = true) := rfl
+
+example : type_of% @fieldValid_number = (∀ {known numbers : List String} {key : String}
+    {literal : List Char}, fieldValid known numbers (key, .atom (.number, literal)) = true →
+      key ∈ numbers → digits literal = true) := rfl
+
+example : type_of% @validateSyntax_spec = (∀ input : String,
+    validateSyntax input = .ok () ↔ ∃ root rest fields,
+      parseSyntax input.toList = some (root, rest) ∧ skip rest.1 = [] ∧
+      checkObject root invoiceFields invoiceNumbers = .ok fields ∧
+      ∀ field ∈ fields, invoiceField field = true) := rfl
+
+example : type_of% @validateInviteSyntax_spec = (∀ input : String,
+    validateInviteSyntax input = .ok () ↔ ∃ root rest fields,
+      parseSyntax input.toList = some (root, rest) ∧ skip rest.1 = [] ∧
+      structFields root inviteFields = .ok fields ∧
+      ((fields.map (·.1)).filter (inviteFields.contains ·)).Nodup ∧
+      ∀ field ∈ fields, inviteField field = true) := rfl
+
+example : type_of% @structObject_spec = (∀ (value : Json) (fields : List String) (result : Json),
+    structObject value fields = .ok result ↔
+      (∃ members, value = .obj members ∧ result = value) ∨
+      (∃ values, value = .arr values ∧ values.size = fields.length ∧
+        result = Json.mkObj (fields.zip values.toList))) := rfl
+
+example : type_of% @enumName_spec = (∀ (value : Json) (name : String),
+    enumName value = .ok name ↔
+      value = .str name ∨
+        ∃ members, value = .obj members ∧ members.toList = [(name, .null)]) := rfl
+
+end InvoiceJson
