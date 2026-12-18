@@ -59,7 +59,7 @@ def separator (cs : List Char) : List Char :=
 
 -- Search left to right, retaining the first syntactic match even when its
 -- numeric bounds fail. Each separator is at most one ASCII space or hyphen.
-def firstMultisig : List Char → Option (String × String)
+def firstMultisig : List Char → Option (List Char × List Char)
   | [] => none
   | c :: rest =>
     let cs := c :: rest
@@ -68,16 +68,26 @@ def firstMultisig : List Char → Option (String × String)
     let found := match afterM with
       | 'o' :: 'f' :: tail =>
         let n := (separator tail).takeWhile digit
-        if m.isEmpty || n.isEmpty then none else some (String.ofList m, String.ofList n)
+        if m.isEmpty || n.isEmpty then none else some (m, n)
       | _ => none
     found.orElse fun _ => firstMultisig rest
+
+/-- Decimal digits read onto `acc`; any other character refuses the whole run. -/
+def digitsNatAux (acc : Nat) : List Char → Option Nat
+  | [] => some acc
+  | c :: rest => if digit c then digitsNatAux (acc * 10 + (c.toNat - '0'.toNat)) rest else none
+
+/-- A nonempty run of decimal digits as a number; anything else is refused. -/
+def digitsNat : List Char → Option Nat
+  | [] => none
+  | c :: rest => if digit c then digitsNatAux (c.toNat - '0'.toNat) rest else none
 
 def singlesig (value : String) : Except String Bool := do
   let value := value.toLower
   if value == "singlesig" then return true
   let some (m, n) := firstMultisig value.toList | throw "sigtype"
-  let some m := m.toNat? | throw "sigtype"
-  let some n := n.toNat? | throw "sigtype"
+  let some m := digitsNat m | throw "sigtype"
+  let some n := digitsNat n | throw "sigtype"
   unless m ≤ 4294967295 && n ≤ 4294967295 && 0 < m && m ≤ n && n ≤ 15 do throw "sigtype"
   return false
 

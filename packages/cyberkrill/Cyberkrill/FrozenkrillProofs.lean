@@ -2,7 +2,6 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
-import Std.Data.String.ToNat
 import Bitcoin.DecideExcept
 import Cyberkrill.Frozenkrill
 
@@ -46,33 +45,14 @@ theorem u32_eq_ok_iff (j : Json) (n : Nat) :
     u32 j = .ok n ↔ j = .num ⟨n, 0⟩ ∧ n ≤ 4294967295 := by
   rw [u32_spec, getNat?_eq_ok_iff]
 
-/-- A run of digits read as a number, as `singlesig` reads what `firstMultisig` returns. -/
-private theorem toNat?_ofList_digits {ds : List Char} (nonempty : ds ≠ [])
-    (all : ∀ c ∈ ds, digit c = true) :
-    (String.ofList ds).toNat? = some (Nat.ofDigitChars 10 ds 0) := by
-  have isDigit : ∀ c ∈ ds, c.isDigit = true := fun c mem => by
-    have := all c mem
-    simp only [digit, Bool.and_eq_true, decide_eq_true_eq] at this
-    simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq]
-    exact this
-  rw [String.toNat?_eq_some_ofDigitChars (String.isNat_of_isDigit (by simpa using nonempty)
-    (by simpa using isDigit))]
-  congr 2
-  simp only [String.toList_ofList]
-  exact List.filter_eq_self.mpr fun c mem => by
-    have := isDigit c mem
-    simp only [bne_iff_ne, ne_eq]
-    rintro rfl
-    simp [Char.isDigit] at this
-
 /-- The signature type is single only for `singlesig` in any letter case, and multiple only for
 the first `m of n` with `0 < m ≤ n ≤ 15`. Everything else is refused. -/
 theorem singlesig_spec (value : String) (single : Bool) :
     singlesig value = .ok single ↔
       (single = true ∧ value.toLower = "singlesig") ∨
       (single = false ∧ value.toLower ≠ "singlesig" ∧ ∃ m n a b,
-        firstMultisig value.toLower.toList = some (m, n) ∧ m.toNat? = some a ∧ n.toNat? = some b ∧
-        0 < a ∧ a ≤ b ∧ b ≤ 15) := by
+        firstMultisig value.toLower.toList = some (m, n) ∧ digitsNat m = some a ∧
+        digitsNat n = some b ∧ 0 < a ∧ a ≤ b ∧ b ≤ 15) := by
   unfold singlesig
   by_cases lower : value.toLower = "singlesig"
   · simp [lower, pure, Except.pure]
@@ -83,13 +63,13 @@ theorem singlesig_spec (value : String) (single : Bool) :
     | some pair =>
       obtain ⟨m, n⟩ := pair
       simp only [Option.some.injEq, Prod.mk.injEq]
-      cases hm : m.toNat? with
+      cases hm : digitsNat m with
       | none =>
         simp only [throw, throwThe, MonadExceptOf.throw, reduceCtorEq, false_iff]
         rintro ⟨_, _, _, _, _, ⟨rfl, rfl⟩, ha, _⟩
         simp [hm] at ha
       | some a =>
-        cases hn : n.toNat? with
+        cases hn : digitsNat n with
         | none =>
           simp only [throw, throwThe, MonadExceptOf.throw, reduceCtorEq, false_iff]
           rintro ⟨_, _, _, _, _, ⟨rfl, rfl⟩, _, hb, _⟩
@@ -288,32 +268,15 @@ example : u32 (.num ⟨4294967295, 0⟩) = .ok 4294967295 := by decide
 example : (u32 (.num ⟨4294967296, 0⟩)).isOk = false ∧ (u32 (.num ⟨-1, 0⟩)).isOk = false ∧
     (u32 (.num ⟨15, 1⟩)).isOk = false ∧ (u32 (.str "1")).isOk = false := by decide
 
-/-! Signature types. `String.toNat?` does not reduce in the kernel, so the multisig cases go
-through `singlesig_spec`. -/
+/-! Signature types: digit runs and their numbers, then whole values. -/
 
-private theorem two : "2".toNat? = some 2 :=
-  toNat?_ofList_digits (ds := ['2']) (by decide) (by decide)
-
-private theorem three : "3".toNat? = some 3 :=
-  toNat?_ofList_digits (ds := ['3']) (by decide) (by decide)
+example : digitsNat "4294967296".toList = some 4294967296 := by decide +kernel
+example : digitsNat [] = none ∧ digitsNat "1a".toList = none := by decide +kernel
 
 example : singlesig "SingleSig" = .ok true := by decide +kernel
-example : singlesig "2-of-3" = .ok false :=
-  (singlesig_spec _ _).mpr (.inr ⟨rfl, by decide +kernel, "2", "3", 2, 3, by decide +kernel, two,
-    three, by omega⟩)
+example : singlesig "2-of-3" = .ok false := by decide +kernel
 example : (singlesig "multisig").isOk = false := by decide +kernel
-example (single : Bool) : singlesig "3of2" ≠ .ok single := by
-  intro accepted
-  rcases (singlesig_spec _ _).mp accepted with ⟨_, lower⟩ | ⟨_, _, m, n, a, b, found, ha, hb, _⟩
-  · exact absurd lower (by decide +kernel)
-  · have first : firstMultisig "3of2".toLower.toList = some ("3", "2") := by decide +kernel
-    rw [first] at found
-    cases found
-    rw [three] at ha
-    rw [two] at hb
-    cases ha
-    cases hb
-    omega
+example (single : Bool) : singlesig "3of2" ≠ .ok single := by cases single <;> decide +kernel
 
 /-! Surrogate escapes: a pair passes, either half alone does not. -/
 

@@ -111,8 +111,8 @@ example : type_of% @singlesig_spec = (∀ (value : String) (single : Bool),
     singlesig value = .ok single ↔
       (single = true ∧ value.toLower = "singlesig") ∨
       (single = false ∧ value.toLower ≠ "singlesig" ∧ ∃ m n a b,
-        firstMultisig value.toLower.toList = some (m, n) ∧ m.toNat? = some a ∧
-        n.toNat? = some b ∧ 0 < a ∧ a ≤ b ∧ b ≤ 15)) := rfl
+        firstMultisig value.toLower.toList = some (m, n) ∧ digitsNat m = some a ∧
+        digitsNat n = some b ∧ 0 < a ∧ a ≤ b ∧ b ≤ 15)) := rfl
 
 example : type_of% @checkObject_spec = (∀ (value : Syntax) (known : List String)
     (fields : List (String × Syntax)), checkObject value known = .ok fields ↔
