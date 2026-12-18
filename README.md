@@ -359,8 +359,12 @@ seconds on a price lookup of `onchain-dca-report`. The port's defaults and the f
 them are under [Time limits](#time-limits). A reply to an invoice request, a guardian request, a
 Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB.
 
-- HTTP service replies (`convert-amount`/fiat feeds, `ln-generate-invoice`, `fm-fetch-config`, and `onchain-dca-report` price history and cache files; Bitcoin Core RPC replies are not yet preflight-bounded, tracked in `lck-7li`) may hold numbers of at most 2048 characters, 1024 digits and an exponent of at most
-  1024, and nesting of at most 127 levels. A URL or redirect target in `fm-fetch-config` may be at most
+- JSON replies to `ln-generate-invoice`, `fm-fetch-config`, and `onchain-dca-report` price history
+  and cache files may hold numbers of at most 2048 characters, 1024 digits and an exponent of at
+  most 1024, and nesting of at most 127 levels (fiat price-feed replies enforce nesting up to 127
+  levels and binary64 finite range without the 1024-digit/exponent cap; Bitcoin Core RPC replies
+  are not yet preflight-bounded, tracked in `lck-7li`). A URL or redirect target in
+  `fm-fetch-config` may be at most
   8192 bytes.
 - libcurl decides some malformed replies to `fm-fetch-config` before the port sees them: folded header
   lines are joined, conflicting `Location` fields and a blank line before the status line are refused,
