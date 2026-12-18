@@ -272,8 +272,9 @@ build outside the sandbox.
 ### The static binary
 
 `nix build .#cyberkrill-static` links `cyberkrill` statically against musl with that toolchain
-(`nix/musl/cyberkrill-static.nix`). The binary needs nothing at run time, no shared library, no
-loader and no Nix store path, so it runs on x86_64 Linux without Nix.
+(`nix/musl/cyberkrill-static.nix`). The binary needs no shared library, no dynamic loader, and no
+Nix store closure (only Linux `/dev/urandom` at startup and a CA bundle for HTTPS commands), so it
+runs on x86_64 Linux without Nix.
 
 ```bash
 nix build -L .#cyberkrill-static
@@ -300,7 +301,8 @@ neither script runs in a check.
   against. The build checks that `pkg-config --static libcurl` points at no other OpenSSL and that
   `CURL_STATIC_DEPS` lists exactly the libraries pkg-config names besides OpenSSL and libc.
 - **What the build checks.** It links a second time with `-Wl,--trace,--trace`, requires the same
-  bytes, and prints each archive the link took members from. `nuke-refs` blanks the Nix store
+  bytes, prints each archive the link took members from, and asserts that `libssl.a` and
+  `libcrypto.a` come only from `pkgsStatic.openssl` with no glibc archive linked. `nuke-refs` blanks the Nix store
   paths compiled into the libraries as text (OpenSSL's configuration directory, the public suffix
   list's source path, Lean's header path in assertion messages); none is read by the commands, and
   Nix refuses the output if it still refers to any store path (`allowedReferences = [ ]`). Then
@@ -318,14 +320,15 @@ neither script runs in a check.
   the Lean runtime opens when it starts. Every run has an empty environment apart from the
   variable it names. It runs `version`, `convert-amount`, `ln-decode-invoice`,
   `ln-encode-invoice` (with the BOLT #11 example key, decoded again), `fm-encode-invite`,
-  `fm-decode-invite`, `onchain-decode-psbt` and `generate-mnemonic`, whose words it never prints,
-  only the exit status and the word count. Then `fm-fetch-config` reads an invite whose guardian
-  is `wss://127.0.0.1:8443/` from a TLS endpoint in the same network namespace, which has only
-  the loopback interface: with `SSL_CERT_FILE` naming the test CA; with `SSL_CERT_FILE` and
-  `NIX_SSL_CERT_FILE` unset and the test CA at `/etc/ssl/certs/ca-certificates.crt`; with no CA,
-  which must fail before any request; and with a CA that did not sign the endpoint, which must
-  fail. The endpoint serves one configuration written in the script and stands for no service.
-  The script prints each command, its exit status, its output and the root's file listing.
+  `fm-decode-invite`, `onchain-decode-psbt` and `generate-mnemonic`, whose stdout and stderr it
+  never prints, only the exit status and the word count. Then `fm-fetch-config` exercises TLS
+  verification against `packages/http-curl/test/responder.py --tls` (`status-418`, standing for no
+  Fedimint service) in the same loopback-only network namespace: with `SSL_CERT_FILE` naming the
+  test CA, and with `SSL_CERT_FILE` and `NIX_SSL_CERT_FILE` unset and the test CA at
+  `/etc/ssl/certs/ca-certificates.crt` (both complete TLS and fail with `fmAllGuardiansFailed:
+  fmHttpStatus`); with no CA; and with a CA that did not sign the endpoint (both reject TLS with
+  `fmAllGuardiansFailed: fmTls`). The script prints each command (except `generate-mnemonic` output),
+  its exit status and the root's file listing.
 - **Differences from the default build.** The static libcurl has no GSS-API (Kerberos)
   support, which the default build's libcurl has. No command uses it.
 

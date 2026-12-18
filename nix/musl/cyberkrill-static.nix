@@ -115,6 +115,20 @@ pkgs.stdenvNoCC.mkDerivation {
     cmp "$bin" "$TMPDIR/relinked"
     echo "Archives the static link took members from, with the number of members:"
     sed -n 's/^(\([^)]*\.a\)).*/\1/p' "$TMPDIR/trace" | sort | uniq -c
+    linked_archives=$(sed -n 's/^(\([^)]*\.a\)).*/\1/p' "$TMPDIR/trace" | sort -u)
+    openssl_archives=$(printf '%s\n' "$linked_archives" | grep -E '/lib(ssl|crypto)\.a$' || true)
+    expected_openssl=$(printf '%s\n%s\n' "${opensslLibDir}/libcrypto.a" "${opensslLibDir}/libssl.a" | sort)
+    if [ "$openssl_archives" != "$expected_openssl" ]; then
+      echo "unexpected OpenSSL archives in link trace:" >&2
+      printf '%s\n' "$openssl_archives" >&2
+      echo "expected:" >&2
+      printf '%s\n' "$expected_openssl" >&2
+      exit 1
+    fi
+    if printf '%s\n' "$linked_archives" | grep -Fq "${pkgs.stdenv.cc.libc}"; then
+      echo "glibc archive appeared in static link trace" >&2
+      exit 1
+    fi
     runHook postBuild
   '';
 
