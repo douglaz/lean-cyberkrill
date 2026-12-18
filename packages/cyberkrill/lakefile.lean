@@ -45,7 +45,11 @@ executable root defines `main`. -/
 lean_exe «cyberkrill-local-suite» where
   root := `CyberkrillTests.LocalSuite
 
+/-- The Live suite: reaches the public internet. `lake test` builds it and never runs it. -/
+lean_exe «cyberkrill-live-suite» where
+  root := `CyberkrillTests.LiveSuite
+
 @[test_driver]
 lean_exe CyberkrillTests where
   extraDepTargets := #[`cyberkrill]
-  needs := #[`@/«cyberkrill-local-suite»:exe]
+  needs := #[`@/«cyberkrill-local-suite»:exe, `@/«cyberkrill-live-suite»:exe]
