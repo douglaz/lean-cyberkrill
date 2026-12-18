@@ -121,10 +121,11 @@ def signerNode : IO Unit := do
       funded false none (reply ⟨2, more, #[pay 4001 5, pay 2499 9, pay 3000 6], 0⟩ 5000 500 1),
       PsbtCommands.funded (some .mainnet) false inputs outputs none (reply answer 5000 500 1)].all
         (refused "psbtRequestMismatch"))
-  check "funded: a fee other than the one the PSBT pays is refused"
+  check "funded: a fee other than the one the PSBT pays, or one its values cannot show, is refused"
     (refused "psbtFeeMismatch" (funded false none (reply answer 5000 499 1)) &&
       refused "psbtFeeMismatch" (funded false none (reply answer 5000 501 1)) &&
-      refused "psbtFeeMismatch" (funded false none (reply answer 4000 500 1)))
+      refused "psbtFeeMismatch" (funded false none (reply answer 4000 500 1)) &&
+      refused "psbtFeeMismatch" (funded false none ((reply answer 5000 500 1).setObjVal! "psbt" (.str (bare answer)))))
   -- Three inputs and three outputs are predicted at 308 virtual bytes.
   check "funded: a fee above 10000 sat/vB is refused unless allowed"
     (feeOf (funded false none (reply answer 3084500 3080000 1)) == some 3080000 &&

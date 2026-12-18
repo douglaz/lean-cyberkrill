@@ -238,8 +238,8 @@ def created (allowHighFee : Bool) (tx : Transaction) (total : Nat) (psbt : Strin
 
 /-- `onchain-create-funded-psbt`'s answer from the node's reply: the PSBT spends every input asked
 for, pays exactly the outputs asked for and at most one more, at the change position the node
-names and to the change address when one was asked for. When the PSBT carries its inputs' values,
-the fee the node reports is the fee it pays. -/
+names and to the change address when one was asked for. The PSBT carries its inputs' values, and
+the fee the node reports is the fee they leave after the outputs. -/
 def funded (net : Option Address.Network) (allowHighFee : Bool) (inputs : Array CoreRpc.Input)
     (outputs : Array (String × Amount)) (change : Option String) (raw : Json) : Except Error Result := do
   let psbt ← (raw.getObjValAs? String "psbt").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
@@ -259,8 +259,8 @@ def funded (net : Option Address.Network) (allowHighFee : Bool) (inputs : Array 
     else if 0 ≤ result.changePosition then pure (some result.changePosition.toNat)
     else throw mismatch
   matched (.funded script position) (request net inputs outputs) tx
-  if let some total := Psbt.totalIn? tx fields then
-    unless Psbt.totalOut tx + feeSats = total do throw feeMismatch
+  let some total := Psbt.totalIn? tx fields | throw feeMismatch
+  unless Psbt.totalOut tx + feeSats = total do throw feeMismatch
   withinCeiling allowHighFee tx feeSats
   return { psbt, feeSats, changePosition := toJson result.changePosition }
 

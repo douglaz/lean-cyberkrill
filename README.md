@@ -148,7 +148,7 @@ sent back against what was asked. Nothing is printed and no PSBT is written when
 | Refusal | When |
 |---|---|
 | `psbtRequestMismatch` | The PSBT's transaction is not the one requested. For `onchain-create-psbt` and `onchain-move-utxos`: exactly the inputs asked for, in order, and exactly the outputs asked for, as scripts and amounts. For `onchain-create-funded-psbt`: every input asked for, every output asked for, and at most one more output, at the change position Core reports and, when the command chose the change address, paying that address. An address that is not one of the network given by `--network` is refused here too. |
-| `psbtFeeMismatch` | The PSBT carries its inputs' values and they do not give the fee reported: Core's `fee` for a funded PSBT, the selected total for `onchain-move-utxos`. |
+| `psbtFeeMismatch` | The input values in the PSBT do not give the fee reported: Core's `fee` for a funded PSBT, which must carry every input's value, and the selected total for `onchain-move-utxos` when the PSBT carries values. |
 | `duplicateInput` | An outpoint is given twice, or once and again through a descriptor in `--inputs`. |
 | `insufficientFunds` | The outputs are worth more than the inputs. |
 | `feeTooHigh` | The fee is above 10,000 sat/vB, Bitcoin Core's own default ceiling, for the size predicted from the number of inputs and outputs. `--allow-high-fee` accepts such a fee. |
@@ -160,8 +160,8 @@ sent back against what was asked. Nothing is printed and no PSBT is written when
   the mempool included, and otherwise `getrawtransaction`, which for a spent output needs a node
   that indexes transactions (`-txindex`). When the node knows neither, the command fails with the
   node's error. `--fee-rate` is accepted and changes nothing.
-- `onchain-create-funded-psbt`: the fee Core reports, checked against the PSBT when it carries its
-  inputs' values, as a PSBT funded from the wallet does.
+- `onchain-create-funded-psbt`: the fee Core reports, checked against the input values the PSBT
+  carries, as a PSBT funded from the wallet does. One that lacks a value is refused.
 - `onchain-move-utxos`: the fee given by `--fee`, or predicted from `--fee-rate`; the single output
   is the selected total less that fee.
 
@@ -324,8 +324,7 @@ Known limits:
 - The checks `onchain-create-psbt` and `onchain-create-funded-psbt` run on Core's PSBT call the
   proved `matchesRequest`, `totalIn?` and `totalOut`; the two functions that combine them
   (`PsbtCommands.exact`, `PsbtCommands.funded`) are tested, not proved. The fee of
-  `onchain-create-psbt` rests on what the node says each input is worth, and a funded PSBT that
-  carries no input values has its fee reported as Core gave it.
+  `onchain-create-psbt` rests on what the node says each input is worth.
 - `MoveUtxos.accept_conserves` and the check on an LNURL invoice take the parsed PSBT and the
   decoded invoice as given: `PsbtCli.inspect` and the invoice decoder call libsecp256k1 for the
   keys and signatures they hold, which no theorem covers. `lake test` shows `ln-generate-invoice`
@@ -387,7 +386,8 @@ reason is one of these.
 **Creating PSBTs** (see [Signing](#signing))
 - `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos` refuse a PSBT from
   Bitcoin Core that is not the transaction requested (`psbtRequestMismatch`) or whose own input
-  values do not give the fee reported (`psbtFeeMismatch`). The Reference makes neither check.
+  values do not give the fee reported (`psbtFeeMismatch`); a funded PSBT with an input whose value
+  it does not carry is refused the same way. The Reference makes neither check.
 - The addresses are read for the network given by `--network`, which the Reference ignores on these
   commands. A regtest, testnet or signet address now needs its `--network`; without it the command
   is refused with `psbtRequestMismatch` after Core has answered.
