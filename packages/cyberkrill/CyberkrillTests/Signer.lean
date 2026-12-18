@@ -147,7 +147,20 @@ def signerNode : IO Unit := do
       refused "feeTooHigh" (funded false none (reply answer 3084501 3080001 1)) &&
       feeOf (funded true none (reply answer 3084501 3080001 1)) == some 3080001)
   IO.println "node answers to the PSBT commands: 12/12"
+  let noChange := { answer with outputs := honest.outputs }
+  let zeroFee := reply noChange 2000 0 (-1)
+  check "funded: an explicit zero fee is accepted" (feeOf (funded false none zeroFee) == some 0)
   let checks := [
+    ("funded: a change index cannot wrap to 1",
+      refused "psbtRequestMismatch" (funded false none (reply answer 5000 500 4294967297))),
+    ("funded: a change index cannot wrap to -1",
+      refused "psbtRequestMismatch" (funded false none (reply noChange 5000 3000 4294967295))),
+    ("funded: a numeric change position outside i64 cannot default to -1",
+      refused "psbtRequestMismatch" (funded false none (reply noChange 5000 3000 9223372036854775808))),
+    ("funded: a cleared change position cannot stand for -1",
+      refused "psbtRequestMismatch" (funded false none ((reply noChange 5000 3000 (-1)).setObjVal! "changepos" .null))),
+    ("funded: a null fee cannot stand for zero",
+      refused "rpcInvalidAmount" (funded false none (zeroFee.setObjVal! "fee" .null))),
     ("create: a changed locktime is refused",
       refused "psbtRequestMismatch" (exact (some .regtest) { honest with locktime := 1 })),
     ("create: a changed sequence is refused",

@@ -253,8 +253,8 @@ def funded (net : Option Address.Network) (allowHighFee : Bool) (inputs : Array 
     (outputs : Array (String × Amount)) (change : Option String) (raw : Json) : Except Error Result := do
   let psbt ← (raw.getObjValAs? String "psbt").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
   let (tx, fields) ← inspected psbt
-  let result ← (CoreRpc.fundedCommandResult raw).mapError (fun e => Error.onchain e.message)
-  let fee ← exactWholeSat result.fee
+  let rawFee ← (raw.getObjVal? "fee").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
+  let fee ← exactWholeSat (← (CoreRpc.amount rawFee).mapError (fun e => Error.onchain e.message))
   let feeSats := fee.msat / 1000
   unless feeSats ≤ 18446744073709551615 do
     throw (.onchain "invalidFee: Fee exceeds unsigned 64-bit satoshis")
@@ -264,14 +264,16 @@ def funded (net : Option Address.Network) (allowHighFee : Bool) (inputs : Array 
     | some address => match Address.decodeScript net address with
       | .ok script => pure (some script)
       | .error _ => throw mismatch
-  let position ← if result.changePosition = -1 then pure none
-    else if 0 ≤ result.changePosition then pure (some result.changePosition.toNat)
+  let changePosition ← (raw.getObjValAs? Int "changepos").mapError (fun _ => mismatch)
+  let position ← if changePosition = -1 then pure none
+    else if 0 ≤ changePosition && changePosition.toNat < tx.outputs.size then
+      pure (some changePosition.toNat)
     else throw mismatch
   matched (.funded script position) (request net inputs outputs) tx
   let some total := Psbt.totalIn? tx fields | throw feeMismatch
   unless Psbt.totalOut tx + feeSats = total do throw feeMismatch
   withinCeiling allowHighFee tx feeSats
-  return { psbt, feeSats, changePosition := toJson result.changePosition }
+  return { psbt, feeSats, changePosition := toJson changePosition }
 
 /-- Read only the requested array element, matching the command's response
 consumption. The strict CoreRpc.getRawTransaction API remains unchanged. -/
