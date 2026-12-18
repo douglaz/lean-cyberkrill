@@ -69,8 +69,10 @@ private def ended (child : IO.Process.Child stdio) (tenths : Nat) : IO Bool := d
     IO.sleep 100
   return (← child.tryWait).isSome
 
-/-- Stop the node: ask it, then signal it, then kill it. Never leaves it running. -/
+/-- Stop the node: ask it, then signal it, then kill it. Never leaves it running. A node that
+has already ended is not asked: whatever answers on its port by then is not ours. -/
 private def stop (node : Node) : IO Unit := do
+  if (← node.child.tryWait).isSome then return
   let asked ← run "bitcoin-cli" (cliArgs node.dataDir node.port node.auth ++ #["stop"])
   if asked.exitCode == 0 && (← ended node.child 300) then return
   try node.child.kill catch _ => pure ()
