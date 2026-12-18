@@ -148,29 +148,37 @@ sent back against what was asked. Nothing is printed and no PSBT is written when
 | Refusal | When |
 |---|---|
 | `psbtRequestMismatch` | The PSBT's transaction is not the one requested. For `onchain-create-psbt` and `onchain-move-utxos`: exactly the inputs asked for, in order, and exactly the outputs asked for, as scripts and amounts. For `onchain-create-funded-psbt`: distinct input outpoints containing every input asked for, every output asked for, and at most one more output, at the change position Core reports and, when the command chose the change address, paying that address. An address that is not one of the network given by `--network` is refused here too. |
-| `psbtFeeMismatch` | The input values in the PSBT do not give the fee reported, or the PSBT carries unjustified (forged previous transaction or disagreeing witness/non-witness) or partially populated input UTXO records: Core's `fee` for a funded PSBT (which must carry every input's justified value), the selected total for `onchain-move-utxos` when UTXO records are present, and justified or all-absent input UTXO records for `onchain-create-psbt`. |
+| `psbtFeeMismatch` | The PSBT carries unjustified input UTXO records (a previous transaction whose hash does not match the outpoint, an out-of-range index, or disagreeing witness and non-witness outputs), carries UTXO records on only some inputs, lacks input values on `onchain-create-funded-psbt`, or has input values that disagree with the reported fee (Core's `fee` for `onchain-create-funded-psbt`, or the selected total for `onchain-move-utxos` when UTXO records are present). |
 | `duplicateInput` | An outpoint is given twice, or once and again through a descriptor in `--inputs`. |
 | `insufficientFunds` | The outputs are worth more than the inputs. |
 | `feeTooHigh` | The fee is above 10,000 sat/vB, Bitcoin Core's own default ceiling, for the size predicted from the number of inputs and outputs. `--allow-high-fee` accepts such a fee. |
 
-`fee_sats` is the fee the PSBT pays:
+`fee_sats` is the fee computed from the PSBT's inputs and outputs (subject to the witness-only
+caveat below):
 
-- `onchain-create-psbt`: the inputs less the outputs. Core's `createpsbt` puts no values in a
-  PSBT, so the command asks the node what each input is worth: `gettxout` for an unspent output,
-  the mempool included, and otherwise `getrawtransaction`, which for a spent output needs a node
-  that indexes transactions (`-txindex`). When the node knows neither, the command fails with the
-  node's error. `--fee-rate` is accepted and changes nothing.
+- `onchain-create-psbt`: inputs less outputs, from the PSBT's input values when present, or—since
+  Core's `createpsbt` puts no values in a PSBT—by asking the node what each input is worth:
+  `gettxout` for an unspent output, the mempool included, and otherwise `getrawtransaction`,
+  which for a spent output needs a node that indexes transactions (`-txindex`). When the node
+  knows neither, the command fails with the node's error. `--fee-rate` is accepted and changes
+  nothing.
 - `onchain-create-funded-psbt`: the fee Core reports, checked against the input values the PSBT
-  carries, as a PSBT funded from the wallet does. One that lacks a value is refused.
+  carries (for a witness-only input, the amount declared in its `witness_utxo` field). One that
+  lacks a justified value on any input is refused.
 - `onchain-move-utxos`: the fee given by `--fee`, or predicted from `--fee-rate`; the single output
-  is the selected total less that fee.
+  is the selected total less that fee, checked against the PSBT's input values when present.
 
 `onchain-decode-psbt` shows an input's value only when the PSBT justifies it: a previous
 transaction must hash to the identifier the input names, and a witness output given beside it must
 agree with it. `total_input_value` is `null` when any input has no value, and `fee` is `null`
-unless every input has one and the inputs cover the outputs. The values come from the PSBT alone:
-for a segwit input that is what the PSBT's creator wrote, so the device's own display remains the
-check that counts.
+unless every input has one and the inputs cover the outputs.
+
+Both `onchain-decode-psbt` and the creation checks (`onchain-create-psbt`,
+`onchain-create-funded-psbt` and `onchain-move-utxos`, including the funded fee check and the
+`feeTooHigh` ceiling) use the amount declared in `witness_utxo` when an input has no
+`non_witness_utxo` (and node RPC answers when `onchain-create-psbt` or `onchain-move-utxos`
+receives a bare PSBT). For SegWit inputs that amount comes from the PSBT's creator, so the
+signer's own verification and display remain the check that counts.
 
 ## Building and checking
 
@@ -297,7 +305,7 @@ The `ProofPin` module of each library and of the app states its headline theorem
 | Library | Headline theorems |
 |---|---|
 | `sha256` | The compiled `hash` equals the FIPS 180-4 specification, digests are 32 bytes, and `sha256d` is the specification applied twice. |
-| `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A PSBT input has a value exactly when the PSBT justifies one: a previous transaction counts only when it hashes to the identifier the input names, and a witness output beside it must agree with it (`inputValue?_nonWitnessUtxo`). A PSBT has a fee exactly when every input has a justified value and the inputs cover the outputs, and the fee plus the outputs is then the exact sum of those values, with no 64-bit wrap (`fee?_spec`). `noInputUtxos` holds exactly when the field-map count matches the inputs and every input omits both `witness_utxo` and `non_witness_utxo` (`noInputUtxos_spec`). `matchesRequest` holds exactly when a transaction spends the requested inputs to the requested outputs: the same outpoints in order and the same scripts and amounts as a multiset, or, for a funded request, distinct input outpoints containing every requested outpoint and the requested outputs once the one output at the change position is set aside (`matchesRequest_spec`). A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
+| `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A PSBT input has a value exactly when the PSBT justifies one: a witness output alone gives its declared amount (`inputValue?_witnessUtxo`), while a previous transaction counts only when it hashes to the identifier the input names, and a witness output beside it must agree with it (`inputValue?_nonWitnessUtxo`). A PSBT has a fee exactly when every input has a justified value and the inputs cover the outputs, and the fee plus the outputs is then the exact sum of those values, with no 64-bit wrap (`fee?_spec`). `noInputUtxos` holds exactly when the field-map count matches the inputs and every input omits both `witness_utxo` and `non_witness_utxo` (`noInputUtxos_spec`). `matchesRequest` holds exactly when a transaction spends the requested inputs to the requested outputs: the same outpoints in order and the same scripts and amounts as a multiset, or, for a funded request, distinct input outpoints containing every requested outpoint and the requested outputs once the one output at the change position is set aside (`matchesRequest_spec`). A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
 | `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
 | `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
 | `http-curl` | `HttpCurl.parseFinalHeaders` reads the header text libcurl hands over, which holds every response head of an exchange. A head ended by CRLF and the same head ended by bare line feeds give the same fields when no line holds a carriage return. Any number of 1xx interim heads before the final head (a 103 Early Hints with its own `Location`, for one) contribute nothing; 101 is final. Lines after the final head's blank line, such as trailers, are ignored. `HttpCurl.requestFinalHeaders` returns those fields. |
@@ -323,8 +331,11 @@ Known limits:
   test in `lake test` checks that the app's scanner and that parser accept the same texts.
 - The checks `onchain-create-psbt` and `onchain-create-funded-psbt` run on Core's PSBT call the
   proved `matchesRequest`, `totalIn?`, `noInputUtxos` and `totalOut`; the functions that combine them
-  (`PsbtCommands.exact`, `PsbtCommands.funded`, `PsbtCommands.checkedTotalIn?`) are tested, not proved. The fee of
-  `onchain-create-psbt` rests on what the node says each input is worth.
+  (`PsbtCommands.exact`, `PsbtCommands.funded`, `PsbtCommands.checkedTotalIn?`) are tested, not proved.
+  Across `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`, a
+  witness-only input uses the `witness_utxo` amount declared in the PSBT (and bare inputs rest on
+  what the node says each input is worth), so `fee_sats`, the funded fee check, and the fee ceiling
+  rely on those declared values.
 - `MoveUtxos.accept_conserves` and the check on an LNURL invoice take the parsed PSBT and the
   decoded invoice as given: `PsbtCli.inspect` and the invoice decoder call libsecp256k1 for the
   keys and signatures they hold, which no theorem covers. `lake test` shows `ln-generate-invoice`
@@ -391,10 +402,12 @@ reason is one of these.
 - The addresses are read for the network given by `--network`, which the Reference ignores on these
   commands. A regtest, testnet or signet address now needs its `--network`; without it the command
   is refused with `psbtRequestMismatch` after Core has answered.
-- `fee_sats` of `onchain-create-psbt` is the fee the PSBT pays, inputs less outputs. The Reference
-  prints 0, or with `--fee-rate` a prediction that the PSBT need not pay. `--fee-rate` is still
-  accepted there and changes nothing. Outputs worth more than the inputs are refused with
-  `insufficientFunds`, and an input whose value the node cannot give fails with the node's error.
+- `fee_sats` of `onchain-create-psbt` is inputs less outputs computed from the PSBT's input values
+  (when present, trusting `witness_utxo` on witness-only inputs) or from the node's UTXO/transaction
+  lookup. The Reference prints 0, or with `--fee-rate` a prediction that the PSBT need not pay.
+  `--fee-rate` is still accepted there and changes nothing. Outputs worth more than the inputs are
+  refused with `insufficientFunds`, and an input whose value the node cannot give fails with the
+  node's error.
 - An outpoint given twice, or once and again through a descriptor, is refused with
   `duplicateInput`. Without the refusal Core builds a PSBT that spends it twice, which no node
   accepts, and `onchain-move-utxos` would count its value twice.

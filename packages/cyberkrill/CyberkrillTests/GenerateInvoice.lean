@@ -27,8 +27,12 @@ def generateInvoiceOrdering : IO Unit := do
   IO.println "LNURL injected writer ordering: 3/3"
 
 /-- What `ln-generate-invoice` accepts as the service's invoice, on the BOLT #11 examples: the
-one for 20 mBTC that commits to the hash of a description, and one that spells its description
-out. No service is involved. -/
+one for 20 mBTC that commits to the hash of a description (`L466`), and one that spells its
+description out (`L410`). The invoice fixtures come from `../lightning/test-data/bolt11.json`,
+and the verbatim description texts are extracted and reformatted from
+https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/11-payment-encoding.md
+(commit `191462825ae341f0a27098765c075f01ca9bc6c2`, path `11-payment-encoding.md`,
+lightning/bolts contributors, CC-BY-4.0). No service is involved. -/
 def generateInvoiceVerified : IO Unit := do
   let rows ← getOk "BOLT rows" ((← load "../lightning/test-data/bolt11.json").getObjValAs? (Array Json) "valid")
   let invoice := fun name => do

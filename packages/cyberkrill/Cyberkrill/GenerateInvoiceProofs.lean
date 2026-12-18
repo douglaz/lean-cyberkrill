@@ -21,8 +21,11 @@ theorem verifyInvoice_spec (amount : Bitcoin.Amount) (metadata : String) (parts 
 
 /-! ## Witnesses, checked by the kernel
 
-The BOLT #11 example "Now send $24 for an entire list of things (hashed)": 20 mBTC, with the
-description hash the specification prints for this list. -/
+The BOLT #11 example "Now send $24 for an entire list of things (hashed)" (20 mBTC, description
+text, and description hash) is extracted and reformatted from
+https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/11-payment-encoding.md
+(commit `191462825ae341f0a27098765c075f01ca9bc6c2`, path `11-payment-encoding.md`,
+lightning/bolts contributors, CC-BY-4.0). -/
 
 private def list : String :=
   "One piece of chocolate cake, one icecream cone, one pickle, one slice of swiss cheese, " ++
