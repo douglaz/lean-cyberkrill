@@ -114,10 +114,9 @@ private theorem floorSat_iff (r : Nat) (res : Bitcoin.Amount) : floorSat ⟨r⟩
   simp only [run, Settles, ← floor_iff, Bitcoin.Amount.ofSats]
   split <;> simp at * <;> omega
 
-/-- A conversion succeeds exactly when the quote is for the amount's currency and usable, and the
-exact quotient, rounded half up to a millisatoshi and then as the precision asks, fits 64 bits and
-turns no money into none. That quotient is fiat divided by the price of one bitcoin, which is
-100000000000 millisatoshis. These conditions admit one result. -/
+/-- A conversion requires a usable quote in the amount's currency. The exact quotient in
+millisatoshis is rounded half up, then adjusted to the requested precision. Both rounded amounts
+must fit in 64 bits, and nonzero fiat must produce a positive result. -/
 theorem convertFiat_iff (fiat : FiatAmount) (currency : String) (price : Exact)
     (prec : FiatConversionPrecision) (res : Bitcoin.Amount) :
     convertFiat fiat currency price prec = .ok res ↔
@@ -284,19 +283,28 @@ example : convertFiat (usd 1 1) "USD" ⟨64000, 1⟩ .millisat = .ok ⟨1562500�
     convertFiat (usd 1 1) "USD" ⟨64000, 1⟩ .wholeSat = .ok ⟨1563000⟩ ∧
     convertFiat (usd 1 1) "USD" ⟨64000, 1⟩ .floorSat = .ok ⟨1562000⟩ := by decide +kernel
 example : convertFiat (usd 0 1) "USD" ⟨64000, 1⟩ .wholeSat = .ok ⟨0⟩ := by decide +kernel
-example : convertFiat (usd 18446744073709551615 100000000000) "USD" ⟨1, 1⟩ .millisat =
-    .ok ⟨18446744073709551615⟩ := by decide +kernel
+example : convertFiat (usd 1 200000000000) "USD" ⟨1, 1⟩ .millisat = .ok ⟨1⟩ ∧
+    convertFiat (usd 18446744073709551615 100000000000) "USD" ⟨1, 1⟩ .millisat =
+      .ok ⟨18446744073709551615⟩ := by decide +kernel
 
-/-- Refused: another currency, unusable quotes, dust, and amounts past 64 bits. -/
-example : ∀ refused ∈ [
-    convertFiat (usd 1 1) "EUR" ⟨64000, 1⟩ .millisat,
-    convertFiat (usd 1 1) "USD" ⟨0, 1⟩ .millisat,
-    convertFiat (usd 1 1) "USD" ⟨64000, 0⟩ .millisat,
-    convertFiat (usd 1 0) "USD" ⟨64000, 1⟩ .millisat,
-    convertFiat (usd 1 1000000000000) "USD" ⟨1, 1⟩ .millisat,
-    convertFiat (usd 1 1000000000) "USD" ⟨1, 1⟩ .floorSat,
-    convertFiat (usd 18446744073709551616 100000000000) "USD" ⟨1, 1⟩ .millisat,
-    convertFiat (usd 18446744073709551615 100000000000) "USD" ⟨1, 1⟩ .wholeSat],
-    refused.isOk = false := by decide +kernel
+/-- A currency mismatch takes precedence over an invalid quote. -/
+example : convertFiat (usd 1 1) "EUR" ⟨0, 0⟩ .millisat =
+    .error (.onchain "BTC price currency mismatch: expected USD, got EUR") := by decide +kernel
+
+example : convertFiat (usd 1 1) "USD" ⟨0, 1⟩ .millisat = .error (.onchain "Invalid BTC price") ∧
+    convertFiat (usd 1 1) "USD" ⟨64000, 0⟩ .millisat = .error (.onchain "Invalid BTC price") := by
+  decide +kernel
+example : convertFiat (usd 1 0) "USD" ⟨64000, 1⟩ .millisat =
+    .error (.onchain "Invalid BTC price") := by decide +kernel
+
+example : convertFiat (usd 1 1000000000000) "USD" ⟨1, 1⟩ .millisat =
+    .error (.onchain "Converted non-zero fiat amount is less than 1 msat") ∧
+    convertFiat (usd 1 1000000000) "USD" ⟨1, 1⟩ .floorSat = .error .lessThanOneSat := by
+  decide +kernel
+
+example : convertFiat (usd 18446744073709551616 100000000000) "USD" ⟨1, 1⟩ .millisat =
+    .error (.onchain "Converted fiat amount is outside the supported range") ∧
+    convertFiat (usd 18446744073709551615 100000000000) "USD" ⟨1, 1⟩ .wholeSat =
+      .error (.onchain "Converted fiat amount is outside the supported range") := by decide +kernel
 
 end Cyberkrill

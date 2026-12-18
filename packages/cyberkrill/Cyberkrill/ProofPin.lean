@@ -22,16 +22,25 @@ example : @MoveUtxos.order = fun values maximum => match maximum with
     | none => values.toList
     | some _ => values.toList.mergeSort (fun a b => a.2.msat ≥ b.2.msat) := rfl
 
+example : type_of% @MoveUtxos.order_perm = (∀ (values : Array (CoreRpc.Input × Amount))
+    (cap : Option Amount), (MoveUtxos.order values cap).Perm values.toList) := rfl
+
+example : type_of% @MoveUtxos.order_descending = (∀ (values : Array (CoreRpc.Input × Amount))
+    (m : Amount), (MoveUtxos.order values (some m)).Pairwise (fun a b => a.2.msat ≥ b.2.msat)) := rfl
+
 example : type_of% @MoveUtxos.select_conserves = (∀ (values : Array (CoreRpc.Input × Amount))
-    (cap : Option Amount), ∃ chosen rest, (chosen ++ rest).Perm values.toList ∧
-      MoveUtxos.select values cap = ((chosen.map (·.1)).toArray, ⟨MoveUtxos.sum chosen⟩)) := rfl
+    (cap : Option Amount), ∃ chosen rest, chosen.Sublist (MoveUtxos.order values cap) ∧
+      (chosen ++ rest).Perm values.toList ∧
+      MoveUtxos.select (MoveUtxos.order values cap) cap =
+        ((chosen.map (·.1)).toArray, ⟨MoveUtxos.sum chosen⟩)) := rfl
 
 example : type_of% @MoveUtxos.select_none_all = (∀ values : Array (CoreRpc.Input × Amount),
-    MoveUtxos.select values none = (values.map (·.1), ⟨MoveUtxos.sum values.toList⟩)) := rfl
+    MoveUtxos.select (MoveUtxos.order values none) none =
+      (values.map (·.1), ⟨MoveUtxos.sum values.toList⟩)) := rfl
 
 example : type_of% @MoveUtxos.select_some_threshold = (∀ (values : Array (CoreRpc.Input × Amount))
     (m : Amount), ∃ n, n ≤ values.size ∧
-      MoveUtxos.select values (some m) =
+      MoveUtxos.select (MoveUtxos.order values (some m)) (some m) =
         ((((MoveUtxos.order values (some m)).take n).map (·.1)).toArray,
           ⟨MoveUtxos.sum ((MoveUtxos.order values (some m)).take n)⟩) ∧
       (∀ k < n, MoveUtxos.sum ((MoveUtxos.order values (some m)).take k) < m.msat) ∧
@@ -39,7 +48,8 @@ example : type_of% @MoveUtxos.select_some_threshold = (∀ (values : Array (Core
         m.msat ≤ MoveUtxos.sum ((MoveUtxos.order values (some m)).take n))) := rfl
 
 example : type_of% @MoveUtxos.select_some_empty_iff = (∀ (values : Array (CoreRpc.Input × Amount))
-    (m : Amount), (MoveUtxos.select values (some m)).1 = #[] ↔ values = #[] ∨ m.msat = 0) := rfl
+    (m : Amount), (MoveUtxos.select (MoveUtxos.order values (some m)) (some m)).1 = #[] ↔
+      values = #[] ∨ m.msat = 0) := rfl
 
 example : type_of% @MoveUtxos.resolveFee_spec = (∀ (inputs : Nat) (feeRate fee : Option Amount)
     (a : Amount), MoveUtxos.resolveFee inputs feeRate fee = .ok a ↔

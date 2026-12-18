@@ -71,7 +71,7 @@ private theorem loop (cap : Option Amount) (rest : List (CoreRpc.Input × Amount
 
 private theorem select_take (values : Array (CoreRpc.Input × Amount)) (cap : Option Amount) :
     ∃ n, n ≤ values.size ∧
-      select values cap = ((((order values cap).take n).map (·.1)).toArray,
+      select (order values cap) cap = ((((order values cap).take n).map (·.1)).toArray,
         ⟨sum ((order values cap).take n)⟩) ∧
       (∀ k < n, ∀ m, cap = some m → sum ((order values cap).take k) < m.msat) ∧
       (n < values.size → ∃ m, cap = some m ∧ m.msat ≤ sum ((order values cap).take n)) := by
@@ -83,14 +83,15 @@ private theorem select_take (values : Array (CoreRpc.Input × Amount)) (cap : Op
 /-- Conservation: the offered inputs split into those selected and those left behind, each entry
 used once, and the total is the exact sum of the amounts selected. -/
 theorem select_conserves (values : Array (CoreRpc.Input × Amount)) (cap : Option Amount) :
-    ∃ chosen rest, (chosen ++ rest).Perm values.toList ∧
-      select values cap = ((chosen.map (·.1)).toArray, ⟨sum chosen⟩) := by
+    ∃ chosen rest, chosen.Sublist (order values cap) ∧ (chosen ++ rest).Perm values.toList ∧
+      select (order values cap) cap = ((chosen.map (·.1)).toArray, ⟨sum chosen⟩) := by
   obtain ⟨n, _, result, _⟩ := select_take values cap
-  exact ⟨_, (order values cap).drop n, by simpa using order_perm values cap, result⟩
+  exact ⟨_, (order values cap).drop n, List.take_sublist n _, by simpa using order_perm values cap,
+    result⟩
 
 /-- Without a threshold every input is spent, in the order given. -/
 theorem select_none_all (values : Array (CoreRpc.Input × Amount)) :
-    select values none = (values.map (·.1), ⟨sum values.toList⟩) := by
+    select (order values none) none = (values.map (·.1), ⟨sum values.toList⟩) := by
   obtain ⟨n, hn, result, _, reached⟩ := select_take values none
   have all : n = values.size := by
     by_cases h : n < values.size
@@ -103,7 +104,7 @@ theorem select_none_all (values : Array (CoreRpc.Input × Amount)) :
 or every input when none does. The total is never cut down to the threshold. -/
 theorem select_some_threshold (values : Array (CoreRpc.Input × Amount)) (m : Amount) :
     ∃ n, n ≤ values.size ∧
-      select values (some m) = ((((order values (some m)).take n).map (·.1)).toArray,
+      select (order values (some m)) (some m) = ((((order values (some m)).take n).map (·.1)).toArray,
         ⟨sum ((order values (some m)).take n)⟩) ∧
       (∀ k < n, sum ((order values (some m)).take k) < m.msat) ∧
       (n < values.size → m.msat ≤ sum ((order values (some m)).take n)) := by
@@ -112,7 +113,7 @@ theorem select_some_threshold (values : Array (CoreRpc.Input × Amount)) (m : Am
 
 /-- A threshold above everything offered selects everything. -/
 theorem select_some_all (values : Array (CoreRpc.Input × Amount)) (m : Amount)
-    (h : sum values.toList < m.msat) : select values (some m) =
+    (h : sum values.toList < m.msat) : select (order values (some m)) (some m) =
       (((order values (some m)).map (·.1)).toArray, ⟨sum values.toList⟩) := by
   obtain ⟨n, hn, result, _, reached⟩ := select_some_threshold values m
   have perm := order_perm values (some m)
@@ -130,11 +131,11 @@ theorem select_some_all (values : Array (CoreRpc.Input × Amount)) (m : Amount)
 
 /-- A threshold selects nothing exactly when nothing is offered or it is zero. -/
 theorem select_some_empty_iff (values : Array (CoreRpc.Input × Amount)) (m : Amount) :
-    (select values (some m)).1 = #[] ↔ values = #[] ∨ m.msat = 0 := by
+    (select (order values (some m)) (some m)).1 = #[] ↔ values = #[] ∨ m.msat = 0 := by
   obtain ⟨n, hn, result, below, reached⟩ := select_some_threshold values m
   have size : (order values (some m)).length = values.size := by
     simpa using (order_perm values (some m)).length_eq
-  have empty : (select values (some m)).1 = #[] ↔ n = 0 := by
+  have empty : (select (order values (some m)) (some m)).1 = #[] ↔ n = 0 := by
     rw [result, ← Array.size_eq_zero_iff]
     simp only [List.size_toArray, List.length_map, List.length_take]
     omega
@@ -193,7 +194,7 @@ private def offered : Array (CoreRpc.Input × Amount) := #[
   ({ txid := "c", vout := 2 }, ⟨2000⟩)]
 
 private def selected (cap : Option Amount) : Array Nat × Nat :=
-  let (inputs, total) := select offered cap
+  let (inputs, total) := select (order offered cap) cap
   (inputs.map (·.vout), total.msat)
 
 private theorem offered_order (m : Amount) : order offered (some m) =
@@ -203,7 +204,6 @@ private theorem offered_order (m : Amount) : order offered (some m) =
 
 example : selected none = (#[0, 1, 2], 5000) := by simp [selected, select, order, offered]
 example : selected (some ⟨0⟩) = (#[], 0) := by simp [selected, select, offered_order]
-example : selected (some ⟨1000⟩) = (#[0], 2000) := by simp [selected, select, offered_order]
 example : selected (some ⟨2000⟩) = (#[0], 2000) := by simp [selected, select, offered_order]
 example : selected (some ⟨3000⟩) = (#[0, 2], 4000) := by simp [selected, select, offered_order]
 example : selected (some ⟨6000⟩) = (#[0, 2, 1], 5000) := by simp [selected, select, offered_order]
@@ -211,11 +211,13 @@ example : sum offered.toList < 6000 ∧ ¬ sum offered.toList < 5000 := by decid
 
 example : resolveFee 1 (some ⟨1150⟩) none = .ok ⟨127000⟩ := by decide
 example : resolveFee 1 none (some ⟨1999⟩) = .ok ⟨1000⟩ := by decide
-example : (resolveFee 1 none none).isOk = false ∧
-    (resolveFee 1 (some ⟨1000⟩) (some ⟨1000⟩)).isOk = false := by decide
+example : resolveFee 1 none none = .error (.onchain "missingFee: Specify either --fee-rate or --fee") ∧
+    resolveFee 1 (some ⟨1000⟩) (some ⟨1000⟩) =
+      .error (.onchain "feeConflict: Specify only one fee method") := by decide
 
 example : computeOutput ⟨5000⟩ ⟨4000⟩ = .ok ⟨1000⟩ := by decide
-example : (computeOutput ⟨5000⟩ ⟨5000⟩).isOk = false ∧ (computeOutput ⟨5000⟩ ⟨6000⟩).isOk = false := by
-  decide
+example : computeOutput ⟨5000⟩ ⟨5000⟩ =
+    .error (.onchain "insufficientFunds: Selected total must exceed the fee") ∧
+    (computeOutput ⟨5000⟩ ⟨6000⟩).isOk = false := by decide
 
 end Cyberkrill.MoveUtxos

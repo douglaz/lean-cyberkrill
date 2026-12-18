@@ -68,10 +68,11 @@ vector) and avoid the ones it lists.
      `bv_decide`, `axiom`, `sorry`, search tactics, `maxHeartbeats 0` and `Fact (`. Every hit is listed
      in `scripts/proof-bar-allowlist.txt`; an unlisted hit and a stale entry both fail. Test-only
      files may use `native_decide`.
-  4. Non-vacuity witnesses: an accepted and a refused `example` for a conditional headline theorem.
+  4. Non-vacuity witnesses: an accepted and a refused `example` for a conditional headline theorem,
+     checked in the default build. The app keeps these beside the theorems.
   5. Published vectors, valid and invalid, checked by the kernel with `decide` in each library's
      `Vectors` module (`ProofPin` in `sha256`). Heavy ones stay in `lake test`.
-  6. Statement pins for headline theorems in each library's `ProofPin` module.
+  6. Statement pins for headline theorems in each library's and the app's `ProofPin` module.
   7. Core lints: `lake lint --builtin-lint`, with `linter.extra` on.
 
   Never weaken a theorem the plan states; stop and report. A new allow-list entry needs its reason in

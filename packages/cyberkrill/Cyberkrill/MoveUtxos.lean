@@ -48,11 +48,11 @@ def order (values : Array (CoreRpc.Input × Amount)) (maximum : Option Amount) :
   | some _ => values.toList.mergeSort (fun a b => a.2.msat ≥ b.2.msat)
 
 /-- Take inputs in order until an optional threshold is reached, never clamping the total. -/
-def select (values : Array (CoreRpc.Input × Amount)) (maximum : Option Amount) :
+def select (ordered : List (CoreRpc.Input × Amount)) (maximum : Option Amount) :
     Array CoreRpc.Input × Amount := Id.run do
   let mut inputs := #[]
   let mut total : Amount := ⟨0⟩
-  for (input, value) in order values maximum do
+  for (input, value) in ordered do
     if maximum.any (fun cap => total.msat ≥ cap.msat) then break
     inputs := inputs.push input
     total := ⟨total.msat + value.msat⟩
@@ -87,7 +87,7 @@ def fetch (client : CoreRpc.Client) (args : Args) (maximum : Option Amount) :
     match requestedValue raw input.vout with
     | .error e => return .error (.onchain e.message)
     | .ok amount => values := values.push (input, amount)
-  let (selected, total) := select values maximum
+  let (selected, total) := select (order values maximum) maximum
   if selected.isEmpty then return .error (.onchain "emptySelection: No UTXOs selected")
   let fee ← match resolveFee selected.size args.feeRate args.fee with
     | .error e => return .error e
