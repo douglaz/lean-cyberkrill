@@ -272,9 +272,9 @@ private theorem map_of_filterMap {α β : Type} (f : α → Option β) :
       simp [fa, map_of_filterMap f l h]
 
 /-- Conservation through the PSBT. When `plan` settles what to spend and `accept` hands on the
-node's PSBT, that PSBT's transaction spends exactly the inputs chosen, in order and each a
-different outpoint, and its one output and the fee reported add up to exactly what the chosen
-inputs are worth. -/
+node's PSBT, it has locktime zero and final input sequences. It spends exactly the inputs
+chosen, in order and each a different outpoint, and its one output and the fee reported add
+up to exactly what the chosen inputs are worth. -/
 theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum feeRate fee : Option Amount}
     {p : Plan} {net : Option Address.Network} {destination : String} {allow : Bool} {psbt : String}
     {result : PsbtCommands.Result}
@@ -282,6 +282,7 @@ theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum fee
     (accepted : accept net destination allow p psbt = .ok result) :
     ∃ tx fields chosen rest,
       PsbtCli.inspect psbt = .ok (tx, fields) ∧ result.psbt = psbt ∧
+      tx.locktime = 0 ∧ (∀ input ∈ tx.inputs.toList, input.sequence = 0xffffffff) ∧
       chosen.Sublist (order values maximum) ∧ (chosen ++ rest).Perm values.toList ∧
       chosen.map (fun entry => PsbtCommands.outpoint entry.1) = (outpoints tx).map some ∧
       (outpoints tx).Nodup ∧ tx.outputs.size = 1 ∧
@@ -290,10 +291,10 @@ theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum fee
   obtain ⟨rfl, tx, fields, node⟩ := accept_ok accepted
   obtain ⟨seen, network, request, -, asked, fits⟩ := exact_ok node
   obtain ⟨chosen, rest, sub, perm, took⟩ := select_conserves values maximum
-  obtain ⟨spent, paid⟩ := (matchesRequest_spec .exact request tx).mp fits
+  obtain ⟨locktime, sequences, spent, paid⟩ := (matchesRequest_spec .exact request tx).mp fits
   rw [selection, Prod.mk.injEq] at took
   obtain ⟨selected, total⟩ := took
-  refine ⟨tx, fields, chosen, rest, seen, rfl, sub, perm, ?_⟩
+  refine ⟨tx, fields, chosen, rest, seen, rfl, locktime, sequences, sub, perm, ?_⟩
   simp only [PsbtCommands.request, Option.ite_none_right_eq_some, Option.some.injEq] at asked
   obtain ⟨⟨every, one⟩, rfl⟩ := asked
   simp only [selected, List.size_toArray, List.length_map] at every spent
@@ -381,10 +382,10 @@ private def handed (values : Array (CoreRpc.Input × Amount)) (psbt : String) : 
       fun result => (planned.total.msat, result.feeSats)
 
 private def honest : String :=
-  "cHNidP8BAHsCAAAAAqGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhAAAAAAD9////oqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqIBAAAAAP3///8BWBsAAAAAAAAWABQFBQUFBQUFBQUFBQUFBQUFBQUFBQAAAAAAAAAA"
+  "cHNidP8BAHsCAAAAAqGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhAAAAAAD/////oqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqIBAAAAAP////8BWBsAAAAAAAAWABQFBQUFBQUFBQUFBQUFBQUFBQUFBQAAAAAAAAAA"
 
 private def altered : String :=
-  "cHNidP8BAHsCAAAAAqGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhAAAAAAD9////oqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqIBAAAAAP3///8BWRsAAAAAAAAWABQFBQUFBQUFBQUFBQUFBQUFBQUFBQAAAAAAAAAA"
+  "cHNidP8BAHsCAAAAAqGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhAAAAAAD/////oqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqIBAAAAAP////8BWRsAAAAAAAAWABQFBQUFBQUFBQUFBQUFBQUFBQUFBQAAAAAAAAAA"
 
 example : handed coins honest = .ok (8000000, 1000) := by decide +kernel
 example : handed coins altered = .error PsbtCommands.mismatch := by decide +kernel

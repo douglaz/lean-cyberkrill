@@ -235,20 +235,31 @@ def listDescriptors (ctx : Context) (node : Node) : IO Unit := do
 
 /-- The binary's own decoder and Core's agree on what a PSBT spends and pays. Returns the
 inputs as outpoints and the outputs as address and satoshis, both in transaction order. -/
-def decoded (ctx : Context) (node : Node) (name psbt : String) :
+def decoded (ctx : Context) (node : Node) (name psbt : String) (bare : Bool := false) :
     IO (Array String × Array (String × Nat)) := do
   let ours ← ctx.succeeds s!"{name}: onchain-decode-psbt"
     #["onchain-decode-psbt", "--network", "regtest", psbt]
   let tx ← field (← node.callJson none "decodepsbt" #[psbt]) "tx"
+  let vin ← items tx "vin"
+  let decodedInputs ← items ours "inputs"
+  let sequences ← vin.mapM (nat · "sequence")
+  ctx.expect s!"{name}: Core preserved locktime zero and both decoders agree on sequences"
+    ((← nat tx "locktime") == 0 && (← nat ours "locktime") == 0 &&
+      (← decodedInputs.mapM (nat · "sequence")) == sequences)
+    s!"{ours.compress}\n{tx.compress}"
+  if bare then
+    ctx.expect s!"{name}: createpsbt used final sequences and the bare PSBT has no decoded fee"
+      (sequences.all (· == 0xffffffff) && (← field ours "fee").isNull)
+      s!"{ours.compress}\n{tx.compress}"
   let mut inputs := #[]
-  for input in ← items tx "vin" do
+  for input in vin do
     inputs := inputs.push s!"{← str input "txid"}:{← nat input "vout"}"
   let mut outputs := #[]
   for output in ← items tx "vout" do
     outputs := outputs.push
       (← str (← field output "scriptPubKey") "address", ← sats (← field output "value"))
   let mut ourInputs := #[]
-  for input in ← items ours "inputs" do
+  for input in decodedInputs do
     ourInputs := ourInputs.push s!"{← str input "txid"}:{← nat input "vout"}"
   let mut ourOutputs := #[]
   for output in ← items ours "outputs" do
@@ -315,7 +326,7 @@ def createPsbt (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir fun 
   ctx.expect "create-psbt reports the fee its PSBT pays and no change position"
     ((← nat plain "fee_sats") == 1000 && (← field plain "change_position").isNull &&
       (← node.served).extract before == #["createpsbt", "gettxout"]) plain.compress
-  let (inputs, outputs) ← decoded ctx node "create-psbt" (← str plain "psbt")
+  let (inputs, outputs) ← decoded ctx node "create-psbt" (← str plain "psbt") (bare := true)
   ctx.expect "create-psbt spends the input and pays both outputs"
     (inputs == #[coins[0]!.outpoint] &&
       outputs.contains (destination, 40000000) && outputs.contains (change, 59999000) &&
@@ -336,7 +347,7 @@ def createPsbt (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir fun 
   let psbt ← str written "psbt"
   ctx.expect "create-psbt files hold the JSON and the bare PSBT"
     ((← IO.FS.readFile raw) == psbt && (← nat written "fee_sats") == 1500) written.compress
-  let (inputs, outputs) ← decoded ctx node "create-psbt --fee-rate" psbt
+  let (inputs, outputs) ← decoded ctx node "create-psbt --fee-rate" psbt (bare := true)
   let _ ← expectMined ctx node "create-psbt --fee-rate" psbt inputs outputs 1500
 
 /-- `onchain-create-funded-psbt`: Core adds the change. The fee and the change position the
@@ -438,7 +449,7 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
     let psbt ← str result "psbt"
     let fee ← nat result "fee_sats"
     let total := selected.foldl (fun sum coin => sum + coin.sats) 0
-    let (inputs, outputs) ← decoded ctx node name psbt
+    let (inputs, outputs) ← decoded ctx node name psbt (bare := true)
     ctx.expect s!"{name}: one output of the selected total less the fee"
       (inputs == selected.map (·.outpoint) && outputs == #[(destination, total - fee)] &&
         fee > 0 && fee < total && expectedFee.all (· == fee) &&

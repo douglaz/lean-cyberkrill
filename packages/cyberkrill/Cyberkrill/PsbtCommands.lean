@@ -218,8 +218,8 @@ def withinCeiling (allowHighFee : Bool) (tx : Transaction) (feeSats : Nat) : Exc
   if !allowHighFee && Fee.aboveCeiling feeSats tx.inputs.size tx.outputs.size then .error feeTooHigh
   else .ok ()
 
-/-- The transaction in the node's PSBT, when it spends exactly the inputs asked for, in order, to
-exactly the outputs asked for. -/
+/-- The transaction in the node's PSBT, when it has locktime zero and spends exactly the inputs
+asked for, in order and with final sequences, to exactly the outputs asked for. -/
 def exact (net : Option Address.Network) (inputs : Array CoreRpc.Input)
     (outputs : Array (String × Amount)) (psbt : String) :
     Except Error (Transaction × List Psbt.InputFields) := do
@@ -245,10 +245,10 @@ def created (allowHighFee : Bool) (tx : Transaction) (total : Nat) (psbt : Strin
   withinCeiling allowHighFee tx feeSats
   return { psbt, feeSats, changePosition := .null }
 
-/-- `onchain-create-funded-psbt`'s answer from the node's reply: the PSBT spends every input asked
-for, pays exactly the outputs asked for and at most one more, at the change position the node
-names and to the change address when one was asked for. The PSBT carries its inputs' values, and
-the fee the node reports is the fee they leave after the outputs. -/
+/-- `onchain-create-funded-psbt`'s answer from the node's reply: the PSBT has locktime zero,
+spends every input asked for, pays exactly the outputs asked for and at most one more, at the
+change position the node names and to the change address when one was asked for. The PSBT
+carries its inputs' values, and the fee the node reports is the fee they leave after the outputs. -/
 def funded (net : Option Address.Network) (allowHighFee : Bool) (inputs : Array CoreRpc.Input)
     (outputs : Array (String × Amount)) (change : Option String) (raw : Json) : Except Error Result := do
   let psbt ← (raw.getObjValAs? String "psbt").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)

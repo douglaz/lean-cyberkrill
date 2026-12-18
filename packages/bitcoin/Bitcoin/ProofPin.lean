@@ -176,8 +176,9 @@ example : type_of% @Psbt.fee?_spec = (∀ (tx : Transaction) (inputs : List Psbt
 
 example : type_of% @Psbt.matchesRequest_spec = (∀ (mode : Psbt.Mode) (request : Psbt.Request)
     (tx : Transaction), Psbt.matchesRequest mode request tx = true ↔
-      match mode with
-      | .exact => Psbt.outpoints tx = request.inputs ∧ (Psbt.payments tx).Perm request.outputs
+      tx.locktime = 0 ∧ match mode with
+      | .exact => (∀ input ∈ tx.inputs.toList, input.sequence = 0xffffffff) ∧
+          Psbt.outpoints tx = request.inputs ∧ (Psbt.payments tx).Perm request.outputs
       | .funded change position =>
         (Psbt.outpoints tx).Nodup ∧ (∀ point ∈ request.inputs, point ∈ Psbt.outpoints tx) ∧
           match position with

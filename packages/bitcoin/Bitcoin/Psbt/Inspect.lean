@@ -75,19 +75,22 @@ structure Request where
   inputs : List OutPoint
   outputs : List (ByteArray × Nat)
 
-/-- How strictly a transaction must follow its request. -/
+/-- How a zero-locktime transaction must follow its request. -/
 inductive Mode where
-  /-- Exactly the requested inputs, in order, and exactly the requested outputs. -/
+  /-- Exactly the requested inputs, in order and with final sequences, and exactly the requested
+  outputs. -/
   | exact
   /-- The node funded the transaction: it may add inputs, and one output at `position`, which
   pays `change` when a change script was asked for. Without a position it adds no output. -/
   | funded (change : Option ByteArray) (position : Option Nat)
 
-/-- Whether a transaction is what was asked for. Outputs are compared as a multiset, since
-the node chooses their order. -/
+/-- Whether a zero-locktime transaction is what was asked for. Outputs are compared as a
+multiset, since the node chooses their order. -/
 def matchesRequest (mode : Mode) (request : Request) (tx : Transaction) : Bool :=
-  match mode with
-  | .exact => outpoints tx == request.inputs && decide ((payments tx).Perm request.outputs)
+  tx.locktime == 0 && match mode with
+  | .exact =>
+    tx.inputs.toList.all (fun input => input.sequence == 0xffffffff) &&
+      outpoints tx == request.inputs && decide ((payments tx).Perm request.outputs)
   | .funded change position =>
     decide (outpoints tx).Nodup &&
       request.inputs.all (fun point => (outpoints tx).contains point) &&
