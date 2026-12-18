@@ -253,7 +253,7 @@ def positionDigits (negative : Bool) (cs : List Char) : Option (List Char) :=
     | [] => none
 
 -- JsonNumber retains exact values but erases exponent spelling and negative
--- zero. The command's as_i64 default needs the original token classification.
+-- zero. The command needs the original token classification.
 def positionNumber : List Char → Option (List Char)
   | '-' :: rest => positionDigits true rest
   | cs => positionDigits false cs
@@ -372,17 +372,6 @@ def Client.walletCreateFundedPsbtCommand (client : Client) (inputs : Array Input
   let params := #[.arr (inputs.map (·.json)), outputsJson outputs, toJson (0 : Nat)] ++
     (if options.isEmpty then #[] else #[Json.mkObj options])
   client.call "walletcreatefundedpsbt" params commandPosition
-
-/-- Command-only defaults, including the reference's i64-to-i32 conversion.
-The strict typed wallet wrapper above retains its required fields. -/
-def fundedCommandResult (raw : Json) : Except Error FundedPsbt := do
-  let fee ← match raw.getObjVal? "fee" with
-    | .ok (.num n) => amount (.num n)
-    | _ => pure (Amount.ofSats 0)
-  let position := (raw.getObjValAs? Int "changepos").toOption.getD (-1)
-  let position := if -9223372036854775808 ≤ position && position ≤ 9223372036854775807 then
-    (position + 2147483648) % 4294967296 - 2147483648 else -1
-  return { psbt := ← string raw "psbt", fee, changePosition := position }
 
 /-- One `importdescriptors` entry. Core refuses a range on a descriptor that has none and a
 label on a descriptor that has a range, so each kind is sent only what Core takes: the first

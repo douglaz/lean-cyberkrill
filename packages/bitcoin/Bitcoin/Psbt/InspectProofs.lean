@@ -124,15 +124,16 @@ theorem fee?_spec (tx : Transaction) (inputs : List InputFields) (fee : Nat) :
         omega
   · simp [sizes]
 
-/-- A transaction is accepted exactly when it is the request. In exact mode it spends the
-requested outpoints in order and pays the requested scripts and amounts and nothing else. In
-funded mode the inputs are distinct outpoints containing every requested outpoint, and the
-outputs are the requested ones, plus one more at the position the node reported, which pays
-the change script when one was asked for. -/
+/-- A transaction is accepted exactly when its locktime is zero and it follows the request.
+In exact mode it spends the requested outpoints in order with final sequences and pays the
+requested scripts and amounts. In funded mode the inputs are distinct outpoints containing
+every requested outpoint, and the outputs are the requested ones, plus one more if a position
+was reported, which pays the change script when one was asked for. -/
 theorem matchesRequest_spec (mode : Mode) (request : Request) (tx : Transaction) :
     matchesRequest mode request tx = true ↔
-      match mode with
-      | .exact => outpoints tx = request.inputs ∧ (payments tx).Perm request.outputs
+      tx.locktime = 0 ∧ match mode with
+      | .exact => (∀ input ∈ tx.inputs.toList, input.sequence = 0xffffffff) ∧
+          outpoints tx = request.inputs ∧ (payments tx).Perm request.outputs
       | .funded change position =>
         (outpoints tx).Nodup ∧ (∀ point ∈ request.inputs, point ∈ outpoints tx) ∧
           match position with
@@ -141,7 +142,9 @@ theorem matchesRequest_spec (mode : Mode) (request : Request) (tx : Transaction)
               ((payments tx).eraseIdx index).Perm request.outputs ∧
               ∀ script, change = some script → extra.1 = script := by
   cases mode with
-  | exact => simp [matchesRequest]
+  | exact =>
+    simp only [matchesRequest, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
+      and_assoc]
   | funded change position =>
     cases position with
     | none => simp [matchesRequest, and_assoc]

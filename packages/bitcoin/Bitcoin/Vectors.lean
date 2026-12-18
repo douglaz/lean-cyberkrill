@@ -175,6 +175,12 @@ private def answer (inputs : List OutPoint) (outputs : Array TxOutput) : Transac
 
 example : matchesRequest .exact asked (answer [first, second] #[pay 700 2, pay 5000 1]) = true := by
   decide +kernel
+example :
+    let tx := answer [first, second] #[pay 700 2, pay 5000 1]
+    matchesRequest .exact asked { tx with locktime := 1 } = false ∧
+    matchesRequest .exact asked { tx with inputs := #[spending first.txid first.index,
+      { spending second.txid second.index with sequence := 0xfffffffd }] } = false := by
+  decide +kernel
 -- Refused: an added output, a changed amount, a swapped script, a missing output, inputs out of
 -- order, an added input.
 example : ∀ tx ∈ [answer [first, second] #[pay 5000 1, pay 700 2, pay 1 9],
@@ -191,6 +197,10 @@ private def funded : Transaction := answer [second, ⟨⟨#[3]⟩, 1⟩, first] 
 example : matchesRequest (.funded (some change) (some 1)) asked funded = true ∧
     matchesRequest (.funded none (some 1)) asked funded = true ∧
     matchesRequest (.funded (some change) none) asked (answer [first, second] #[pay 700 2, pay 5000 1]) =
+      true := by decide +kernel
+example : matchesRequest (.funded none (some 1)) asked { funded with locktime := 1 } = false ∧
+    matchesRequest (.funded none (some 1)) asked
+      { funded with inputs := funded.inputs.map fun input => { input with sequence := 0xfffffffd } } =
       true := by decide +kernel
 -- Refused: another position, no position, a position past the end, change to another script,
 -- a requested input left out, two added outputs.
