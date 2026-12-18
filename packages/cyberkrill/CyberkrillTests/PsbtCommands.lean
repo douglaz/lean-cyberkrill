@@ -10,7 +10,7 @@ open Lean Cyberkrill
 def psbtBoundaries : IO Unit := do
   let events ← IO.mkRef ([] : List String)
   let base := { productionServices with
-    price := fun _ => throw (IO.userError "unexpected price request")
+    price := fun _ _ => throw (IO.userError "unexpected price request")
     coreClient := fun _ => do events.modify (· ++ ["client"]); throw (IO.userError "unexpected Core client")
     openOrdinaryFile := fun _ => do
       events.modify (· ++ ["open"])

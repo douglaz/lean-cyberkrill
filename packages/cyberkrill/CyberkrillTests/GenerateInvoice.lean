@@ -13,7 +13,7 @@ def generateInvoiceOrdering : IO Unit := do
     openOrdinaryFile := fun _ => do
       events.modify (· ++ ["open"])
       throw (IO.userError "synthetic open failure")
-    price := fun _ => do
+    price := fun _ _ => do
       events.modify (· ++ ["price"])
       throw (IO.userError "unexpected price request")
     lnurlRequest := fun _ => do

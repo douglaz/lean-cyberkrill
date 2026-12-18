@@ -20,6 +20,7 @@ structure Args where
   descriptor : Option String := none
   walletFile : Option String := none
   rpc : RpcFlags := {}
+  timeouts : TimeoutConfig := {}
   network : String := "mainnet"
   output : Option String := none
   psbtOutput : Option String := none

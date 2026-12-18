@@ -5,6 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Cyberkrill.Fiat
 import HttpCurl
 import Lightning.Lnurl.Url
+import Cyberkrill.TimeoutFlags
 
 namespace Cyberkrill.PriceFeed
 open Lean
@@ -277,12 +278,13 @@ def response (feed : Feed) (currency : String) (r : HttpCurl.Response) : Except 
   parse feed.source currency body
 
 def fetchOne (feed : Feed) (currency : String) (base : String)
-    (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response)) : IO (Except String (Option Exact)) := do
+    (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response))
+    (timeouts : TimeoutConfig := {}) : IO (Except String (Option Exact)) := do
   let result ← request {
     url := base ++ feed.path currency
     headers := #[("User-Agent", "cyberkrill/0.1.0")]
-    connectTimeoutMs := 0
-    totalTimeoutMs := 8000 }
+    connectTimeoutMs := timeouts.connect 0
+    totalTimeoutMs := timeouts.total 8000 }
   return match result with
     | .error error => .error s!"{feed.label} request failed: {repr error}"
     | .ok r => response feed currency r
@@ -294,14 +296,14 @@ structure Result where
 /-- Dedicated tasks are required because the transport blocks its calling
 thread. All tasks start before any wait; collection follows completion order. -/
 def fetch (currency : String) (bases : Array String := feeds.map (·.base))
-    (request := HttpCurl.request) : IO Result := do
+    (request := HttpCurl.request) (timeouts : TimeoutConfig := {}) : IO Result := do
   if bases.size != feeds.size then return ⟨.error "Incomplete feed URLs", ""⟩
   let mut tasks := []
   for i in [:feeds.size] do
     let feed := feeds[i]!
     let base := bases[i]!
     let task ← IO.asTask (do
-      let result ← fetchOne feed currency base request
+      let result ← fetchOne feed currency base request timeouts
       return (feed.source, result)) Task.Priority.dedicated
     tasks := task :: tasks
   let mut quotes := #[]

@@ -5,6 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Cyberkrill.Invite
 import Lightning.Lnurl.Url
 import HttpCurl
+import Cyberkrill.TimeoutFlags
 
 namespace Cyberkrill.FetchConfig
 open Lean
@@ -171,11 +172,16 @@ private def response (request : HttpCurl.Request → IO (Except HttpCurl.Error H
 
 private def successful (r : HttpCurl.AcquiredResponse) : Bool := 200 ≤ r.status.toNat && r.status.toNat < 300
 
-/-- Production limits per actual request. Tests supply shorter deadlines through
-the library entry; release dispatch uses these defaults without overrides. -/
+/-- Limits per actual request: ten seconds to connect and sixty in all, unless the command
+line chose others. -/
 structure Limits where
   connectTimeoutMs : UInt32 := 10000
   totalTimeoutMs : UInt32 := 60000
+
+/-- The limits chosen on the command line; one left out keeps its default. -/
+def Limits.withTimeouts (limits : Limits) (timeouts : TimeoutConfig) : Limits where
+  connectTimeoutMs := timeouts.connect limits.connectTimeoutMs
+  totalTimeoutMs := timeouts.total limits.totalTimeoutMs
 
 private def decodeBody (r : HttpCurl.AcquiredResponse) : Except FetchError Json := do
   unless successful r do throw (.transport "fmHttpStatus")

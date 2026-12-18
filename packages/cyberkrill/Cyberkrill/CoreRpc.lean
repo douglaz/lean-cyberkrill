@@ -6,6 +6,7 @@ import Bitcoin.Amount
 import HttpCurl
 import Cyberkrill.JsonText
 import Cyberkrill.RpcFlags
+import Cyberkrill.TimeoutFlags
 
 namespace Cyberkrill.CoreRpc
 open Lean Bitcoin JsonText
@@ -13,6 +14,7 @@ open Lean Bitcoin JsonText
 /-- Failure data deliberately excludes request/response bodies, credentials and IO exceptions. -/
 inductive Error where
   | transport
+  | timeout
   | http (status : UInt32)
   | rpc (code : Option Int)
   | malformed
@@ -23,6 +25,7 @@ inductive Error where
 
 def Error.message : Error → String
   | .transport => "rpcTransport: HTTP transport failed"
+  | .timeout => "rpcTimeout: Core did not answer within the time limit"
   | .http status => s!"rpcHttp: HTTP {status}"
   | .rpc _ => "rpcError: Core rejected the request"
   | .malformed => "rpcMalformed: invalid JSON response"
@@ -68,8 +71,16 @@ structure Client where
   auth : Option (String × String) := none
   /-- Inclusive response-body byte limit; callers can raise it for larger Core results. -/
   maxResponseBytes : USize := 1048576
+  /-- Deadline for connecting, in milliseconds: the HTTP client's own default. -/
+  connectTimeoutMs : UInt32 := 5000
   /-- Whole-transfer deadline in milliseconds; zero follows HttpCurl's unlimited setting. -/
   totalTimeoutMs : UInt32 := 30000
+
+/-- The client with the limits chosen on the command line; one left out keeps its default. -/
+def Client.withTimeouts (client : Client) (timeouts : TimeoutConfig) : Client :=
+  { client with
+    connectTimeoutMs := timeouts.connect client.connectTimeoutMs
+    totalTimeoutMs := timeouts.total client.totalTimeoutMs }
 
 def Client.ofFlags (flags : RpcFlags) : IO Client := do
   return { url := flags.url, auth := ← resolveAuth flags }
@@ -116,8 +127,10 @@ def Client.call (client : Client) (method : String) (params : Array Json)
   match ← HttpCurl.request {
       method := .post, url := client.url, basicAuth := client.auth,
       maxResponseBytes := client.maxResponseBytes,
+      connectTimeoutMs := client.connectTimeoutMs,
       totalTimeoutMs := client.totalTimeoutMs,
       headers := #[("Content-Type", "application/json")], body := some (wireJson body).compress.toUTF8 } with
+  | .error (.timeout ..) => return .error .timeout
   | .error _ => return .error .transport
   | .ok response =>
     return (decodeResponse response).map (fun value =>
