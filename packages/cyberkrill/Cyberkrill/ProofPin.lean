@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.FiatProofs
+import Cyberkrill.FrozenkrillProofs
 import Cyberkrill.MoveUtxosProofs
 
 /-! # Statement pins
@@ -95,3 +96,42 @@ example : type_of% @convertFiat_zero_fiat = (∀ (fiat : FiatAmount) (price : Ex
     (prec : FiatConversionPrecision), fiat.amount.numerator = 0 → 0 < fiat.amount.denominator →
     0 < price.numerator → 0 < price.denominator →
       convertFiat fiat fiat.currency price prec = .ok ⟨0⟩) := rfl
+
+/-! ## The frozenkrill export of `onchain-list-utxos --wallet-file` -/
+
+namespace Frozenkrill
+open Lean JsonText
+
+example : type_of% @u32_spec = (∀ (j : Json) (n : Nat),
+    u32 j = .ok n ↔ j.getNat? = .ok n ∧ n ≤ 4294967295) := rfl
+
+example : type_of% @singlesig_spec = (∀ (value : String) (single : Bool),
+    singlesig value = .ok single ↔
+      (single = true ∧ value.toLower = "singlesig") ∨
+      (single = false ∧ value.toLower ≠ "singlesig" ∧ ∃ m n a b,
+        firstMultisig value.toLower.toList = some (m, n) ∧ m.toNat? = some a ∧
+        n.toNat? = some b ∧ 0 < a ∧ a ≤ b ∧ b ≤ 15)) := rfl
+
+example : type_of% @parseSyntax_consumes = (∀ {cs : List Char} {value : Syntax}
+    {rest : Rest (skip cs).length}, parseSyntax cs = some (value, rest) →
+      rest.1.length < (skip cs).length) := rfl
+
+example : type_of% @checkObject_spec = (∀ (value : Syntax) (known : List String)
+    (fields : List (String × Syntax)), checkObject value known = .ok fields ↔
+      value = .object fields true ∧
+      ((fields.map (·.1)).filter (known.contains ·)).Nodup ∧
+      ∀ field ∈ fields, field.1 ∈ known → validAtom field.2 = true) := rfl
+
+example : type_of% @checkSyntax_spec = (∀ (text : String) (single : Bool),
+    checkSyntax text single = .ok () ↔ ∃ root rest fields,
+      parseSyntax text.toList = some (root, rest) ∧ skip rest.1 = [] ∧
+      checkObject root (known single) = .ok fields ∧
+      ∀ key values, (key, JsonText.Syntax.array values) ∈ fields →
+        key = "receiving_addresses" ∨ key = "change_addresses" →
+        ∀ item ∈ values, addressSyntax item = true) := rfl
+
+example : type_of% @parse_rejects_wrong_wallet = (∀ (text : String) (j : Json),
+    Json.parse (String.ofList (schemaNumbers text.toList)) = .ok j →
+    string j "wallet" ≠ .ok "frozenkrill" → ∃ e, parse text = .error e) := rfl
+
+end Frozenkrill
