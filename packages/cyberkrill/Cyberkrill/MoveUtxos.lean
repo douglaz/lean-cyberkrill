@@ -108,7 +108,7 @@ def fetch (client : CoreRpc.Client) (args : Args) (maximum : Option Amount) :
       | .error e => return .error (.onchain e.message)
       | .ok raw => pure raw
     match PsbtCommands.requestedValue raw input.vout with
-    | .error e => return .error (.onchain e.message)
+    | .error e => return .error e
     | .ok amount => values := values.push (input, amount)
   let plan ← match plan values maximum args.feeRate args.fee with
     | .error e => return .error e

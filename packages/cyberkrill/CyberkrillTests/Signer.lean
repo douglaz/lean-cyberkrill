@@ -150,6 +150,12 @@ def signerNode : IO Unit := do
   let noChange := { answer with outputs := honest.outputs }
   let zeroFee := reply noChange 2000 0 (-1)
   check "funded: an explicit zero fee is accepted" (feeOf (funded false none zeroFee) == some 0)
+  let halfSat := CoreRpc.amountJson ⟨500500⟩
+  let rawTx := Json.mkObj [("vout", .arr #[Json.mkObj [("value", halfSat)]])]
+  let failsWholeSat := fun (amounts : Except Error (List Amount)) =>
+    match amounts with
+    | .error .wholeSatRequired => true
+    | _ => false
   let checks := [
     ("funded: a change index cannot wrap to 1",
       refused "psbtRequestMismatch" (funded false none (reply answer 5000 500 4294967297))),
@@ -167,7 +173,11 @@ def signerNode : IO Unit := do
       refused "psbtRequestMismatch" (exact (some .regtest)
         { honest with inputs := spends.set! 1 { spends[1]! with sequence := 0xfffffffd } })),
     ("funded: a changed locktime is refused",
-      refused "psbtRequestMismatch" (funded false none (reply { answer with locktime := 1 } 5000 500 1)))]
+      refused "psbtRequestMismatch" (funded false none (reply { answer with locktime := 1 } 5000 500 1))),
+    ("create: two 500.5-sat gettxout values are refused individually",
+      failsWholeSat ([halfSat, halfSat].mapM PsbtCommands.rpcInputAmount)),
+    ("create and move: two 500.5-sat getrawtransaction values are refused individually",
+      failsWholeSat ([rawTx, rawTx].mapM (PsbtCommands.requestedValue · 0)))]
   for (name, passed) in checks do
     IO.println ((if passed then "PASS " else "FAIL ") ++ name)
   check "PSBT hand-off regressions" (checks.all (·.2))

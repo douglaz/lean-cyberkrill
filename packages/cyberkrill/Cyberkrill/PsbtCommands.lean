@@ -275,13 +275,19 @@ def funded (net : Option Address.Network) (allowHighFee : Bool) (inputs : Array 
   withinCeiling allowHighFee tx feeSats
   return { psbt, feeSats, changePosition := toJson changePosition }
 
+/-- Decode an input value from Core and refuse fractional satoshis before it can enter a sum. -/
+def rpcInputAmount (value : Json) : Except Error Amount := do
+  let amount ← (CoreRpc.amount value).mapError (fun e => .onchain e.message)
+  exactWholeSat amount
+
 /-- Read only the requested array element, matching the command's response
 consumption. The strict CoreRpc.getRawTransaction API remains unchanged. -/
-def requestedValue (raw : Json) (index : Nat) : Except CoreRpc.Error Amount := do
-  let outputs ← (raw.getObjValAs? (Array Json) "vout").mapError (fun _ => .invalidResult)
-  let some output := outputs[index]? | throw .invalidResult
-  let value ← (output.getObjVal? "value").mapError (fun _ => .invalidResult)
-  CoreRpc.amount value
+def requestedValue (raw : Json) (index : Nat) : Except Error Amount := do
+  let invalid := Error.onchain CoreRpc.Error.invalidResult.message
+  let outputs ← (raw.getObjValAs? (Array Json) "vout").mapError (fun _ => invalid)
+  let some output := outputs[index]? | throw invalid
+  let value ← (output.getObjVal? "value").mapError (fun _ => invalid)
+  rpcInputAmount value
 
 /-- What the node says the inputs are worth together, in whole satoshis: each from the unspent
 set, the mempool included, or else from the transaction that made it, which a spent output needs
@@ -293,15 +299,15 @@ def inputTotal (client : CoreRpc.Client) (inputs : Array CoreRpc.Input) : IO (Ex
       | .error e => return .error e
       | .ok unspent => pure unspent
     let value ← match unspent.getObjVal? "value" with
-      | .ok value => pure (CoreRpc.amount value)
+      | .ok value => pure (rpcInputAmount value)
       | .error _ =>
         match ← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true]) with
         | .error e => return .error e
         | .ok raw => pure (requestedValue raw input.vout)
     match value with
-    | .error e => return .error (.onchain e.message)
-    | .ok value => total := total + value.msat
-  return (exactWholeSat ⟨total⟩).map (·.msat / 1000)
+    | .error e => return .error e
+    | .ok value => total := total + value.msat / 1000
+  return .ok total
 
 /-- Expand, probe and submit using one supplied client, including its limits. Nothing is handed
 on unless the node's PSBT is the transaction requested. -/
