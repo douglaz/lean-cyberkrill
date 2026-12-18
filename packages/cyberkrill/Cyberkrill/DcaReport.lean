@@ -1,0 +1,501 @@
+/-
+Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
+Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
+-/
+import Cyberkrill.CoreRpc
+import Bitcoin.Hex
+import Cyberkrill.Fiat
+import Cyberkrill.JsonBounds
+import Lightning.Lnurl.Url
+import Std.Time
+
+/-! # `onchain-dca-report`
+
+What the coins of a descriptor cost on the days they were bought and what they are worth today.
+Bitcoin Core finds the coins and the blocks that confirmed them; CoinGecko's history gives one
+price for each day. Amounts and prices are exact rationals from the JSON text to the report. -/
+
+namespace Cyberkrill.DcaReport
+open Lean
+
+structure Args where
+  descriptor : String
+  rpc : RpcFlags := {}
+  currency : String := "usd"
+  cacheDir : Option String := none
+  output : Option String := none
+  timeouts : TimeoutConfig := {}
+
+private def failure (message : String) : Error := .onchain message
+
+/-! ## Exact numbers -/
+
+/-- The exact value of a JSON number. -/
+def ofNumber (n : JsonNumber) : Rat := (n.mantissa : Rat) / ((10 ^ n.exponent : Nat) : Rat)
+
+/-- The exact value of a JSON number inside binary64's finite range; nothing else is read. -/
+def number? : Json → Option Rat
+  | .num n => if JsonBounds.finite n then some (ofNumber n) else none
+  | _ => none
+
+/-- A rational as a JSON number, under the exact decimal policy of the other commands: every
+digit of a terminating decimal, at least 24 places of a repeating one. -/
+def render (value : Rat) : Json :=
+  match (Exact.mk value.num.natAbs value.den).json with
+  | .num n => .num { n with mantissa := if value.num < 0 then -n.mantissa else n.mantissa }
+  | other => other
+
+/-! ## Coins and metrics -/
+
+/-- One unspent output, with the price of its day once that is known. -/
+structure Utxo where
+  txid : String
+  vout : Nat
+  /-- In bitcoin. -/
+  amount : Rat
+  height : Nat
+  time : Option Nat
+  date : String
+  price : Option Rat := none
+  deriving Inhabited
+
+/-- What the coin cost: its amount at the price of its day. -/
+def Utxo.cost (utxo : Utxo) : Option Rat := utxo.price.map (utxo.amount * ·)
+
+def Utxo.json (utxo : Utxo) : Json := Json.mkObj [
+  ("txid", .str utxo.txid), ("vout", toJson utxo.vout), ("amount_btc", render utxo.amount),
+  ("block_height", toJson utxo.height), ("block_time", toJson utxo.time),
+  ("date", .str utxo.date),
+  ("price_at_purchase", (utxo.price.map render).getD .null),
+  ("cost_basis", (utxo.cost.map render).getD .null)]
+
+/-- The sum of a list of rationals. -/
+def total (values : List Rat) : Rat := values.foldr (· + ·) 0
+
+/-- All the bitcoin. -/
+def totalBtc (utxos : List Utxo) : Rat := total (utxos.map (·.amount))
+
+/-- What the coins with a known price cost. -/
+def totalInvested (utxos : List Utxo) : Rat := total (utxos.map fun utxo => utxo.cost.getD 0)
+
+/-- The bitcoin with a known price. -/
+def covered (utxos : List Utxo) : Rat :=
+  total ((utxos.filter (·.price.isSome)).map (·.amount))
+
+structure Metrics where
+  totalBtc : Rat
+  totalInvested : Rat
+  averageCost : Rat
+  currentPrice : Rat
+  currentValue : Rat
+  unrealizedProfit : Rat
+  profitPercentage : Rat
+
+/-- The report's figures. The average is taken over the bitcoin with a known price and the
+percentage over what was invested; each is zero when that is not positive, never a division
+by it. -/
+def metrics (utxos : List Utxo) (current : Rat) : Metrics :=
+  let invested := totalInvested utxos
+  let value := totalBtc utxos * current
+  let profit := value - invested
+  { totalBtc := totalBtc utxos
+    totalInvested := invested
+    averageCost := if 0 < covered utxos then invested / covered utxos else 0
+    currentPrice := current
+    currentValue := value
+    unrealizedProfit := profit
+    profitPercentage := if 0 < invested then profit / invested * 100 else 0 }
+
+/-- The earliest and the latest known day; `YYYY-MM-DD` orders as text. -/
+def dateRange (utxos : List Utxo) : String × String :=
+  let dates := (utxos.filter (·.date != "unknown")).map (·.date)
+  match dates with
+  | [] => ("", "")
+  | date :: rest =>
+    (rest.foldl (fun a b => if b < a then b else a) date,
+      rest.foldl (fun a b => if a < b then b else a) date)
+
+def metricsJson (utxos : List Utxo) (current : Rat) : Json :=
+  let m := metrics utxos current
+  let range := dateRange utxos
+  Json.mkObj [
+    ("total_btc", render m.totalBtc), ("total_invested", render m.totalInvested),
+    ("average_cost_per_btc", render m.averageCost),
+    ("current_btc_price", render m.currentPrice), ("current_value", render m.currentValue),
+    ("unrealized_profit", render m.unrealizedProfit),
+    ("profit_percentage", render m.profitPercentage),
+    ("purchases_count", toJson utxos.length),
+    ("date_range", Json.mkObj [("first", .str range.1), ("last", .str range.2)])]
+
+/-! ## Days -/
+
+private def pad (width n : Nat) : String :=
+  let digits := toString n
+  String.ofList (List.replicate (width - digits.length) '0') ++ digits
+
+/-- The UTC day of a time in seconds since 1970, as `YYYY-MM-DD`, in the proleptic Gregorian
+calendar. A time from year 10000 on, which no block carries, is `unknown`. -/
+def dateOfSeconds (seconds : Nat) : String :=
+  if seconds ≥ 253402300800 then "unknown" else
+    -- Days since 0000-03-01, then the 400-year era and the day within it.
+    let z := seconds / 86400 + 719468
+    let era := z / 146097
+    let doe := z % 146097
+    let yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp := (5 * doy + 2) / 153
+    let day := doy - (153 * mp + 2) / 5 + 1
+    let month := if mp < 10 then mp + 3 else mp - 9
+    let year := yoe + era * 400 + (if month ≤ 2 then 1 else 0)
+    pad 4 year ++ "-" ++ pad 2 month ++ "-" ++ pad 2 day
+
+def today : IO String := do
+  let now ← Std.Time.Timestamp.now
+  return dateOfSeconds now.toSecondsSinceUnixEpoch.val.toNat
+
+/-! ## The `backend` field -/
+
+/-- One character as Rust's `Debug` writes it inside a string, for ASCII: the named escapes,
+`\u{..}` for the other control characters, and every other character as it is. -/
+def escapeChar (c : Char) : String :=
+  if c == '\n' then "\\n" else if c == '\r' then "\\r" else if c == '\t' then "\\t"
+  else if c == '\x00' then "\\0" else if c == '\\' then "\\\\" else if c == '"' then "\\\""
+  else if c.toNat < 32 || c.toNat == 127 then
+    "\\u{" ++ String.ofList (Nat.toDigits 16 c.toNat) ++ "}"
+  else String.singleton c
+
+/-- The Reference prints its backend with Rust's `Debug`. A cookie directory is named the same
+way; credentials given as flags, which the Reference does not take, are named without the URL. -/
+def backend : Option String → String
+  | some directory =>
+    "BitcoinCore { bitcoin_dir: \"" ++ String.join (directory.toList.map escapeChar) ++ "\" }"
+  | none => "BitcoinCore { rpc_credentials }"
+
+/-! ## Prices -/
+
+def historyUrl : String := "https://api.coingecko.com/api/v3/coins/bitcoin/history"
+
+/-- What the command reaches the outside through. Nothing here is a flag or an environment
+variable of the released command. -/
+structure Context where
+  history : String := historyUrl
+  request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response) :=
+    HttpCurl.requestFinalHeaders
+  client : RpcFlags → IO CoreRpc.Client := CoreRpc.Client.ofFlags
+  call : CoreRpc.Client → String → Array Json → IO (Except CoreRpc.Error Json) :=
+    fun client method params => client.call method params
+  today : IO String := today
+  sleep : UInt32 → IO Unit := fun ms => IO.sleep ms
+  now : IO Nat := IO.monoMsNow
+  home : IO (Option String) := IO.getEnv "HOME"
+
+/-- A currency code is one to sixteen ASCII letters or digits. It becomes part of a cache file's
+name, so nothing that could leave the cache directory is taken. -/
+def currencyValid (currency : String) : Bool :=
+  let chars := currency.toList
+  !chars.isEmpty && chars.length ≤ 16 && chars.all fun c => c.toNat < 128 && c.isAlphanum
+
+def cacheFile (directory currency date : String) : System.FilePath :=
+  System.FilePath.mk directory / s!"btc_{currency.toLower}_{date}.json"
+
+/-- The price in a cache file's text: an object whose `date` matches `expectedDate`, whose
+`currency` matches `expectedCurrency` case-insensitively, and whose `price` is a finite JSON
+number. -/
+def cachedPrice (expectedDate expectedCurrency : String) (bytes : ByteArray) : Except Error Rat :=
+  match JsonBounds.parse bytes with
+  | .error reason => .error (failure ("dcaCache: " ++ reason))
+  | .ok value =>
+    match (value.getObjValAs? String "date").toOption with
+    | none => .error (failure "dcaCache: date")
+    | some date =>
+      if date == expectedDate then
+        match (value.getObjValAs? String "currency").toOption with
+        | none => .error (failure "dcaCache: currency")
+        | some currency =>
+          if currency.toLower == expectedCurrency.toLower then
+            match (value.getObjVal? "price").toOption.bind number? with
+            | none => .error (failure "dcaCache: price")
+            | some price => .ok price
+          else .error (failure "dcaCache: currency")
+      else .error (failure "dcaCache: date")
+
+/-- Read a cache file, stopping one byte past the limit. A file that cannot be read, does not
+match the requested date and currency, or holds no price is refused: it is never taken for a
+missing price. -/
+def readCache (expectedDate expectedCurrency : String) (path : System.FilePath) :
+    IO (Except Error Rat) := do
+  try
+    let handle ← IO.FS.Handle.mk path .read
+    let mut bytes := ByteArray.empty
+    for _ in [:1048577] do
+      let chunk ← handle.read (min 65536 (1048577 - bytes.size)).toUSize
+      bytes := bytes ++ chunk
+      if chunk.isEmpty || bytes.size > 1048576 then break
+    return cachedPrice expectedDate expectedCurrency bytes
+  catch _ => return .error (failure "dcaCache: read failed")
+
+/-- The UTF-8 bytes written for a cache entry, if `cachedPrice` accepts them back for the
+requested `date` and `currency`. -/
+def encodeCache (currency date : String) (price : Rat) : Option ByteArray :=
+  let bytes := (Json.mkObj [
+    ("date", .str date), ("currency", .str currency), ("price", render price)]).pretty.toUTF8
+  match cachedPrice date currency bytes with
+  | .ok _ => some bytes
+  | .error _ => none
+
+private def writeAndFlush (handle : IO.FS.Handle) (bytes : ByteArray) : IO Unit := do
+  handle.write bytes
+  handle.flush
+
+private def writeFileAtomic (tmp target : System.FilePath) (bytes : ByteArray) : IO Unit := do
+  let handle ← IO.FS.Handle.mk tmp .writeNew
+  try
+    writeAndFlush handle bytes
+    IO.FS.rename tmp target
+  catch e =>
+    try
+      IO.FS.removeFile tmp
+    catch _ =>
+      pure ()
+    throw e
+
+/-- Keep a price for later runs. A cache that cannot be written is a warning, not a failure.
+The serialized bytes are validated with `encodeCache` before publishing via a fresh temporary
+file in the cache directory and `IO.FS.rename` (with best-effort temp-file cleanup on write
+or rename failure), so concurrent readers never observe partial JSON and `cachedPrice` accepts
+the published bytes back (filesystem IO errors on later reads remain possible). -/
+def writeCache (directory currency date : String) (price : Rat) (warn : String → IO Unit) :
+    IO Unit := do
+  match encodeCache currency date price with
+  | none => warn "dcaCacheWarning: Failed to write cache file\n"
+  | some bytes =>
+    let created ← try IO.FS.createDirAll directory; pure true catch _ => pure false
+    if !created then warn "dcaCacheWarning: Failed to create cache directory\n"
+    else
+      try
+        let nonce := Bitcoin.Hex.encode (← IO.getRandomBytes 8)
+        let tmp := System.FilePath.mk directory / s!".btc_{currency.toLower}_{date}.{nonce}.tmp"
+        writeFileAtomic tmp (cacheFile directory currency date) bytes
+      catch _ => warn "dcaCacheWarning: Failed to write cache file\n"
+
+/-- The price of a currency in a history answer, at `market_data.current_price`. -/
+def priceOf (value : Json) (currency : String) : Option Rat := do
+  let market ← (value.getObjVal? "market_data").toOption
+  let prices ← (market.getObjVal? "current_price").toOption
+  number? (← (prices.getObjVal? currency.toLower).toOption)
+
+/-- The history address for a `YYYY-MM-DD` day, which the service takes as `DD-MM-YYYY`. A date
+of any other shape has none. -/
+def historyQuery (base date : String) : Option String :=
+  match date.splitOn "-" with
+  | [year, month, day] => some s!"{base}?date={day}-{month}-{year}"
+  | _ => none
+
+private def transportError : HttpCurl.Error → Error
+  | .timeout .. => failure "dcaHistoryTimeout: The price history did not answer within the time limit"
+  | .tooLarge _ => failure "dcaHistoryJson: bytes"
+  | .connect .. => failure "dcaHistoryTransport: connect"
+  | .tls .. => failure "dcaHistoryTransport: TLS"
+  | .curl .. => failure "dcaHistoryTransport: transfer"
+
+/-- One history lookup: the answer after at most ten redirects (301, 302, 303, 307, 308), all
+inside one time limit. Each request gets what is left of it. Only the final response head's
+`Location` is followed. -/
+def historyResponse (context : Context) (timeouts : TimeoutConfig) (url : String) :
+    IO (Except Error HttpCurl.Response) := do
+  let limit := (timeouts.total 30000).toNat
+  let started ← context.now
+  let mut url := url
+  for hop in [:11] do
+    let elapsed := (← context.now) - started
+    if elapsed ≥ limit then return .error (transportError (.timeout 28 ""))
+    let response ← match ← context.request {
+        url, connectTimeoutMs := timeouts.connect 0, totalTimeoutMs := (limit - elapsed).toUInt32,
+        maxResponseBytes := 1048576, headers := #[("User-Agent", "cyberkrill/0.1.0")] } with
+      | .error e => return .error (transportError e)
+      | .ok response => pure response
+    unless [301, 302, 303, 307, 308].contains response.status.toNat do return .ok response
+    let some location := (response.headers.find? (fun h => h.1.toLower == "location")).map (·.2)
+      | return .ok response
+    match Lightning.Lnurl.resolveRedirect url location with
+    | .error _ => return .error (failure "dcaHistoryTransport: redirect URL")
+    | .ok none => return .ok response
+    | .ok (some next) =>
+      if hop == 10 then return .error (failure "dcaHistoryTransport: redirect limit")
+      url := next
+  return .error (failure "dcaHistoryTransport: redirect limit")
+
+/-- The price of bitcoin on a day. A cache file answers first. Otherwise the history is asked,
+300 milliseconds after the call, and a price it gives is cached. `none` is a day the history has
+no price for: a date it cannot be asked about, an answer that is not a success, or one without
+the currency. A request that fails and an answer that is not JSON are errors. -/
+def historical (context : Context) (timeouts : TimeoutConfig) (date currency : String)
+    (cache : Option String) (warn : String → IO Unit) : IO (Except Error (Option Rat)) := do
+  if let some directory := cache then
+    let path := cacheFile directory currency date
+    if ← path.pathExists then return (← readCache date currency path).map some
+  let some url := historyQuery context.history date | return .ok none
+  context.sleep 300
+  let response ← match ← historyResponse context timeouts url with
+    | .error e => return .error e
+    | .ok response => pure response
+  if response.status < 200 || response.status >= 300 then return .ok none
+  let value ← match JsonBounds.parse response.body with
+    | .error reason => return .error (failure ("dcaHistoryJson: " ++ reason))
+    | .ok value => pure value
+  let price := priceOf value currency
+  if let (some price, some directory) := (price, cache) then
+    writeCache directory currency date price warn
+  return .ok price
+
+/-! ## Coins from Bitcoin Core -/
+
+private def unsigned (value : Json) (name : String) : Option Nat := do
+  let n ← (value.getObjValAs? Nat name).toOption
+  if n ≤ 18446744073709551615 then some n else none
+
+/-- Whether `<0;1>` is the descriptor's only multipath selector (before any `#checksum`).
+Descriptors with other selectors such as `<2;3>` are left intact for Core rather than
+partially expanded into extra cross-product branches. -/
+private def onlyZeroOne (descriptor : String) : Bool :=
+  let body := (descriptor.splitOn "#").headD descriptor
+  (body.splitOn "<0;1>").length > 1 && !(body.replace "<0;1>" "0").contains '<' &&
+    !(body.replace "<0;1>" "0").contains '>'
+
+/-- The descriptors to scan. Both branches of a `<0;1>`-only descriptor are scanned, each without
+the checksum, which covers only the two together. -/
+def branches (descriptor : String) : Array String :=
+  if onlyZeroOne descriptor then
+    let body := (descriptor.splitOn "#").headD descriptor
+    #[body.replace "<0;1>" "0", body.replace "<0;1>" "1"]
+  else #[descriptor]
+
+/-- Whether Core is asked to check a descriptor before its branches are scanned: a `<0;1>`-only
+descriptor that carries a checksum. -/
+def checksumFirst (descriptor : String) : Bool :=
+  onlyZeroOne descriptor && (descriptor.splitOn "#").length > 1
+
+/-- Validate one `scantxoutset` reply: it must have completed (`success: true`) and provide a
+`bestblock` string and an `unspents` array. -/
+def scanResult (scan : Json) : Except Error (String × Array Json) :=
+  if (scan.getObjValAs? Bool "success").toOption == some true then
+    match (scan.getObjValAs? String "bestblock").toOption with
+    | none => .error (failure "dcaRpc: Missing bestblock")
+    | some tip =>
+      match (scan.getObjValAs? (Array Json) "unspents").toOption with
+      | none => .error (failure "dcaRpc: Missing unspents")
+      | some list => .ok (tip, list)
+  else
+    .error (failure "dcaRpc: Scan did not complete")
+
+/-- Combine per-branch scan results only when every branch came from the same `bestblock` tip. -/
+def mergeScans : List (String × Array Json) → Except Error (Array Json)
+  | [] => .ok #[]
+  | (tip, first) :: rest =>
+    if rest.all (fun p => p.1 == tip) then
+      .ok (rest.foldl (fun acc p => acc ++ p.2) first)
+    else
+      .error (failure "dcaRpc: Chain tip changed during scan")
+
+/-- The coins of a descriptor with the block that confirmed each: `getblockchaininfo`, then
+`scantxoutset` for each branch (indexes 0 to 200 of a `*` descriptor), then
+`getrawtransaction` and `getblock` for each coin. -/
+def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : String) :
+    IO (Except Error (Array Utxo)) := do
+  let call := fun method params => do
+    return (← context.call client method params).mapError fun e => failure e.message
+  let chain ← match ← call "getblockchaininfo" #[] with
+    | .error e => return .error e | .ok chain => pure chain
+  if (unsigned chain "blocks").isNone then return .error (failure "dcaRpc: Missing blocks")
+  if checksumFirst descriptor then
+    if let .error e ← call "getdescriptorinfo" #[.str descriptor] then return .error e
+  let mut scanned := #[]
+  for attempt in [:3] do
+    let mut results := #[]
+    for branch in branches descriptor do
+      let object : CoreRpc.ScanObject := ⟨branch, if branch.contains '*' then some (0, 200) else none⟩
+      let scan ← match ← call "scantxoutset" #[.str "start", .arr #[object.json]] with
+        | .error e => return .error e | .ok scan => pure scan
+      let parsed ← match scanResult scan with
+        | .error e => return .error e | .ok parsed => pure parsed
+      results := results.push parsed
+    match mergeScans results.toList with
+    | .ok merged =>
+      scanned := merged
+      break
+    | .error e =>
+      if attempt == 2 then return .error e
+  let mut result := #[]
+  for item in scanned do
+    let txid := (item.getObjValAs? String "txid").toOption.getD ""
+    let tx ← match ← call "getrawtransaction" #[.str txid, .bool true] with
+      | .error e => return .error e | .ok tx => pure tx
+    let some hash := (tx.getObjValAs? String "blockhash").toOption
+      | return .error (failure "dcaRpc: Transaction not confirmed")
+    let block ← match ← call "getblock" #[.str hash] with
+      | .error e => return .error e | .ok block => pure block
+    let some height := unsigned block "height"
+      | return .error (failure "dcaRpc: Missing block height")
+    let time := unsigned block "time"
+    result := result.push {
+      txid, vout := (unsigned item "vout").getD 0 % 4294967296,
+      amount := ((item.getObjVal? "amount").toOption.bind number?).getD 0,
+      height := height % 4294967296, time, date := (time.map dateOfSeconds).getD "unknown" }
+  return .ok result
+
+/-! ## The report -/
+
+/-- Price the coins and build the report. Today's price is required. A coin whose day has no
+price keeps `null` for its price and cost, with a warning. -/
+def report (args : Args) (context : Context) (warn : String → IO Unit) (backend : String)
+    (utxos : Array Utxo) : IO (Except Error Json) := do
+  let date ← context.today
+  let current ← match ← historical context args.timeouts date args.currency args.cacheDir warn with
+    | .error e => return .error e
+    | .ok none => return .error (failure "dcaCurrentPrice: Failed to fetch current price")
+    | .ok (some price) => pure price
+  let mut seen : List (String × Option Rat) := [(date, some current)]
+  let mut priced := #[]
+  for utxo in utxos do
+    let found ← match seen.lookup utxo.date with
+      | some cached => pure cached
+      | none =>
+        match ← historical context args.timeouts utxo.date args.currency args.cacheDir warn with
+        | .error e => return .error e
+        | .ok fetched =>
+          seen := (utxo.date, fetched) :: seen
+          pure fetched
+    match found with
+    | none =>
+      warn s!"No historical price found for {utxo.date}\n"
+      priced := priced.push { utxo with price := none }
+    | some price => priced := priced.push { utxo with price := some price }
+  return .ok (Json.mkObj [
+    ("report_date", .str date), ("currency", .str args.currency), ("backend", .str backend),
+    ("descriptor", .str args.descriptor), ("utxos", .arr (priced.map Utxo.json)),
+    ("metrics", metricsJson priced.toList current)])
+
+/-- Where the cookie is read from: the directory given, or `.bitcoin` under the home directory
+when neither a directory nor a credential was given. -/
+def cookieDirectory (rpc : RpcFlags) (home : Option String) : Except Error (Option String) :=
+  if rpc.bitcoinDir.isSome || rpc.user.isSome || rpc.password.isSome then .ok rpc.bitcoinDir
+  else match home with
+    | none => .error (failure "dcaHome: HOME is unset")
+    | some home =>
+      .ok (some (home ++ (if home.isEmpty || home.endsWith "/" then "" else "/") ++ ".bitcoin"))
+
+/-- The whole report, complete before the caller creates its output file. -/
+def generate (args : Args) (context : Context) (warn : String → IO Unit) :
+    IO (Except Error Json) := do
+  unless currencyValid args.currency do
+    return .error (failure "invalidCurrency: Expected 1 to 16 ASCII letters or digits")
+  let directory ← match cookieDirectory args.rpc (← context.home) with
+    | .error e => return .error e
+    | .ok directory => pure directory
+  let client ← try context.client { args.rpc with bitcoinDir := directory } catch _ =>
+    return .error (failure "rpcTransport: Cannot initialize Core client")
+  match ← fetchUtxos context (client.withTimeouts args.timeouts) args.descriptor with
+  | .error e => return .error e
+  | .ok utxos => report args context warn (backend directory) utxos
+
+end Cyberkrill.DcaReport

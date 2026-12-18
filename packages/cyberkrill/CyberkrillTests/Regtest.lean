@@ -53,7 +53,7 @@ def Node.callJson (node : Node) (wallet : Option String) (method : String)
 private def daemonArgs (dataDir : System.FilePath) (port : Nat) (auth : Auth) : Array String :=
   #["-regtest", "-server=1", "-networkactive=0", "-listen=0", "-dns=0", "-dnsseed=0", "-discover=0",
     "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", s!"-rpcport={port}", s!"-datadir={dataDir}",
-    "-fallbackfee=0.0001", "-txindex=1", "-printtoconsole=0"] ++
+    "-fallbackfee=0.0001", "-txindex=1", "-printtoconsole=0", "-debug=rpc"] ++
     (match auth with
       | .cookie => #[]
       | .password user password => #[s!"-rpcuser={user}", s!"-rpcpassword={password}"])
@@ -129,6 +129,31 @@ def withNode {α : Type} (auth : Auth) (action : Node → IO α) : IO α :=
         throw e
       finally stop node
     fail "regtest node" "bitcoind did not answer RPC on five ports"
+
+/-- The RPC methods the node has served so far, in order, from its own log. -/
+def Node.served (node : Node) : IO (Array String) := do
+  let mut methods := #[]
+  for line in (← IO.FS.readFile node.logPath).splitOn "\n" do
+    if let [_, call] := line.splitOn "[rpc] ThreadRPCServer method=" then
+      methods := methods.push ((call.splitOn " ").headD "")
+  return methods
+
+/-- Set the node's clock, in seconds since 1970; zero gives it back the machine's. A block
+mined afterwards carries that time when it is later than the blocks before it. -/
+def Node.setClock (node : Node) (seconds : Nat) : IO Unit := do
+  let _ ← node.call none "setmocktime" #[toString seconds]
+
+/-- Wait until the transaction index has caught up with the chain, so that a transaction just
+mined can be looked up by its id. -/
+def Node.indexed (node : Node) : IO Unit := do
+  for _ in [:300] do
+    let info ← node.callJson none "getindexinfo"
+    let blocks := ((← node.callJson none "getblockcount").getNat?).toOption
+    let index := (info.getObjVal? "txindex").toOption
+    if index.any (fun index => (index.getObjValAs? Bool "synced").toOption == some true &&
+        (index.getObjValAs? Nat "best_block_height").toOption == blocks) then return
+    IO.sleep 100
+  fail "transaction index" "did not catch up with the chain"
 
 /-- Whole satoshis of a BTC amount as Core prints it. -/
 def sats (value : Json) : IO Nat :=

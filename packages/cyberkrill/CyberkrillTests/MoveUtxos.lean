@@ -10,7 +10,7 @@ open Lean Cyberkrill Bitcoin
 def moveBoundaries : IO Unit := do
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
-    price := fun _ => throw (IO.userError "unexpected price request")
+    price := fun _ _ => throw (IO.userError "unexpected price request")
     openOrdinaryFile := fun _ => do
       events.modify (· ++ ["open"])
       return fun _ => events.modify (· ++ ["json"])

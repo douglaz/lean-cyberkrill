@@ -2,12 +2,13 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
-import CyberkrillTests.Process
+import CyberkrillTests.Regtest
 
 /-! The Live suite: End-to-end tests of the built `cyberkrill` binary against public services on
 the internet. It checks sanity, not exact output, because prices move and services change. It
 asks for one invoice and never pays it, sends no funds, joins no federation, and touches no
-node, wallet or address of our own. No `lake test` and no `nix flake check` runs it. -/
+node, wallet or address of our own: the one node it asks is a regtest node it starts and removes
+itself. No `lake test` and no `nix flake check` runs it. -/
 
 namespace CyberkrillTests.LiveSuite
 open Lean CyberkrillTests.Suite
@@ -80,6 +81,39 @@ def fedimintConfig (ctx : Context) (invite : String) : IO Unit := IO.FS.withTemp
       (← field config "meta").getObj?.isOk)
     (clip config.compress)
 
+/-- `onchain-dca-report`: the price history gives today's price for a coin mined today. The
+coin is the subsidy of the one block of a throwaway regtest node, which is asked on loopback
+and removed afterwards; only the price lookup reaches the internet. -/
+def dcaReport (ctx : Context) : IO Unit :=
+  CyberkrillTests.Regtest.withNode .cookie fun node => IO.FS.withTempDir fun cache => do
+    let _ ← node.call none "createwallet" #["miner"]
+    let address ← node.call (some "miner") "getnewaddress"
+    let _ ← node.call none "generatetoaddress" #["1", address]
+    node.indexed
+    let r ← ctx.cyberkrill #["onchain-dca-report", "--descriptor", s!"addr({address})",
+      "--rpc-url", s!"http://127.0.0.1:{node.port}", "--bitcoin-dir", node.cookieDir,
+      "--cache-dir", cache.toString]
+    ctx.expect "onchain-dca-report: exit 0" (r.exitCode == 0) r.describe
+    let report ← json "onchain-dca-report" r.stdout
+    let metrics ← field report "metrics"
+    -- The price as a whole number of the currency, whatever its decimals.
+    let price ← match ← field metrics "current_btc_price" with
+      | .num ⟨mantissa, exponent⟩ => pure (mantissa / (10 ^ exponent : Nat))
+      | other => fail "current_btc_price" other.compress
+    let date ← str report "report_date"
+    ctx.expect "onchain-dca-report: a sane price today for the one coin mined today"
+      (100 ≤ price && price ≤ 10000000 && (← nat metrics "purchases_count") == 1 &&
+        (← items report "utxos").size == 1 && (← str report "currency") == "usd" &&
+        (← field metrics "total_btc") == toJson (50 : Nat))
+      (clip r.stdout)
+    let cached := cache / s!"btc_usd_{date}.json"
+    ctx.expect "onchain-dca-report: today's price is kept in the cache directory"
+      (← cached.pathExists) s!"{cached} is missing; {clip r.stdout}"
+    let kept ← json "cached price" (← IO.FS.readFile cached)
+    ctx.expect "onchain-dca-report: the cached price is the one reported"
+      ((← field kept "price") == (← field metrics "current_btc_price") && (← str kept "date") == date)
+      kept.compress
+
 /-- Run one group of checks, again after a pause when it fails: a public service can drop a
 request without anything being wrong here. `true` when an attempt passed. -/
 def group (name : String) (checks : IO Unit) (attempts : Nat := 3) : IO Bool := do
@@ -107,12 +141,13 @@ def main : IO UInt32 := do
     for (name, checks) in [
         ("price feeds (convert-amount)", priceFeeds ctx),
         ("LNURL-pay (ln-generate-invoice, ln-decode-invoice)", lnurlPay ctx address),
-        ("Fedimint guardian (fm-fetch-config)", fedimintConfig ctx invite)] do
+        ("Fedimint guardian (fm-fetch-config)", fedimintConfig ctx invite),
+        ("DCA report (onchain-dca-report)", dcaReport ctx)] do
       unless ← group name checks do failed := failed.push name
     if failed.isEmpty then
-      IO.println "live suite: 3 of 3 groups passed"
+      IO.println "live suite: 4 of 4 groups passed"
       return 0
-    IO.println s!"live suite: {failed.size} of 3 groups failed: {String.intercalate "; " failed.toList}"
+    IO.println s!"live suite: {failed.size} of 4 groups failed: {String.intercalate "; " failed.toList}"
     return 1
   catch e =>
     IO.eprintln e.toString

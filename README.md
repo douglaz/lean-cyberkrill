@@ -8,8 +8,7 @@ libsecp256k1 and libcurl.
 
 The port is Equivalent to the Reference, cyberkrill at commit `27cad1faba86260b06665a89f0af5134d23525c2`.
 [`CONTEXT.md`](CONTEXT.md) defines those words, and [`plan.md`](plan.md) holds the scope, the decisions
-and what is left before v1: proofs about the app's own money code, `onchain-dca-report`, and a static
-binary.
+and what is left before v1: proofs about the app's own money code and a static binary.
 
 ## Packages
 
@@ -51,15 +50,75 @@ mode-`0600` file atomically.
 | `onchain-list-utxos` | List unspent outputs through Bitcoin Core |
 | `onchain-create-psbt`, `onchain-create-funded-psbt` | Create a PSBT through Bitcoin Core |
 | `onchain-move-utxos` | Consolidate unspent outputs through Bitcoin Core |
+| `onchain-dca-report` | Report what a descriptor's coins cost on the days they were bought and what they are worth today |
 
 Hardware wallets, Electrum, Esplora and the MCP server of the Reference are not ported.
 
-The four `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
+The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
 directory that holds Core's `.cookie` file (for regtest, the `regtest` directory inside the data
 directory), or `--rpc-user` with `--rpc-password`. To use one wallet of a node that has several
-loaded, end the URL with `/wallet/<name>`. The Local suite runs these four against Bitcoin Core;
-the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice` and `fm-fetch-config`
-against public services.
+loaded, end the URL with `/wallet/<name>`. The Local suite runs these five against Bitcoin Core;
+the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice`, `fm-fetch-config`
+and `onchain-dca-report` against public services.
+
+### `onchain-dca-report`
+
+```bash
+cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/<0;1>/*)' \
+  --bitcoin-dir ~/.bitcoin --cache-dir ~/.cache/cyberkrill-prices -o report.json
+```
+
+- Bitcoin Core finds the coins: `getblockchaininfo`, then `scantxoutset` (indexes 0 to 200 of a
+  descriptor with `*`), then `getrawtransaction` and `getblock` for each coin, which needs
+  `txindex=1`. When `<0;1>` is the descriptor's only multipath selector, both branches are scanned separately
+  (checking any `#checksum` with Core first); descriptors with other multipath selectors are
+  passed to Core intact.
+- With none of `--bitcoin-dir`, `--rpc-user` and `--rpc-password`, the cookie is read from
+  `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. `--rpc-url` defaults
+  to `http://127.0.0.1:8332`.
+- One price for each day comes from CoinGecko's history
+  (`https://api.coingecko.com/api/v3/coins/bitcoin/history?date=DD-MM-YYYY`), in `--currency`
+  (default `usd`). Lookups are 300 ms apart and follow at most ten redirects.
+- `--cache-dir` keeps each price in `btc_<currency>_<YYYY-MM-DD>.json` and reads it from there the
+  next time. A file that is there but holds no price stops the report (`dcaCache`).
+- Today's price is required (`dcaCurrentPrice`). A coin whose day has no price keeps `null` for
+  `price_at_purchase` and `cost_basis`, with a warning on stderr, and the report still succeeds.
+- `-o` writes the file only once the whole report exists; a failed report leaves none.
+
+### Time limits
+
+Every command that makes a request takes two flags: `convert-amount`, `ln-generate-invoice`,
+`fm-fetch-config`, `onchain-list-utxos`, `onchain-create-psbt`, `onchain-create-funded-psbt`,
+`onchain-move-utxos` and `onchain-dca-report`.
+
+```bash
+cyberkrill convert-amount 100USD --timeout 3s                       # each price feed gets 3 seconds
+cyberkrill fm-fetch-config fed1… --connect-timeout 500ms --timeout 20
+cyberkrill onchain-list-utxos --addresses bc1q… --bitcoin-dir ~/.bitcoin --timeout 120
+```
+
+- `--connect-timeout <DURATION>` limits connecting, for each request.
+- `--timeout <DURATION>` limits each whole request: each price feed, each redirect hop of an invoice
+  or guardian request, each Bitcoin Core call. For a price lookup of `onchain-dca-report` it is one
+  limit for the lookup with all its redirects.
+- A duration is whole milliseconds (`500ms`), whole seconds (`10s`) or a bare number of seconds
+  (`10`), from `1ms` to `3600s`. Anything else, zero included, is refused with `invalidTimeout`
+  before any request is made, so the HTTP client is never told "no limit". A flag given twice is
+  refused, like every repeated flag.
+- A flag left out keeps the default below. A price lookup that another command triggers (a fiat
+  amount for `ln-generate-invoice`, `--outputs` or `--max-amount`) takes the flags too, and
+  otherwise keeps the price feeds' own defaults.
+
+| Requests | Connect | Whole request |
+|---|---|---|
+| Price feeds (`convert-amount` and fiat amounts elsewhere), each feed | none of its own | 8 s |
+| Invoice requests (`ln-generate-invoice`), each hop | 1 s | 2 s |
+| Federation configuration (`fm-fetch-config`), each request | 10 s | 60 s |
+| Bitcoin Core RPC (the five `onchain-` commands above), each call | 5 s, the HTTP client's default | 30 s |
+| Price history (`onchain-dca-report`), each lookup with its redirects | none of its own | 30 s |
+
+A request that runs out of time fails by name: `rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or a
+`timeout` in the transport error of an invoice request or a price feed.
 
 ## Building and checking
 
@@ -82,8 +141,9 @@ warnings, runs every `lake test`, checks that the binary links exactly one OpenS
 suite: the binary that check built, against a regtest Bitcoin Core 31.1 node that lives for the run
 in a temporary directory. The Nix sandbox gives it the loopback interface and no other network.
 
-`nix run .#live-suite` runs the Live suite with that same binary and the CA bundle from nixpkgs. It
-needs the internet, so no check runs it; `.github/workflows/live-suite.yml` runs it every day and on
+`nix run .#live-suite` runs the Live suite with that same binary, the CA bundle from nixpkgs and
+Bitcoin Core 31.1 for the regtest node its DCA report reads. It needs the internet, so no check
+runs it; `.github/workflows/live-suite.yml` runs it every day and on
 demand. `CYBERKRILL_LIVE_LN_ADDRESS` and `CYBERKRILL_LIVE_FEDIMINT_INVITE` replace the Lightning
 address and the federation invite it asks.
 
@@ -111,15 +171,29 @@ between. There are no stand-in servers, no captured outputs and no committed rec
   wallet export against coins the suite paid. The refusals are checked too: wrong credentials, a
   port with nothing behind it, `--wallet-file` on the PSBT commands, and `--descriptor` with
   `--bitcoin-dir`.
+  - `onchain-dca-report` runs there against coins of known days: before any other block the suite
+    mines three, each with the node's clock set to a day in 2024. Every price the report needs is
+    already in `--cache-dir`, so it reaches nothing but the node. The suite checks the exact cost
+    basis, profit and loss for one address and for both branches of a descriptor, both ways of
+    authenticating, the order of Core's RPC calls as the node's own log records them, `-o`, and
+    the refusals, which leave no output file.
+  - The warning for a day without a price cannot be shown there: without a cache file the price
+    must be looked up, and the Local suite reaches no service. `lake test` shows it against the
+    localhost endpoint answering 404.
 - **Internet commands** are checked by the Live suite, daily and on demand
   (`packages/cyberkrill/CyberkrillTests/LiveSuite.lean`). It converts fiat amounts through the public
   price feeds and accepts any price between 100 and 10,000,000 per bitcoin, asks an LNURL-pay
   service for an invoice of 1000 satoshis and decodes it, and fetches a federation's configuration
-  from a guardian whose invite names it by a `wss://` URL. It checks sanity, not exact output, sends
-  no funds, never pays the invoice, and never blocks a change: a failed scheduled run opens one
-  issue, and later failures comment on it.
+  from a guardian whose invite names it by a `wss://` URL. It runs `onchain-dca-report` on a coin
+  that a throwaway regtest node mined a moment before and accepts any price CoinGecko's history
+  gives for today between 100 and 10,000,000, with one purchase and a cache file written. It checks
+  sanity, not exact output, sends no funds, never pays the invoice, and never blocks a change: a
+  failed scheduled run opens one issue, and later failures comment on it.
 - The localhost endpoint in `packages/http-curl/test` exercises the C binding (timeouts, size limits,
-  TLS, certificate selection). It stands for no service.
+  TLS, certificate selection, interim response heads, bare line feeds, trailers). It stands for no
+  service: it echoes the request, and a path can ask it to wait, to answer with a status or to
+  redirect. The app's `lake test` uses those controls to show that each command's time limits hold
+  and that a price lookup follows only the final response head.
 
 ### Equivalence
 
@@ -170,7 +244,8 @@ The `ProofPin` module of each library and of the app states its headline theorem
 | `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
 | `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
 | `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
-| `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient half up to a millisatoshi and then applies the requested precision. Both amounts must fit in 64 bits, and nonzero fiat must produce a positive result. No function the app defines is `partial`. A frozenkrill export, an invoice file and an invite file pass only as one JSON value with no trailing data, no known field written twice and no lone surrogate where a string is read; an unsigned field passes only when written in digits. `Frozenkrill.parseValue` refuses an export under another wallet name, and `CoreRpc.decodeValue` returns the `result` field of a JSON object if and only if `result` is present and `error` is absent or null. A change position counts only when written as an integer, never as `1.0`, `1e0` or `-0`. `CoreRpc.amount` reads a Core JSON amount exactly or refuses it, and `CoreRpc.amountJson` writes one that `CoreRpc.amount` reads back unchanged. Before a request is printed `CoreRpc.wireJson` canonicalizes zero `JsonNumber` values and preserves every nonzero `JsonNumber` value, string, boolean, and null. Only `changepos` is ever cleared in a funded-PSBT result. |
+| `http-curl` | `HttpCurl.parseFinalHeaders` reads the header text libcurl hands over, which holds every response head of an exchange. A head ended by CRLF and the same head ended by bare line feeds give the same fields when no line holds a carriage return. Any number of 1xx interim heads before the final head (a 103 Early Hints with its own `Location`, for one) contribute nothing; 101 is final. Lines after the final head's blank line, such as trailers, are ignored. `HttpCurl.requestFinalHeaders` returns those fields. |
+| `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient half up to a millisatoshi and then applies the requested precision. Both amounts must fit in 64 bits, and nonzero fiat must produce a positive result. No function the app defines is `partial`. A frozenkrill export, an invoice file and an invite file pass only as one JSON value with no trailing data, no known field written twice and no lone surrogate where a string is read; an unsigned field passes only when written in digits. `Frozenkrill.parseValue` refuses an export under another wallet name, and `CoreRpc.decodeValue` returns the `result` field of a JSON object if and only if `result` is present and `error` is absent or null. A change position counts only when written as an integer, never as `1.0`, `1e0` or `-0`. `CoreRpc.amount` reads a Core JSON amount exactly or refuses it, and `CoreRpc.amountJson` writes one that `CoreRpc.amount` reads back unchanged. Before a request is printed `CoreRpc.wireJson` canonicalizes zero `JsonNumber` values and preserves every nonzero `JsonNumber` value, string, boolean, and null. Only `changepos` is ever cleared in a funded-PSBT result. `TimeoutFlags.parseTimeoutMs` accepts a text if and only if it is digits followed by nothing, `s` or `ms` and comes to between 1 and 3,600,000 milliseconds; what it accepts is never zero and fits the HTTP client's 32-bit limit unchanged. In `onchain-dca-report` a price or an amount is exactly the JSON number read and lies strictly inside binary64's finite range; the profit is the value today less what was invested, and equals the sum of every coin's own gain; the average cost times the bitcoin with a known price is what was invested, and the percentage times what was invested is the profit times one hundred, each being zero instead of a division when its divisor is not positive. Through `JsonBounds.parse` (used for `onchain-dca-report` price-history replies and cache files), JSON reaches the parser only as at most one mebibyte of UTF-8 in which the reader is below 128 levels of nesting after every prefix and every number is within the limits on length, digits and exponent. `DcaReport.cachedPrice` accepts a cache entry only when its `date` and case-insensitive `currency` match the requested key, and `DcaReport.encodeCache` produces only buffers accepted back by `cachedPrice`. `DcaReport.scanResult` accepts a `scantxoutset` reply if and only if `success` is true with a `bestblock` string and an `unspents` array, and `DcaReport.mergeScans` never combines branches scanned at different `bestblock` tips. |
 
 Known limits:
 
@@ -178,14 +253,18 @@ Known limits:
   [`packages/bitcoin/docs/bech32-4-error-plan.md`](packages/bitcoin/docs/bech32-4-error-plan.md) has
   the plan.
 - No theorem covers the price median yet, or the parsing of a fiat amount or a quote before it is
-  converted. `plan.md` requires the median proof for v1. The DCA report is not written yet, so its
-  parser has no proof either.
+  converted. `plan.md` requires the median proof for v1.
+- The figures of `onchain-dca-report` are proved as exact rationals. How a rational is printed
+  (`Exact.json`: every digit of a terminating decimal, 24 places of a repeating one) is tested, not
+  proved, and so is the day a block time falls on, which `lake test` compares with the standard
+  library's calendar on 8000 times up to year 9999.
 - `Lean.Json.parse` delegates to the toolchain's `partial` parser (`Lean.Json.Parser.anyCore`), so
-  no theorem reasons about it or names a function that calls it. The app's theorems say what its
-  own total functions do with the text and with each value the parser can return: they stop at
-  `Frozenkrill.parseValue` and `CoreRpc.decodeValue`. The steps before those, `Frozenkrill.parse`
-  and `CoreRpc.decodeResponse` with its HTTP status check, are not proved. A test in `lake test`
-  checks that the app's scanner and that parser accept the same texts.
+  no theorem reasons about its internals. The app's theorems say what its own total functions do
+  with the text and with each value the parser can return: `Frozenkrill.parseValue` and
+  `CoreRpc.decodeValue` take parsed values (`Frozenkrill.parse` and `CoreRpc.decodeResponse` with
+  its HTTP status check are not proved), while `JsonBounds.parse_spec`, `cachedPrice_key`, and `encodeCache_valid` treat
+  `Lean.Json.parse` as an opaque step. A
+  test in `lake test` checks that the app's scanner and that parser accept the same texts.
 - Base58Check is proved sound (an accepted string has a matching checksum). It gives no guaranteed
   detection of typing errors, so none is claimed.
 
@@ -250,19 +329,43 @@ reason is one of these.
 - `fm-fetch-config` asks each guardian for `/config`, as the Reference does. The public fedimintd
   guardians the Live suite reaches have no such page: they answer `GET` with status 405 and `POST`
   as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
-  or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTPS and reads
+  or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTP(S) and reads
   guardian names and the consensus version from that reply. If the reply omits the federation ID,
   the port uses the invite's ID and warns on stderr.
 
-**Network limits.** The Reference sets no time limits on these requests.
+**`onchain-dca-report`**
+- Only Bitcoin Core is read. `--electrum` and `--esplora` are refused with `unsupportedBackend`.
+- `--rpc-url`, `--rpc-user` and `--rpc-password` are accepted, as on the other Core commands; the
+  Reference takes only `--bitcoin-dir` and always asks `http://127.0.0.1:8332`.
+- The `backend` field is the Reference's: Rust's debug form of its backend,
+  `BitcoinCore { bitcoin_dir: "…" }`. The port writes the directory with the ASCII escapes of that
+  form (`\n`, `\r`, `\t`, `\0`, `\\`, `\"`, and `\u{…}` for the other control characters) and
+  leaves every other character as it is. Rust also escapes some non-ASCII characters, by a Unicode
+  table the port does not carry, so a directory name with such a character prints differently.
+  With `--rpc-user` and `--rpc-password` the field is `BitcoinCore { rpc_credentials }`.
+- When `<0;1>` is the only multipath selector, its checksum is checked by Core and then left off each branch (mixed multipath descriptors are sent to Core intact). The
+  Reference keeps it on both branches, where it no longer matches, so Core refuses the scan.
+- Prices and figures are exact decimals; a quotient that repeats is printed to 24 places. The
+  Reference computes in binary64.
+- A price lookup sends `User-Agent: cyberkrill/0.1.0`. CoinGecko answers a request without one
+  with status 403, which is read as a day without a price.
+  It sends no `Referer` on a redirect.
+- `--currency` is one to sixteen ASCII letters or digits (`invalidCurrency` otherwise), since it
+  becomes part of a cache file's name.
+- A cache file is at most 1 MiB and holds `date` and `currency` strings and a `price` number.
+- A block time from year 10000 on gives the date `unknown`.
 
-| Requests | Connect | Total | Body |
-|---|---|---|---|
-| Invoice requests (`ln-generate-invoice`) | 1 s | 2 s | 1 MiB |
-| Federation configuration (`fm-fetch-config`), for each request | 10 s | 60 s | 1 MiB |
+**Network limits.** The Reference sets no time limits on invoice and guardian requests, and 30
+seconds on a price lookup of `onchain-dca-report`. The port's defaults and the flags that change
+them are under [Time limits](#time-limits). A reply to an invoice request, a guardian request, a
+Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB.
 
-- Service replies may hold numbers of at most 2048 characters, 1024 digits and an exponent of at most
-  1024, and nesting of at most 127 levels. A URL or redirect target in `fm-fetch-config` may be at most
+- JSON replies to `ln-generate-invoice`, `fm-fetch-config`, and `onchain-dca-report` price history
+  and cache files may hold numbers of at most 2048 characters, 1024 digits and an exponent of at
+  most 1024, and nesting of at most 127 levels (fiat price-feed replies enforce nesting up to 127
+  levels, exact decimal bounds on selected quotes, and binary64 finite range on non-selected
+  numbers; Bitcoin Core RPC replies are not yet preflight-bounded, tracked in `lck-7li`). A URL or
+  redirect target in `fm-fetch-config` may be at most
   8192 bytes.
 - libcurl decides some malformed replies to `fm-fetch-config` before the port sees them: folded header
   lines are joined, conflicting `Location` fields and a blank line before the status line are refused,

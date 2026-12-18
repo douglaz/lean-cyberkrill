@@ -14,6 +14,7 @@ structure Args where
   addresses : Option String := none
   walletFile : Option String := none
   rpc : RpcFlags := {}
+  timeouts : TimeoutConfig := {}
   network : String := "mainnet"
   minConf : Nat := 1
   maxConf : Nat := 9999999

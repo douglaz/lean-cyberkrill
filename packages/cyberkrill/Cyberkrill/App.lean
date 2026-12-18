@@ -15,6 +15,7 @@ import Cyberkrill.MoveUtxos
 import Cyberkrill.PriceFeed
 import Cyberkrill.GenerateInvoice
 import Cyberkrill.FetchConfig
+import Cyberkrill.DcaReport
 
 namespace Cyberkrill
 
@@ -22,19 +23,21 @@ open Lean
 
 inductive Command where
   | version
-  | convert (input : String) (unit : Option String)
+  | convert (input : String) (unit : Option String) (timeouts : TimeoutConfig := {})
   | mnemonic (words : Nat) (output : Option String)
   | decodeInvoice (input output : Option String)
   | decodeLnurl (input output : Option String)
   | encodeInvoice (input : Option String) (key : String) (output : Option String)
   | generateInvoice (address amount : String) (comment output : Option String)
-  | fetchConfig (invite : String) (output : Option String)
+      (timeouts : TimeoutConfig := {})
+  | fetchConfig (invite : String) (output : Option String) (timeouts : TimeoutConfig := {})
   | decodeInvite (input output : Option String)
   | encodeInvite (input : String) (skipSecret : Bool) (output : Option String)
   | decodePsbt (input : Option String) (network : String) (output : Option String)
   | listUtxos (args : ListUtxos.Args)
   | createPsbt (args : PsbtCommands.Args)
   | moveUtxos (args : MoveUtxos.Args)
+  | dcaReport (args : DcaReport.Args)
   | help (text : String)
 
 private def psbtFlags (funded : Bool) : Array Cli.Flag :=
@@ -48,7 +51,8 @@ private def psbtFlags (funded : Bool) : Array Cli.Flag :=
     ⟨some "o", "output", "Write JSON to a file", String⟩,
     ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++
     (if funded then #[⟨none, "conf-target", "Confirmation target (unsigned 32-bit)", String⟩,
-      ⟨none, "estimate-mode", "Core fee estimation mode", String⟩] else #[])
+      ⟨none, "estimate-mode", "Core fee estimation mode", String⟩] else #[]) ++
+    TimeoutFlags.flags "5s" "30s"
 
 private def parser : Cli.Cmd :=
   Cli.Cmd.mk "cyberkrill" none "Bitcoin, Lightning and Fedimint tools"
@@ -65,7 +69,20 @@ private def parser : Cli.Cmd :=
           ⟨none, "fee-rate", "Rate with an explicit Bitcoin unit, for example 2.5sats", String⟩,
           ⟨none, "fee", "Absolute fee with an explicit Bitcoin unit, for example 1000sats", String⟩,
           ⟨some "o", "output", "Write JSON to a file", String⟩,
-          ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩])
+          ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++
+          TimeoutFlags.flags "5s" "30s")
+        (run := fun _ => pure 0),
+      Cli.Cmd.mk "onchain-dca-report" none
+          "Report what a descriptor's coins cost and are worth, using Bitcoin Core RPC and CoinGecko's price history"
+        (flags := RpcFlags.flags ++ #[
+          ⟨none, "descriptor", "Required output descriptor", String⟩,
+          ⟨none, "currency", "Fiat currency of the prices (default usd)", String⟩,
+          ⟨none, "cache-dir", "Directory that keeps one price file for each day", String⟩,
+          ⟨none, "electrum", "Unsupported: the report reads Bitcoin Core only", String⟩,
+          ⟨none, "esplora", "Unsupported: the report reads Bitcoin Core only", String⟩,
+          ⟨some "o", "output", "Write JSON to a file, once the report is complete", String⟩] ++
+          TimeoutFlags.flags "5s for Bitcoin Core, none for the price history"
+            "30s for each Bitcoin Core call and for each price lookup with its redirects")
         (run := fun _ => pure 0),
       Cli.Cmd.mk "onchain-create-psbt" none "Create a PSBT using Bitcoin Core RPC"
         (flags := psbtFlags false) (run := fun _ => pure 0),
@@ -79,11 +96,12 @@ private def parser : Cli.Cmd :=
           ⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
           ⟨none, "min-conf", "Minimum confirmations (default 1)", String⟩,
           ⟨none, "max-conf", "Maximum confirmations (default 9999999)", String⟩,
-          ⟨some "o", "output", "Write JSON to a file", String⟩])
+          ⟨some "o", "output", "Write JSON to a file", String⟩] ++ TimeoutFlags.flags "5s" "30s")
         (run := fun _ => pure 0),
       Cli.Cmd.mk "version" none "Print the package version as JSON" (run := fun _ => pure 0),
       Cli.Cmd.mk "convert-amount" none "Convert BTC, sats, msats or fiat exactly; nine price feeds, quorum three; bare amounts are BTC"
-        (flags := #[⟨none, "as", "Scalar output: btc, sats or msats", String⟩])
+        (flags := #[⟨none, "as", "Scalar output: btc, sats or msats", String⟩] ++
+          TimeoutFlags.flags "none" "8s for each price feed")
         (positionalArgs := #[⟨"amount", "Bitcoin or fiat amount", String⟩]) (run := fun _ => pure 0),
       Cli.Cmd.mk "generate-mnemonic" none "Generate an English BIP39 mnemonic using OS entropy"
         (flags := #[⟨some "w", "words", "12, 15, 18, 21 or 24 (default)", String⟩,
@@ -95,7 +113,8 @@ private def parser : Cli.Cmd :=
         (run := fun _ => pure 0),
       Cli.Cmd.mk "ln-generate-invoice" none "Request an invoice from a Lightning address; Bitcoin or fiat amounts"
         (flags := #[⟨some "c", "comment", "Optional payment request comment", String⟩,
-                    ⟨some "o", "output", "Write JSON to a file", String⟩])
+                    ⟨some "o", "output", "Write JSON to a file", String⟩] ++
+          TimeoutFlags.flags "1s; none for a price feed" "2s; 8s for each price feed")
         (positionalArgs := #[⟨"address", "Lightning address", String⟩,
                              ⟨"amount", "Bitcoin or fiat amount", String⟩])
         (run := fun _ => pure 0),
@@ -113,7 +132,8 @@ private def parser : Cli.Cmd :=
         (variableArg? := some ⟨"input", "Optional literal invite", String⟩)
         (run := fun _ => pure 0),
       Cli.Cmd.mk "fm-fetch-config" none "Fetch federation configuration from an invite's guardians"
-        (flags := #[⟨some "o", "output", "Write JSON to a file", String⟩])
+        (flags := #[⟨some "o", "output", "Write JSON to a file", String⟩] ++
+          TimeoutFlags.flags "10s" "60s")
         (positionalArgs := #[⟨"invite_code", "Fedimint invite code", String⟩])
         (run := fun _ => pure 0),
       Cli.Cmd.mk "fm-encode-invite" none "Encode a JSON file, or '-' for all stdin"
@@ -145,11 +165,20 @@ private def valueFlags : List String :=
    "--rpc-user", "--rpc-password", "--min-conf", "--max-conf", "--inputs", "--outputs",
    "--fee-rate", "--psbt-output", "--conf-target", "--estimate-mode"]
 
+/-- The commands that make a request. Each takes `--connect-timeout` and `--timeout`. -/
+def networkCommands : List String :=
+  ["convert-amount", "ln-generate-invoice", "fm-fetch-config", "onchain-list-utxos",
+   "onchain-create-psbt", "onchain-create-funded-psbt", "onchain-move-utxos",
+   "onchain-dca-report"]
+
 private def commandValueFlags (command : String) : List String :=
-  if command == "onchain-move-utxos" then
+  (if command == "onchain-move-utxos" then
     valueFlags ++ ["--fee", "--destination", "--max-amount"]
   else if command == "ln-generate-invoice" then valueFlags ++ ["-c", "--comment"]
-  else valueFlags
+  else if command == "onchain-dca-report" then
+    valueFlags ++ ["--currency", "--cache-dir", "--electrum", "--esplora"]
+  else valueFlags) ++
+    (if networkCommands.contains command then ["--connect-timeout", "--timeout"] else [])
 
 private def outputArgsValid (valueFlags : List String) : List String → Bool
   | "--" :: _ => true
@@ -164,6 +193,9 @@ private def outputArgsValid (valueFlags : List String) : List String → Bool
     else if (flag == "-c" || flag == "--comment") && valueFlags.contains flag then
       (!(value.startsWith "-") || value == "-") && outputArgsValid valueFlags rest
     else if (flag == "--destination" || flag == "--max-amount") && valueFlags.contains flag then
+      (!(value.startsWith "-") || value == "-") && outputArgsValid valueFlags rest
+    else if ["--currency", "--cache-dir", "--electrum", "--esplora"].contains flag &&
+        valueFlags.contains flag then
       (!(value.startsWith "-") || value == "-") && outputArgsValid valueFlags rest
     else if ["--descriptor", "--addresses", "--wallet-file", "--rpc-url", "--bitcoin-dir",
         "--rpc-user", "--rpc-password", "--inputs", "--outputs", "--psbt-output", "--estimate-mode"].contains flag then
@@ -282,6 +314,26 @@ private def validateTypedArgs (command : String) (args : List String) : Except E
       shield := true
   if pending then throw .invalidArguments
 
+/-- Refuse a time limit that is not a duration from one millisecond to one hour, in argument
+order and before a later help return, so that no request is made with it. A limit given twice
+is left to the parser, which refuses every repeated flag. -/
+private def validateTimeouts (command : String) (args : List String) : Except Error Unit := do
+  let valueFlags := commandValueFlags command
+  unless networkCommands.contains command do return
+  let mut pending := false
+  let mut shield := false
+  for flag in args do
+    if pending then
+      let _ ← TimeoutFlags.parseTimeoutMs flag
+      pending := false
+    else if shield then shield := false
+    else if flag == "--" || flag == "-h" then return
+    else if TimeoutFlags.named flag then pending := true
+    else if TimeoutFlags.named (flag.splitOn "=").head! then
+      let _ ← TimeoutFlags.parseTimeoutMs (String.intercalate "=" (flag.splitOn "=").tail)
+    else if valueFlags.contains flag then shield := true
+  if pending then throw .invalidArguments
+
 -- Cli rejects duplicate flags. Collect only this repeatable option ourselves,
 -- respecting consumed values and the option terminator; other duplicates retain
 -- Cli's refusal. Required arguments are checked after effective help.
@@ -313,11 +365,13 @@ def parseCommand (args : List String) : Except Error Command := do
   let outputParserArgs := outputParserArgs flags
   let collectInputs := collectInputs flags
   let args := throughHelp args
+  validateTimeouts (args.head?.getD "") args.tail
   validateTypedArgs (args.head?.getD "") args.tail
   let routed := ["generate-mnemonic", "ln-decode-invoice", "ln-decode-lnurl", "ln-encode-invoice",
     "ln-generate-invoice",
     "fm-decode-invite", "fm-encode-invite", "fm-fetch-config", "onchain-decode-psbt", "onchain-list-utxos",
-    "onchain-create-psbt", "onchain-create-funded-psbt", "onchain-move-utxos"].contains
+    "onchain-create-psbt", "onchain-create-funded-psbt", "onchain-move-utxos",
+    "onchain-dca-report"].contains
     (args.head?.getD "")
   if routed then
     unless outputArgsValid args.tail do throw .invalidArguments
@@ -329,7 +383,17 @@ def parseCommand (args : List String) : Except Error Command := do
   if p.variableArgs.size > 1 then throw .invalidArguments
   if p.hasFlag "help" || args.isEmpty then return .help cmd.help
   let flag := fun name => (p.flag? name).map (·.value)
+  let timeouts ← if networkCommands.contains cmd.meta.name then TimeoutFlags.ofParsed p
+    else pure {}
   match cmd.meta.name with
+  | "onchain-dca-report" =>
+    if p.hasFlag "electrum" || p.hasFlag "esplora" then
+      throw (.onchain "unsupportedBackend: onchain-dca-report reads Bitcoin Core only; Electrum and Esplora are not supported")
+    let some descriptor := flag "descriptor" | throw .invalidArguments
+    let rpc ← RpcFlags.ofParsed p |>.mapError Error.onchain
+    return .dcaReport {
+      descriptor, rpc, timeouts, currency := (flag "currency").getD "usd",
+      cacheDir := flag "cache-dir", output := flag "output" }
   | "onchain-move-utxos" =>
     if inputs.isEmpty then throw .invalidArguments
     let some destination := flag "destination" | throw .invalidArguments
@@ -339,7 +403,7 @@ def parseCommand (args : List String) : Except Error Command := do
     let rate ← (flag "fee-rate").mapM parseFee
     let fee ← (flag "fee").mapM parseFee
     return .moveUtxos {
-      inputs, destination, rpc, feeRate := rate, fee,
+      inputs, destination, rpc, timeouts, feeRate := rate, fee,
       maxAmount := flag "max-amount", descriptor := flag "descriptor",
       walletFile := flag "wallet-file", network := (flag "network").getD "mainnet",
       output := flag "output", psbtOutput := flag "psbt-output" }
@@ -351,7 +415,7 @@ def parseCommand (args : List String) : Except Error Command := do
     let rpc ← RpcFlags.ofParsed p |>.mapError Error.onchain
     let rate ← (flag "fee-rate").mapM parseFee
     return .createPsbt {
-      funded, inputs, outputs, rpc, feeRate := rate,
+      funded, inputs, outputs, rpc, timeouts, feeRate := rate,
       descriptor := flag "descriptor", walletFile := flag "wallet-file",
       network := (flag "network").getD "mainnet", output := flag "output",
       psbtOutput := flag "psbt-output", estimateMode := flag "estimate-mode",
@@ -361,7 +425,7 @@ def parseCommand (args : List String) : Except Error Command := do
     if sources.length > 1 then throw .invalidArguments
     let rpc ← RpcFlags.ofParsed p |>.mapError Error.onchain
     return .listUtxos {
-      rpc, descriptor := flag "descriptor", addresses := flag "addresses",
+      rpc, timeouts, descriptor := flag "descriptor", addresses := flag "addresses",
       walletFile := flag "wallet-file", network := (flag "network").getD "mainnet",
       minConf := (wordCount? ((flag "min-conf").getD "1")).getD 1,
       maxConf := (wordCount? ((flag "max-conf").getD "9999999")).getD 9999999,
@@ -370,13 +434,13 @@ def parseCommand (args : List String) : Except Error Command := do
   | "ln-generate-invoice" =>
     let some address := p.positionalArg? "address" | throw .invalidArguments
     let some amount := p.positionalArg? "amount" | throw .invalidArguments
-    return .generateInvoice address.value amount.value (flag "comment") (flag "output")
+    return .generateInvoice address.value amount.value (flag "comment") (flag "output") timeouts
   | "convert-amount" =>
     let some arg := p.positionalArg? "amount" | throw .invalidArguments
     let unit := flag "as"
     if let some u := unit then
       unless ["btc", "sats", "msats"].contains u do throw .invalidUnit
-    return .convert arg.value unit
+    return .convert arg.value unit timeouts
   | "generate-mnemonic" =>
     let some words := wordCount? ((flag "words").getD "24") | throw .invalidWordCount
     return .mnemonic words (flag "output")
@@ -385,7 +449,7 @@ def parseCommand (args : List String) : Except Error Command := do
     return .encodeInvite input.value (p.hasFlag "skip-api-secret") (flag "output")
   | "fm-fetch-config" =>
     let some invite := p.positionalArg? "invite_code" | throw .invalidArguments
-    return .fetchConfig invite.value (flag "output")
+    return .fetchConfig invite.value (flag "output") timeouts
   | "ln-decode-invoice" | "ln-decode-lnurl" | "ln-encode-invoice" |
       "fm-decode-invite" | "onchain-decode-psbt" =>
     if p.variableArgs.size > 1 then throw .invalidArguments
@@ -425,9 +489,11 @@ structure Services where
   psbt : CoreRpc.Client → PsbtCommands.Args → Array (String × Bitcoin.Amount) → IO (Except Error PsbtCommands.Result) := PsbtCommands.fetch
   move : CoreRpc.Client → MoveUtxos.Args → Option Bitcoin.Amount → IO (Except Error PsbtCommands.Result) := MoveUtxos.fetch
   writeOrdinaryFile : String → String → IO Unit := fun path text => IO.FS.writeFile path text
-  price : String → IO PriceFeed.Result := PriceFeed.fetch
+  price : TimeoutConfig → String → IO PriceFeed.Result :=
+    fun timeouts currency => PriceFeed.fetch currency (timeouts := timeouts)
   lnurlRequest : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response) := HttpCurl.request
   configRequest : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.AcquiredResponse) := HttpCurl.requestDetailed
+  dca : DcaReport.Context := {}
 
 def productionServices : Services where
   entropy := fun n => IO.getRandomBytes n.toUSize
@@ -466,14 +532,15 @@ def conversion (input : String) (unit : Option String) : Except Error Output := 
   let a ← parseAmount input
   conversionOutput input unit a
 
-def convertWith (services : Services) (input : String) (unit : Option String) : IO (Except Error Output) := do
+def convertWith (services : Services) (input : String) (unit : Option String)
+    (timeouts : TimeoutConfig := {}) : IO (Except Error Output) := do
   let parsed ← match parseBitcoinOrFiat input with
     | .error e => return .error e
     | .ok parsed => pure parsed
   match parsed with
   | .inl amount => return conversionOutput input unit amount
   | .inr fiat =>
-    let result ← services.price fiat.currency
+    let result ← services.price timeouts fiat.currency
     -- Feed diagnostics and breadcrumb precede conversion, including failures.
     if !result.diagnostics.isEmpty then services.stderr result.diagnostics
     let price ← match result.price with
@@ -487,7 +554,8 @@ def convertWith (services : Services) (input : String) (unit : Option String) : 
 /-- Quotes live only for this call. Each miss emits diagnostics and its
 breadcrumb before conversion, even when that conversion subsequently fails. -/
 def convertAmounts (services : Services) (values : Array (Bitcoin.Amount ⊕ FiatAmount))
-    (precision : FiatConversionPrecision) : IO (Except Error (Array Bitcoin.Amount)) := do
+    (precision : FiatConversionPrecision) (timeouts : TimeoutConfig := {}) :
+    IO (Except Error (Array Bitcoin.Amount)) := do
   let mut prices : Array PriceFeed.Price := #[]
   let mut amounts := #[]
   for value in values do
@@ -498,7 +566,7 @@ def convertAmounts (services : Services) (values : Array (Bitcoin.Amount ⊕ Fia
       let result ← match cached with
         | some price => pure (Except.ok price)
         | none => do
-          let result ← services.price fiat.currency
+          let result ← services.price timeouts fiat.currency
           if !result.diagnostics.isEmpty then services.stderr result.diagnostics
           pure (result.price.mapError Error.onchain)
       let price ← match result with
@@ -512,26 +580,27 @@ def convertAmounts (services : Services) (values : Array (Bitcoin.Amount ⊕ Fia
       | .ok amount => amounts := amounts.push amount
   return .ok amounts
 
-private def outputsWith (services : Services) (text : String) :
+private def outputsWith (services : Services) (text : String) (timeouts : TimeoutConfig) :
     IO (Except Error (Array (String × Bitcoin.Amount))) := do
   let parsed ← match PsbtCommands.prepareOutputs text with
     | .error e => return .error e
     | .ok parsed => pure parsed
-  let amounts ← match ← convertAmounts services (parsed.map (·.2)) .wholeSat with
+  let amounts ← match ← convertAmounts services (parsed.map (·.2)) .wholeSat timeouts with
     | .error e => return .error e
     | .ok amounts => pure amounts
   return do
     let amounts ← amounts.mapM exactWholeSat
     return PsbtCommands.collapseOutputs ((parsed.map (·.1)).zip amounts)
 
-private def maximumWith (services : Services) (text : String) : IO (Except Error Bitcoin.Amount) := do
+private def maximumWith (services : Services) (text : String) (timeouts : TimeoutConfig) :
+    IO (Except Error Bitcoin.Amount) := do
   let parsed ← match parseBitcoinOrFiat text with
     | .error e => return .error e
     | .ok parsed => pure parsed
   match parsed with
   | .inl _ => return MoveUtxos.maximum text
   | .inr _ =>
-    match ← convertAmounts services #[parsed] .floorSat with
+    match ← convertAmounts services #[parsed] .floorSat timeouts with
     | .error e => return .error e
     | .ok amounts =>
       let some amount := amounts[0]? | return .error .invalidArguments
@@ -566,19 +635,28 @@ private def prepareDecodeOutput (services : Services) (path : Option String) :
 
 def execute (version : String) (services : Services)
     (configLimits : FetchConfig.Limits := {}) : Command → IO (Except Error Output)
-  | .fetchConfig invite path => do
+  | .dcaReport args => do
+    -- The output file is created only once the whole report exists.
+    match ← DcaReport.generate args services.dca services.stderr with
+    | .error e => return .error e
+    | .ok report =>
+      if args.output.isNone then return .ok { stdout := report.pretty ++ "\n" }
+      let .ok writer ← prepareDecodeOutput services args.output | return .error .outputFailure
+      return .ok (lightningOutput report.pretty writer false)
+  | .fetchConfig invite path timeouts => do
     let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-    match ← FetchConfig.fetch invite services.configRequest services.stderr configLimits with
+    match ← FetchConfig.fetch invite services.configRequest services.stderr
+        (configLimits.withTimeouts timeouts) with
     | .error e => return .error e
     | .ok result => return .ok (lightningOutput result.pretty writer false)
-  | .generateInvoice address input comment path => do
+  | .generateInvoice address input comment path timeouts => do
     let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
     let parsed ← match parseBitcoinOrFiat input with
       | .error e => return .error e | .ok parsed => pure parsed
-    let amounts ← match ← convertAmounts services #[parsed] .millisat with
+    let amounts ← match ← convertAmounts services #[parsed] .millisat timeouts with
       | .error e => return .error e | .ok amounts => pure amounts
     let some amount := amounts[0]? | return .error .invalidArguments
-    match ← GenerateInvoice.fetch address amount comment services.lnurlRequest with
+    match ← GenerateInvoice.fetch address amount comment services.lnurlRequest timeouts with
     | .error e => return .error e
     | .ok result => return .ok (lightningOutput result.pretty writer false)
   | .moveUtxos args => do
@@ -595,13 +673,13 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
     let maximumResult ← match args.maxAmount with
       | none => pure (.ok none)
-      | some text => do pure ((← maximumWith services text).map some)
+      | some text => do pure ((← maximumWith services text args.timeouts).map some)
     let maximum ← match maximumResult with
       | .error e => return .error e
       | .ok maximum => pure maximum
     let client ← try services.coreClient args.rpc catch _ =>
       return .error (.onchain "rpcTransport: Cannot initialize Core client")
-    match ← services.move client args maximum with
+    match ← services.move (client.withTimeouts args.timeouts) args maximum with
     | .error e => return .error e
     | .ok result =>
       if let some path := args.psbtOutput then
@@ -619,12 +697,12 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
     if args.funded && args.inputs.isEmpty then
       return .error (.onchain "missingInputs: Provide inputs for Core funded PSBT creation")
-    let outputs ← match ← outputsWith services args.outputs with
+    let outputs ← match ← outputsWith services args.outputs args.timeouts with
       | .error e => return .error e
       | .ok outputs => pure outputs
     let client ← try services.coreClient args.rpc catch _ =>
       return .error (.onchain "rpcTransport: Cannot initialize Core client")
-    match ← services.psbt client args outputs with
+    match ← services.psbt (client.withTimeouts args.timeouts) args outputs with
     | .error e => return .error e
     | .ok result =>
       if let some path := args.psbtOutput then
@@ -648,12 +726,12 @@ def execute (version : String) (services : Services)
         | .ok wallet => pure (some wallet)
     let client ← try services.coreClient args.rpc catch _ =>
       return .error (.onchain "rpcTransport: Cannot initialize Core client")
-    match ← services.listUtxos client args wallet with
+    match ← services.listUtxos (client.withTimeouts args.timeouts) args wallet with
     | .error e => return .error (.onchain e.message)
     | .ok result => return .ok (lightningOutput result.pretty writer false)
   | .version => pure (.ok { stdout := (Lean.Json.mkObj [("version", .str version)]).compress ++ "\n" })
   | .help text => pure (.ok { stdout := text ++ "\n" })
-  | .convert input unit => convertWith services input unit
+  | .convert input unit timeouts => convertWith services input unit timeouts
   | .decodeInvite input path => do
     let .ok text ← lightningInput services input false | return .error .inputFailure
     let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure

@@ -11,7 +11,7 @@ open Cyberkrill Lean
 and every Bitcoin spelling leave the price service untouched. -/
 def fiatBoundaries : IO Unit := do
   let calls ← IO.mkRef (0 : Nat)
-  let services := { productionServices with price := fun _ => do
+  let services := { productionServices with price := fun _ _ => do
     calls.modify (· + 1)
     throw (IO.userError "unexpected price request") }
   for input in ["+1USD", "-1USD", ".5USD", "5.USD", "1,23USD", "-bad1usd", "1.2.3USD"] do

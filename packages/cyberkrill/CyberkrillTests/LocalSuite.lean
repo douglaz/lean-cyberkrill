@@ -447,6 +447,218 @@ def routeRefusals (ctx : Context) (node : Node) : IO Unit := do
     ctx.refuses s!"{command} --descriptor --bitcoin-dir"
       (#[command] ++ directory ++ arguments ++ descriptor) "unsupportedBackend"
 
+/-- Three blocks mined before any other, each at a time of its own, and what they pay: one
+address, and the first receiving and the first change address of a wallet's descriptor. -/
+structure Bought where
+  /-- `addr(…)` of the address the first block paid. -/
+  single : String
+  /-- The two-branch descriptor of the other two, with its checksum. -/
+  both : String
+  /-- The same descriptor without a checksum. -/
+  bare : String
+  /-- An address nothing was paid to. -/
+  unpaid : String
+  /-- The three coinbase transactions, in the order mined. -/
+  txids : Array String
+
+/-- Noon UTC on 15 March, 20 June and 5 September 2024. -/
+def boughtTimes : Array Nat := #[1710504000, 1718884800, 1725537600]
+def boughtDates : Array String := #["2024-03-15", "2024-06-20", "2024-09-05"]
+/-- Prices made up for those days and for today. -/
+def boughtPrices : Array String := #["40000.5", "65000.25", "58000"]
+def todayPrice : String := "60000.25"
+
+def addressAt (node : Node) (descriptor : String) (index : Nat) : IO String := do
+  let derived ← node.callJson none "deriveaddresses" #[descriptor, s!"[{index},{index}]"]
+  match derived.getArr?.toOption.getD #[] with
+  | #[.str address] => pure address
+  | _ => fail "deriveaddresses" derived.compress
+
+/-- Mine the three blocks on a node that has only its genesis block, each 50 BTC subsidy to an
+address of a new `dca` wallet, then give the node its own clock back. -/
+def buy (node : Node) : IO Bought := do
+  let _ ← node.call none "createwallet" #["dca"]
+  let wallet ← walletDescriptors node "dca"
+  let bare := s!"wpkh({wallet.key}/<0;1>/*)"
+  let info ← node.callJson none "getdescriptorinfo" #[bare]
+  -- Addresses of other kinds, so that neither is on a branch of the descriptor.
+  let single ← node.call (some "dca") "getnewaddress" #["", "bech32m"]
+  let unpaid ← node.call (some "dca") "getnewaddress" #["", "legacy"]
+  let targets := #[single, ← addressAt node wallet.receiving 0, ← addressAt node wallet.change 0]
+  let mut txids := #[]
+  for (time, address) in boughtTimes.zip targets do
+    node.setClock time
+    let mined ← node.callJson none "generatetoaddress" #["1", address]
+    let hash ← match mined.getArr?.toOption.getD #[] with
+      | #[.str hash] => pure hash
+      | _ => fail "generatetoaddress" mined.compress
+    match (← items (← node.callJson none "getblock" #[hash]) "tx") with
+    | #[.str txid] => txids := txids.push txid
+    | other => fail "coinbase of a mined block" (toString other)
+  node.setClock 0
+  node.indexed
+  return { single := s!"addr({single})", both := s!"{bare}#{← str info "checksum"}", bare,
+           unpaid := s!"addr({unpaid})", txids }
+
+/-- The UTC day now and the next one, from `date`: a report started just before midnight may
+be dated either. -/
+def daysNow : IO (Array String) := do
+  let r0 ← run "date" #["-u", "+%Y-%m-%d"] 5
+  unless r0.exitCode == 0 do fail "date" r0.describe
+  let today := r0.stdout.trimAscii.toString
+  let r1 ← run "date" #["-u", "-d", s!"{today} +1 day", "+%Y-%m-%d"] 5
+  unless r1.exitCode == 0 do fail "date" r1.describe
+  return #[today, r1.stdout.trimAscii.toString]
+
+def writePrice (directory : System.FilePath) (date price : String) : IO Unit :=
+  IO.FS.writeFile (directory / s!"btc_usd_{date}.json")
+    s!"\{\"date\":\"{date}\",\"currency\":\"usd\",\"price\":{price}}"
+
+/-- A cache directory that answers every price the reports here ask for. -/
+def fillCache (directory : System.FilePath) (days : Array String) : IO Unit := do
+  for day in days do writePrice directory day todayPrice
+  for (date, price) in boughtDates.zip boughtPrices do writePrice directory date price
+
+def dcaCommand (node : Node) (descriptor : String) (more : Array String) : Array String :=
+  #["onchain-dca-report", "--descriptor", descriptor, "--rpc-url", s!"http://127.0.0.1:{node.port}"] ++
+    (match node.auth with
+      | .cookie => #["--bitcoin-dir", node.cookieDir]
+      | .password user password => #["--rpc-user", user, "--rpc-password", password]) ++ more
+
+/-- A JSON number as the decimal it prints as. -/
+def decimal (value : Json) (key : String) : IO String := return (← field value key).compress
+
+/-- The coin at `index` of a report is the block mined `mined`-th: its transaction, its block
+and time, the price cached for its day and 50 BTC at that price. -/
+def expectCoin (ctx : Context) (name : String) (report : Json) (index mined : Nat) (bought : Bought)
+    (cost : String) : IO Unit := do
+  let coin := (← items report "utxos")[index]?.getD .null
+  ctx.expect name (coin == Json.mkObj [
+    ("txid", .str bought.txids[mined]!), ("vout", toJson (0 : Nat)), ("amount_btc", toJson (50 : Nat)),
+    ("block_height", toJson (mined + 1)), ("block_time", toJson boughtTimes[mined]!),
+    ("date", .str boughtDates[mined]!),
+    ("price_at_purchase", (Json.parse boughtPrices[mined]!).toOption.getD .null),
+    ("cost_basis", (Json.parse cost).toOption.getD .null)]) coin.compress
+
+/-- `onchain-dca-report` against the node, with every price it needs already in `--cache-dir`,
+so that it reaches nothing but the node. Run on a node that has no blocks yet. -/
+def dcaReport (ctx : Context) (node : Node) (bought : Bought) : IO Unit := IO.FS.withTempDir fun dir => do
+  let cache := dir / "cache"
+  IO.FS.createDirAll cache
+  let days ← daysNow
+  fillCache cache days
+  let cached := #["--cache-dir", cache.toString]
+  let backend := match node.auth with
+    | .cookie => s!"BitcoinCore \{ bitcoin_dir: \"{node.cookieDir}\" }"
+    | .password .. => "BitcoinCore { rpc_credentials }"
+  -- One address: one coin, bought at 40000.5 and worth 60000.25 a bitcoin today.
+  let before := (← node.served).size
+  let report ← ctx.succeeds "report on a single-address descriptor" (dcaCommand node bought.single cached)
+  ctx.expect "the report asks Core in the order of the Reference"
+    ((← node.served).extract before == #["getblockchaininfo", "scantxoutset", "getrawtransaction", "getblock"])
+    (toString ((← node.served).extract before))
+  expectCoin ctx "single-address report: the coin and its cost" report 0 0 bought "2000025"
+  let metrics ← field report "metrics"
+  ctx.expect "single-address report: exact cost basis and profit"
+    ((← items report "utxos").size == 1 && (← decimal metrics "total_btc") == "50" &&
+      (← decimal metrics "total_invested") == "2000025" &&
+      (← decimal metrics "average_cost_per_btc") == "40000.5" &&
+      (← decimal metrics "current_btc_price") == todayPrice &&
+      (← decimal metrics "current_value") == "3000012.5" &&
+      (← decimal metrics "unrealized_profit") == "999987.5" &&
+      (← decimal metrics "profit_percentage").startsWith "49.998750015624804689" &&
+      (← nat metrics "purchases_count") == 1 &&
+      (← field metrics "date_range") == Json.mkObj [("first", .str "2024-03-15"), ("last", .str "2024-03-15")])
+    metrics.compress
+  ctx.expect "single-address report: date, currency, backend and descriptor"
+    (days.contains (← str report "report_date") && (← str report "currency") == "usd" &&
+      (← str report "backend") == backend && (← str report "descriptor") == bought.single)
+    report.compress
+  -- Both branches of a descriptor: the receiving coin, then the change coin, bought above and
+  -- below today's price. The checksum is checked before the branches are scanned.
+  let before := (← node.served).size
+  let report ← ctx.succeeds "report on a two-branch descriptor with checksum" (dcaCommand node bought.both cached)
+  ctx.expect "a two-branch descriptor is checked, then each branch scanned"
+    ((← node.served).extract before == #["getblockchaininfo", "getdescriptorinfo", "scantxoutset",
+      "scantxoutset", "getrawtransaction", "getblock", "getrawtransaction", "getblock"])
+    (toString ((← node.served).extract before))
+  expectCoin ctx "two-branch report: the receiving coin" report 0 1 bought "3250012.5"
+  expectCoin ctx "two-branch report: the change coin" report 1 2 bought "2900000"
+  let metrics ← field report "metrics"
+  ctx.expect "two-branch report: exact cost basis and a loss"
+    ((← items report "utxos").size == 2 && (← decimal metrics "total_btc") == "100" &&
+      (← decimal metrics "total_invested") == "6150012.5" &&
+      (← decimal metrics "average_cost_per_btc") == "61500.125" &&
+      (← decimal metrics "current_value") == "6000025" &&
+      (← decimal metrics "unrealized_profit") == "-149987.5" &&
+      (← decimal metrics "profit_percentage").startsWith "-2.438816181267924252" &&
+      (← nat metrics "purchases_count") == 2 &&
+      (← field metrics "date_range") == Json.mkObj [("first", .str "2024-06-20"), ("last", .str "2024-09-05")] &&
+      (← str report "descriptor") == bought.both)
+    metrics.compress
+  let bare ← ctx.succeeds "report on a two-branch descriptor without checksum" (dcaCommand node bought.bare cached)
+  ctx.expect "the same coins without a checksum" ((← field bare "utxos") == (← field report "utxos") &&
+    (← field bare "metrics") == metrics) bare.compress
+  ctx.refuses "report on a two-branch descriptor with an invalid checksum"
+    (dcaCommand node (bought.bare ++ "#invalid0") cached) "rpcError"
+  -- An address nothing was paid to: no coins, and no division by the nothing invested.
+  let empty ← ctx.succeeds "report on an unpaid address" (dcaCommand node bought.unpaid cached)
+  let metrics ← field empty "metrics"
+  ctx.expect "an empty report has zero figures"
+    ((← items empty "utxos").isEmpty && (← decimal metrics "total_btc") == "0" &&
+      (← decimal metrics "total_invested") == "0" && (← decimal metrics "average_cost_per_btc") == "0" &&
+      (← decimal metrics "current_value") == "0" && (← decimal metrics "unrealized_profit") == "0" &&
+      (← decimal metrics "profit_percentage") == "0" && (← nat metrics "purchases_count") == 0 &&
+      (← field metrics "date_range") == Json.mkObj [("first", .str ""), ("last", .str "")])
+    empty.compress
+  -- `-o` writes the same report to a file, without a newline, and nothing to stdout.
+  let path := dir / "report.json"
+  let shown ← ctx.cyberkrill (dcaCommand node bought.single cached)
+  let r ← ctx.cyberkrill (dcaCommand node bought.single (cached ++ #["-o", path.toString]))
+  let fileText ← if r.exitCode == 0 then IO.FS.readFile path else pure ""
+  let sameReport ← if r.exitCode == 0 && shown.exitCode == 0 then do
+    let shownJson ← json "stdout report" shown.stdout
+    let fileJson ← json "file report" fileText
+    let shownDate ← str shownJson "report_date"
+    let fileDate ← str fileJson "report_date"
+    let sameFields := ["currency", "backend", "descriptor", "utxos", "metrics"].all fun k =>
+      (shownJson.getObjVal? k).toOption == (fileJson.getObjVal? k).toOption
+    pure (days.contains shownDate && days.contains fileDate && sameFields &&
+      (shownDate != fileDate || fileText ++ "\n" == shown.stdout))
+  else pure false
+  ctx.expect "report to a file: exit 0 and the file holds what stdout would"
+    (r.exitCode == 0 && r.stdout.isEmpty && r.stderr.isEmpty && shown.exitCode == 0 &&
+      shown.stdout.endsWith "}\n" && !fileText.endsWith "\n" && sameReport)
+    (r.describe ++ "\n" ++ shown.describe)
+  -- Chosen time limits are taken; a limit that is no duration is refused before the node is asked.
+  let limited ← ctx.succeeds "report with both time limits set"
+    (dcaCommand node bought.single (cached ++ #["--connect-timeout", "2s", "--timeout", "20s"]))
+  ctx.expect "the report is the same under generous limits"
+    ((← field limited "metrics") == (← field (← json "report" shown.stdout) "metrics")) limited.compress
+  let before := (← node.served).size
+  for flags in [#["--timeout", "0"], #["--connect-timeout", "0ms"], #["--timeout", "2h"],
+      #["--timeout=3601"]] do
+    ctx.refuses s!"report with {flags}" (dcaCommand node bought.single (cached ++ flags)) "invalidTimeout"
+  ctx.refuses "report through Electrum"
+    (dcaCommand node bought.single (cached ++ #["--electrum", "ssl://electrum.invalid:50002"]))
+    "unsupportedBackend"
+  ctx.refuses "report with a cookie directory and a user"
+    (#["onchain-dca-report", "--descriptor", bought.single, "--rpc-url", s!"http://127.0.0.1:{node.port}",
+      "--bitcoin-dir", node.cookieDir, "--rpc-user", "user"] ++ cached) "rpcFlagConflict"
+  ctx.refuses "report in a currency that is no code"
+    (dcaCommand node bought.single (cached ++ #["--currency", "../usd"])) "invalidCurrency"
+  ctx.expect "refused reports ask the node nothing" ((← node.served).size == before)
+    (toString ((← node.served).extract before))
+  -- A cache file that holds no price stops the report, and no output file is left behind.
+  let broken := dir / "broken"
+  IO.FS.createDirAll broken
+  fillCache broken days
+  writePrice broken boughtDates[0]! "\"40000.5\""
+  let unwritten := dir / "unwritten.json"
+  ctx.refuses "report with a corrupt cache file"
+    (dcaCommand node bought.single #["--cache-dir", broken.toString, "-o", unwritten.toString]) "dcaCache"
+  ctx.expect "a failed report writes no output file" (!(← unwritten.pathExists))
+
 end CyberkrillTests.LocalSuite
 
 open CyberkrillTests.Suite CyberkrillTests.Regtest CyberkrillTests.LocalSuite in
@@ -455,6 +667,8 @@ def main : IO UInt32 := do
     let ctx ← Context.new
     -- Cookie authentication through --bitcoin-dir.
     withNode .cookie fun node => do
+      let bought ← buy node
+      dcaReport ctx node bought
       node.prepare
       listAddresses ctx node
       listWalletFiles ctx node
@@ -466,6 +680,12 @@ def main : IO UInt32 := do
     let random ← IO.getRandomBytes 16
     let password := String.join (random.toList.map fun byte => toString byte.toNat)
     withNode (.password "local-suite" password) fun node => do
+      let bought ← buy node
+      dcaReport ctx node bought
+      ctx.refuses "report with a wrong password"
+        (#["onchain-dca-report", "--descriptor", bought.single, "--rpc-url",
+          s!"http://127.0.0.1:{node.port}", "--rpc-user", "local-suite", "--rpc-password", "wrong"])
+        "rpcHttp"
       node.prepare
       let address ← node.call (some "spend") "getnewaddress"
       authRefusals ctx node address

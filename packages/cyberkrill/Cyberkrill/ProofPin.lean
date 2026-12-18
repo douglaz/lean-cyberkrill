@@ -3,10 +3,12 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.CoreRpcProofs
+import Cyberkrill.DcaReportProofs
 import Cyberkrill.FiatProofs
 import Cyberkrill.FrozenkrillProofs
 import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.MoveUtxosProofs
+import Cyberkrill.TimeoutProofs
 
 /-! # Statement pins
 
@@ -263,3 +265,149 @@ example : type_of% @positionNumber_spec = (∀ cs rest : List Char,
       (negative = true → digits ≠ ['0']) ∧ rest = JsonText.skip (next :: tail)) := rfl
 
 end CoreRpc
+
+/-! ## Time limits chosen on the command line -/
+
+namespace TimeoutFlags
+
+example : @scale = fun suffix => match suffix with
+    | [] | ['s'] => some 1000
+    | ['m', 's'] => some 1
+    | _ => none := rfl
+
+example : @decimal = fun digits =>
+    digits.foldl (fun n c => 10 * n + (c.toNat - '0'.toNat)) 0 := rfl
+
+example : type_of% @parseTimeoutMs_spec = (∀ (text : String) (ms : Nat),
+    parseTimeoutMs text = .ok ms ↔ ∃ digits suffix unit,
+      text.toList = digits ++ suffix ∧ digits ≠ [] ∧ (∀ c ∈ digits, c.isDigit = true) ∧
+      scale suffix = some unit ∧ ms = decimal digits * unit ∧ 1 ≤ ms ∧ ms ≤ 3600000) := rfl
+
+example : type_of% @parseTimeoutMs_refused = (∀ text : String,
+    (∀ ms, parseTimeoutMs text ≠ .ok ms) → parseTimeoutMs text = .error invalid) := rfl
+
+example : type_of% @parseTimeoutMs_client = (∀ {text : String} {ms : Nat},
+    parseTimeoutMs text = .ok ms → ms.toUInt32.toNat = ms ∧ ms.toUInt32 ≠ 0) := rfl
+
+end TimeoutFlags
+
+/-! ## Limits on service JSON -/
+
+namespace JsonBounds
+open Lean
+
+example : @numberBounded = fun token =>
+    decide (token.length ≤ 2048) && decide (((coefficient token).filter Char.isDigit).length ≤ 1024) &&
+      decide ((exponentDigits token).length ≤ 4) && decide (decimal (exponentDigits token) ≤ 1024) := rfl
+
+example : @finite = fun n => decide (n.mantissa.natAbs < overflow * 10 ^ n.exponent) := rfl
+
+set_option exponentiation.threshold 1024 in
+example : @overflow = 2 ^ 1024 - 2 ^ 970 := rfl
+
+example : type_of% @step_depth = (∀ {mode mode' : Mode} {depth depth' : Nat} {c : Char},
+    step mode depth c = some (mode', depth') → depth < 128 → depth' < 128) := rfl
+
+example : type_of% @bounded_depth = (∀ {text : String} {front rest : List Char},
+    bounded text = true → text.toList = front ++ rest →
+      ∃ mode depth, run .value 0 front = some (mode, depth) ∧ depth < 128) := rfl
+
+example : type_of% @bounded_number = (∀ {text : String} {front rest token : List Char}
+    {depth : Nat} {c : Char}, bounded text = true → text.toList = front ++ c :: rest →
+      run .value 0 front = some (.number token, depth) → numberChar c = false →
+      numberBounded token.reverse = true) := rfl
+
+example : type_of% @bounded_last_number = (∀ {text : String} {token : List Char} {depth : Nat},
+    bounded text = true → run .value 0 text.toList = some (.number token, depth) →
+      numberBounded token.reverse = true) := rfl
+
+example : type_of% @parse_spec = (∀ (bytes : ByteArray) (value : Json),
+    parse bytes = .ok value ↔ bytes.size ≤ 1048576 ∧ ∃ text, String.fromUTF8? bytes = some text ∧
+      bounded text = true ∧ Json.parse text = .ok value ∧ finiteNumbers value = true) := rfl
+
+end JsonBounds
+
+/-! ## The figures of `onchain-dca-report` -/
+
+namespace DcaReport
+open Lean
+
+example : @ofNumber = fun n => (n.mantissa : Rat) / ((10 ^ n.exponent : Nat) : Rat) := rfl
+
+example : @total = fun values => values.foldr (· + ·) 0 := rfl
+
+example : @Utxo.cost = fun utxo => utxo.price.map (utxo.amount * ·) := rfl
+
+example : @covered = fun utxos => total ((utxos.filter (·.price.isSome)).map (·.amount)) := rfl
+
+example : @totalInvested = fun utxos => total (utxos.map fun utxo => utxo.cost.getD 0) := rfl
+
+example : @gain = fun current utxo => utxo.amount * current - utxo.cost.getD 0 := rfl
+
+example : type_of% @ofNumber_exact = (∀ n : JsonNumber,
+    ofNumber n * ((10 ^ n.exponent : Nat) : Rat) = (n.mantissa : Rat)) := rfl
+
+example : type_of% @number?_spec = (∀ (value : Json) (r : Rat),
+    number? value = some r ↔
+      ∃ n, value = .num n ∧ JsonBounds.finite n = true ∧ r = ofNumber n) := rfl
+
+example : type_of% @ofNumber_finite = (∀ n : JsonNumber, JsonBounds.finite n = true →
+    -(JsonBounds.overflow : Rat) < ofNumber n ∧ ofNumber n < (JsonBounds.overflow : Rat)) := rfl
+
+example : type_of% @metrics_profit = (∀ (utxos : List Utxo) (current : Rat),
+    (metrics utxos current).unrealizedProfit =
+      (metrics utxos current).currentValue - (metrics utxos current).totalInvested) := rfl
+
+example : type_of% @metrics_totals = (∀ (utxos : List Utxo) (current : Rat),
+    (metrics utxos current).totalBtc = total (utxos.map (·.amount)) ∧
+    (metrics utxos current).totalInvested = total (utxos.map fun utxo => utxo.cost.getD 0) ∧
+    (metrics utxos current).currentValue = total (utxos.map (·.amount)) * current ∧
+    (metrics utxos current).currentPrice = current) := rfl
+
+example : type_of% @metrics_profit_sum = (∀ (utxos : List Utxo) (current : Rat),
+    (metrics utxos current).unrealizedProfit = total (utxos.map (gain current))) := rfl
+
+example : type_of% @metrics_average = (∀ (utxos : List Utxo) (current : Rat),
+    (0 < covered utxos →
+      (metrics utxos current).averageCost * covered utxos = totalInvested utxos) ∧
+    (¬ 0 < covered utxos → (metrics utxos current).averageCost = 0)) := rfl
+
+example : type_of% @metrics_percentage = (∀ (utxos : List Utxo) (current : Rat),
+    (0 < totalInvested utxos →
+      (metrics utxos current).profitPercentage * totalInvested utxos =
+        (metrics utxos current).unrealizedProfit * 100) ∧
+    (¬ 0 < totalInvested utxos → (metrics utxos current).profitPercentage = 0)) := rfl
+
+example : type_of% @metrics_unpriced = (∀ (utxos : List Utxo) (current : Rat),
+    (∀ utxo ∈ utxos, utxo.price = none) →
+      (metrics utxos current).totalInvested = 0 ∧ (metrics utxos current).averageCost = 0 ∧
+      (metrics utxos current).profitPercentage = 0 ∧
+      (metrics utxos current).unrealizedProfit = (metrics utxos current).currentValue) := rfl
+
+example : type_of% @cachedPrice_key = (∀ (expectedDate expectedCurrency : String)
+    (bytes : ByteArray) (price : Rat),
+    cachedPrice expectedDate expectedCurrency bytes = .ok price →
+      ∃ value date currency,
+        JsonBounds.parse bytes = .ok value ∧
+        (value.getObjValAs? String "date").toOption = some date ∧
+        date = expectedDate ∧
+        (value.getObjValAs? String "currency").toOption = some currency ∧
+        currency.toLower = expectedCurrency.toLower ∧
+        (value.getObjVal? "price").toOption.bind number? = some price) := rfl
+
+example : type_of% @encodeCache_valid = (∀ (currency date : String) (price : Rat)
+    (bytes : ByteArray),
+    encodeCache currency date price = some bytes →
+      ∃ cached, cachedPrice date currency bytes = .ok cached) := rfl
+
+example : type_of% @scanResult_spec = (∀ (scan : Json) (tip : String) (entries : Array Json),
+    scanResult scan = .ok (tip, entries) ↔
+      (scan.getObjValAs? Bool "success").toOption = some true ∧
+      (scan.getObjValAs? String "bestblock").toOption = some tip ∧
+      (scan.getObjValAs? (Array Json) "unspents").toOption = some entries) := rfl
+
+example : type_of% @mergeScans_same_tip = (∀ (tip : String) (first : Array Json)
+    (rest : List (String × Array Json)) (merged : Array Json),
+    mergeScans ((tip, first) :: rest) = .ok merged → ∀ p ∈ rest, p.1 = tip) := rfl
+
+end DcaReport

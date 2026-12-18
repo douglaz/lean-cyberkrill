@@ -16,6 +16,8 @@ import Cyberkrill.FiatProofs
 import Cyberkrill.FrozenkrillProofs
 import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.CoreRpcProofs
+import Cyberkrill.TimeoutProofs
+import Cyberkrill.DcaReportProofs
 import Cyberkrill.ProofPin
 
 /-! # Cyberkrill

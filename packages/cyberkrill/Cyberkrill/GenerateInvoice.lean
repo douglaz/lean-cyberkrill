@@ -5,6 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Cyberkrill.Lightning
 import Lightning.Lnurl.Models
 import HttpCurl
+import Cyberkrill.TimeoutFlags
 
 namespace Cyberkrill.GenerateInvoice
 open Lean
@@ -13,13 +14,15 @@ private def lnurlError (e : Lightning.LnurlError) : Error :=
   .lightning ((reprStr e).replace "Lightning.LnurlError." "")
 
 /-- reqwest 0.12.28's default policy follows at most ten redirects. Every
-hop uses the supplied capability, retaining its guard, TLS checks and bounds. -/
+hop uses the supplied capability, retaining its guard, TLS checks and bounds, and has the
+limits to itself: one second to connect and two in all unless the command line chose others. -/
 private def getResponse (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response))
-    (url : String) (remaining : Nat) : IO (Except Error HttpCurl.Response) := do
+    (timeouts : TimeoutConfig) (url : String) (remaining : Nat) :
+    IO (Except Error HttpCurl.Response) := do
   let req : HttpCurl.Request := {
     url := url
-    connectTimeoutMs := 1000
-    totalTimeoutMs := 2000
+    connectTimeoutMs := timeouts.connect 1000
+    totalTimeoutMs := timeouts.total 2000
     maxResponseBytes := 1048576 }
   let response ← match ← request req with
     | .error e => return .error (.lightning ("lnurlTransport: " ++ reprStr e))
@@ -32,7 +35,7 @@ private def getResponse (request : HttpCurl.Request → IO (Except HttpCurl.Erro
       | .ok (some next) =>
         match remaining with
         | 0 => return .error (.lightning "lnurlTransport: redirectLimit")
-        | fuel + 1 => return ← getResponse request next fuel
+        | fuel + 1 => return ← getResponse request timeouts next fuel
   return .ok response
 
 /-- Bound token size and exponent magnitude before JSON numeric expansion.
@@ -78,8 +81,8 @@ private def jsonBounded (body : String) : Bool := Id.run do
 
 /-- HTTP status is intentionally not a JSON success condition. -/
 private def getJson (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response))
-    (url : String) : IO (Except Error Json) := do
-  match ← getResponse request url 10 with
+    (timeouts : TimeoutConfig) (url : String) : IO (Except Error Json) := do
+  match ← getResponse request timeouts url 10 with
   | .error e => return .error e
   | .ok response => return do
     let some text := String.fromUTF8? response.body | throw (.lightning "malformedResponse: UTF-8")
@@ -89,11 +92,11 @@ private def getJson (request : HttpCurl.Request → IO (Except HttpCurl.Error Ht
 /-- LNURL-pay invoice acquisition only. Invoice validation and JSON use the
 ordinary decoder; the provider's range and optional byte limit precede callback IO. -/
 def fetch (address : String) (amount : Bitcoin.Amount) (comment : Option String)
-    (request := HttpCurl.request) : IO (Except Error Json) := do
+    (request := HttpCurl.request) (timeouts : TimeoutConfig := {}) : IO (Except Error Json) := do
   let url ← match Lightning.lightningAddressUrl address >>= Lightning.Lnurl.normalizeUrl with
     | .error e => return .error (lnurlError e)
     | .ok url => pure url
-  let response ← match ← getJson request url with
+  let response ← match ← getJson request timeouts url with
     | .error e => return .error e | .ok j => pure j
   let pay ← match Lightning.LnurlPayRequest.fromJson response with
     | .error e => return .error (lnurlError e) | .ok pay => pure pay
@@ -105,7 +108,7 @@ def fetch (address : String) (amount : Bitcoin.Amount) (comment : Option String)
         return .error (.lightning s!"Comment length {text.toUTF8.size} exceeds maximum allowed length: {limit}")
   let callback ← match Lightning.Lnurl.callbackUrl pay.callback amount.msat comment with
     | .error e => return .error (lnurlError e) | .ok url => pure url
-  let response ← match ← getJson request callback with
+  let response ← match ← getJson request timeouts callback with
     | .error e => return .error e | .ok j => pure j
   return do
     let result ← (Lightning.LnurlPayCallback.fromJson response).mapError lnurlError

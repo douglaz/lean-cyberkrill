@@ -45,8 +45,8 @@ executable root defines `main`. -/
 lean_exe «cyberkrill-local-suite» where
   root := `CyberkrillTests.LocalSuite
 
-/-- The Live suite: needs GNU `timeout` on `PATH` and reaches the public internet.
-`lake test` builds it and never runs it. -/
+/-- The Live suite: needs `bitcoind`, `bitcoin-cli` and GNU `timeout` on `PATH` and reaches the
+public internet. `lake test` builds it and never runs it. -/
 lean_exe «cyberkrill-live-suite» where
   root := `CyberkrillTests.LiveSuite
 
