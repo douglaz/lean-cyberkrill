@@ -153,8 +153,7 @@ sent back against what was asked. Nothing is printed and no PSBT is written when
 | `insufficientFunds` | The outputs are worth more than the inputs. |
 | `feeTooHigh` | The fee is above 10,000 sat/vB, Bitcoin Core's own default ceiling, for the size predicted from the number of inputs and outputs. `--allow-high-fee` accepts such a fee. |
 
-`fee_sats` is the fee computed from the PSBT's inputs and outputs (subject to the witness-only
-caveat below):
+What `fee_sats` reports (subject to the witness-only and node-value caveat below):
 
 - `onchain-create-psbt`: inputs less outputs, from the PSBT's input values when present, or—since
   Core's `createpsbt` puts no values in a PSBT—by asking the node what each input is worth:
@@ -165,20 +164,23 @@ caveat below):
 - `onchain-create-funded-psbt`: the fee Core reports, checked against the input values the PSBT
   carries (for a witness-only input, the amount declared in its `witness_utxo` field). One that
   lacks a justified value on any input is refused.
-- `onchain-move-utxos`: the fee given by `--fee`, or predicted from `--fee-rate`; the single output
-  is the selected total less that fee, checked against the PSBT's input values when present.
+- `onchain-move-utxos`: the planned fee given by `--fee` or predicted from `--fee-rate` (which
+  also drives `feeTooHigh`); the single output is the node-reported selected total less that fee,
+  and any input values carried in the PSBT must match that selected total.
 
 `onchain-decode-psbt` shows an input's value only when the PSBT justifies it: a previous
 transaction must hash to the identifier the input names, and a witness output given beside it must
 agree with it. `total_input_value` is `null` when any input has no value, and `fee` is `null`
 unless every input has one and the inputs cover the outputs.
 
-Both `onchain-decode-psbt` and the creation checks (`onchain-create-psbt`,
-`onchain-create-funded-psbt` and `onchain-move-utxos`, including the funded fee check and the
-`feeTooHigh` ceiling) use the amount declared in `witness_utxo` when an input has no
-`non_witness_utxo` (and node RPC answers when `onchain-create-psbt` or `onchain-move-utxos`
-receives a bare PSBT). For SegWit inputs that amount comes from the PSBT's creator, so the
-signer's own verification and display remain the check that counts.
+When an input has `witness_utxo` without `non_witness_utxo`, `inputValue?` uses the amount
+declared in `witness_utxo`: `onchain-decode-psbt`, `onchain-create-psbt` (when the PSBT carries
+input values; bare inputs use node RPC answers), and `onchain-create-funded-psbt` rely on those
+declared amounts for `fee_sats`, the funded fee check, and the `feeTooHigh` ceiling.
+`onchain-move-utxos` sets `fee_sats` and checks `feeTooHigh` from the planned fee (built from
+node-reported input values) and checks PSBT input values, when present, against that selected
+total. For SegWit inputs, a `witness_utxo` amount comes from the PSBT's creator, so the signer's
+own verification and display remain the check that counts.
 
 ## Building and checking
 
@@ -332,10 +334,11 @@ Known limits:
 - The checks `onchain-create-psbt` and `onchain-create-funded-psbt` run on Core's PSBT call the
   proved `matchesRequest`, `totalIn?`, `noInputUtxos` and `totalOut`; the functions that combine them
   (`PsbtCommands.exact`, `PsbtCommands.funded`, `PsbtCommands.checkedTotalIn?`) are tested, not proved.
-  Across `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`, a
-  witness-only input uses the `witness_utxo` amount declared in the PSBT (and bare inputs rest on
-  what the node says each input is worth), so `fee_sats`, the funded fee check, and the fee ceiling
-  rely on those declared values.
+  For `onchain-create-psbt` and `onchain-create-funded-psbt`, a witness-only input uses the
+  `witness_utxo` amount declared in the PSBT (and bare inputs on `onchain-create-psbt` rest on what
+  the node says each input is worth), so `fee_sats`, the funded fee check, and the fee ceiling rely
+  on those values. `onchain-move-utxos` uses its planned fee (over node-reported input values) for
+  `fee_sats` and `feeTooHigh`, and checks PSBT input amounts, when present, against that selected total.
 - `MoveUtxos.accept_conserves` and the check on an LNURL invoice take the parsed PSBT and the
   decoded invoice as given: `PsbtCli.inspect` and the invoice decoder call libsecp256k1 for the
   keys and signatures they hold, which no theorem covers. `lake test` shows `ln-generate-invoice`
