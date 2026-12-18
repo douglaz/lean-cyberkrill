@@ -8,22 +8,28 @@ namespace CyberkrillTests
 open Lean Cyberkrill JsonText
 
 /-- The schema checks scan the text themselves and take the value from `Lean.Json.parse`, so
-the two must accept the same texts and read a string token alike. -/
+the scanner, the syntax reader and `Lean.Json.parse` must accept the same texts and read a
+string token alike. -/
 def jsonTextAgreement : IO Unit := do
   let texts := ["0", "-0", "1.5", "1e3", "1E-2", "01", "1.", ".5", "-", "+1", "1e", "true", "nul",
     " [1, [2, {\"a\": null}], \"x\"] ", "[1,]", "[1 2]", "{\"a\":1,\"a\":2}", "{\"a\":1,}", "{a:1}",
     "{\"a\" 1}", "\"\\ud83d\\ude00\"", "\"\\ud83d\"", "\"\\ude00x\"", "\"\\u00e9\\n\\/\"", "\"\\x\"",
     "\"\\u12g4\"", "\"open", "\"a\tb\"", "1 2", "", "[]", "{}", "{\"\\u0041\":[]}x", "1e+5",
-    "1.5e-3", "1E+", "-01", "\"\\uD83D\\uDE00\"", "\"\\ud83d\\u0041\"", "\"\\udbff\\udfff\""]
+    "1.5e-3", "1E+", "-01", "\"\\uD83D\\uDE00\"", "\"\\ud83d\\u0041\"", "\"\\udbff\\udfff\"",
+    "[0, ]", "{\"x\":0, }", "[0, 1]", "{\"x\":0, \"y\":1}"]
   for text in texts do
     let scanned := match value (skip text.toList) with
       | some rest => rest.1.isEmpty
       | none => false
+    let read := match InvoiceJson.parseSyntax text.toList with
+      | some (_, rest) => (skip rest.1).isEmpty
+      | none => false
     let parsed := (Json.parse text).toOption
     check s!"JSON text accepted alike: {text}" (scanned == parsed.isSome)
+    check s!"JSON syntax accepted alike: {text}" (read == parsed.isSome)
     if text.startsWith "\"" then
       check s!"JSON string read alike: {text}" ((tokenString text.toList).map Json.str == parsed)
-  counted "JSON text agreement" texts.length 40
+  counted "JSON text agreement" texts.length 44
 
 /-- The kernel cannot run `Lean.Json.parse`, so the whole export reader runs here: a written
 export is read, the same export under another wallet name is refused, and so is a version

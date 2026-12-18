@@ -421,11 +421,13 @@ def parseSyntax (cs : List Char) : Option (Syntax α × Rest (skip cs).length) :
 termination_by 2 * cs.length
 decreasing_by all_goals (simp only [h] at *; shorter)
 
-/-- The members of an object after its brace. A repeated key is kept, in order. -/
+/-- The members of an object after its brace or a comma; the closing brace may only come
+before the first member. A repeated key is kept, in order. -/
 def parseObject (cs : List Char) (fields : List (String × Syntax α)) (validKeys : Bool) :
     Option (Syntax α × Rest cs.length) :=
   match h : skip cs with
-  | '}' :: rest => some (.object fields.reverse validKeys, ⟨rest, length_lt_of_skip h⟩)
+  | '}' :: rest =>
+    if fields.isEmpty then some (.object [] validKeys, ⟨rest, length_lt_of_skip h⟩) else none
   | '"' :: rest =>
     have := length_lt_of_skip h
     match h' : stringToken rest with
@@ -456,10 +458,12 @@ def parseObject (cs : List Char) (fields : List (String × Syntax α)) (validKey
 termination_by 2 * cs.length + 1
 decreasing_by all_goals shorter
 
-/-- The values of an array after its bracket. -/
+/-- The values of an array after its bracket or a comma; the closing bracket may only come
+before the first value. -/
 def parseArray (cs : List Char) (values : List (Syntax α)) : Option (Syntax α × Rest cs.length) :=
   match h : skip cs with
-  | ']' :: rest => some (.array values.reverse, ⟨rest, length_lt_of_skip h⟩)
+  | ']' :: rest =>
+    if values.isEmpty then some (.array [], ⟨rest, length_lt_of_skip h⟩) else none
   | _ =>
     have := skip_length_le cs
     match parseSyntax cs with

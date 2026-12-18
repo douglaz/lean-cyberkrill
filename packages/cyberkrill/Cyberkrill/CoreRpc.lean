@@ -91,13 +91,15 @@ def decodeResponse (response : HttpCurl.Response) : Except Error Json := do
 mutual
 def wireJson : Json → Json
   | .num n => if n.mantissa == 0 then .num 0 else .num n
-  | .arr ⟨values⟩ => .arr ⟨wireValues values⟩
+  | .arr ⟨values⟩ => .arr ⟨wireValues [] values⟩
   | .obj ⟨⟨fields⟩⟩ => .obj ⟨⟨wireFields fields⟩⟩
   | value => value
 
-def wireValues : List Json → List Json
-  | [] => []
-  | value :: values => wireJson value :: wireValues values
+/-- The values rewritten in order after `acc` reversed, in constant stack in array length at a
+fixed nesting depth. -/
+def wireValues (acc : List Json) : List Json → List Json
+  | [] => acc.reverse
+  | value :: values => wireValues (wireJson value :: acc) values
 
 /-- Every key stays where it is; only the values change. -/
 def wireFields : Std.DTreeMap.Internal.Impl String (fun _ => Json) →

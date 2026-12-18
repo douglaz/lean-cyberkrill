@@ -249,11 +249,11 @@ example : parseCookie "__cookie__\n" = none := by decide
 
 /-! ## The request body -/
 
-private theorem wireValues_eq_map (values : List Json) :
-    wireValues values = values.map wireJson := by
-  induction values with
-  | nil => rw [wireValues]; rfl
-  | cons value values ih => rw [wireValues, ih]; rfl
+private theorem wireValues_eq_map (acc values : List Json) :
+    wireValues acc values = acc.reverse ++ values.map wireJson := by
+  induction values generalizing acc with
+  | nil => rw [wireValues]; simp
+  | cons value values ih => rw [wireValues, ih]; simp
 
 private theorem wireFields_eq_map (fields : Std.DTreeMap.Internal.Impl String fun _ => Json) :
     wireFields fields = fields.map fun _ value => wireJson value := by
