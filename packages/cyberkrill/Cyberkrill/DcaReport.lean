@@ -307,18 +307,26 @@ private def unsigned (value : Json) (name : String) : Option Nat := do
   let n ← (value.getObjValAs? Nat name).toOption
   if n ≤ 18446744073709551615 then some n else none
 
-/-- The descriptors to scan. Both branches of a `<0;1>` descriptor are scanned, each without
+/-- Whether `<0;1>` is the descriptor's only multipath selector (before any `#checksum`).
+Descriptors with other selectors such as `<2;3>` are left intact for Core rather than
+partially expanded into extra cross-product branches. -/
+private def onlyZeroOne (descriptor : String) : Bool :=
+  let body := (descriptor.splitOn "#").headD descriptor
+  (body.splitOn "<0;1>").length > 1 && !(body.replace "<0;1>" "0").contains '<' &&
+    !(body.replace "<0;1>" "0").contains '>'
+
+/-- The descriptors to scan. Both branches of a `<0;1>`-only descriptor are scanned, each without
 the checksum, which covers only the two together. -/
 def branches (descriptor : String) : Array String :=
-  if (descriptor.splitOn "<0;1>").length > 1 then
+  if onlyZeroOne descriptor then
     let body := (descriptor.splitOn "#").headD descriptor
     #[body.replace "<0;1>" "0", body.replace "<0;1>" "1"]
   else #[descriptor]
 
-/-- Whether Core is asked to check a descriptor before its branches are scanned: a `<0;1>`
+/-- Whether Core is asked to check a descriptor before its branches are scanned: a `<0;1>`-only
 descriptor that carries a checksum. -/
 def checksumFirst (descriptor : String) : Bool :=
-  (descriptor.splitOn "<0;1>").length > 1 && (descriptor.splitOn "#").length > 1
+  onlyZeroOne descriptor && (descriptor.splitOn "#").length > 1
 
 /-- The coins of a descriptor with the block that confirmed each: `getblockchaininfo`, then
 `scantxoutset` for each branch (indexes 0 to 200 of a `*` descriptor), then
@@ -337,6 +345,8 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
     let object : CoreRpc.ScanObject := ⟨branch, if branch.contains '*' then some (0, 200) else none⟩
     let scan ← match ← call "scantxoutset" #[.str "start", .arr #[object.json]] with
       | .error e => return .error e | .ok scan => pure scan
+    unless (scan.getObjValAs? Bool "success").toOption == some true do
+      return .error (failure "dcaRpc: Scan did not complete")
     let some unspents := (scan.getObjVal? "unspents").toOption
       | return .error (failure "dcaRpc: Missing unspents")
     scanned := scanned ++ unspents.getArr?.toOption.getD #[]
