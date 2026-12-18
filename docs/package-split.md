@@ -31,8 +31,7 @@ the test drivers and scripts (Lean, Python, C); test data is counted apart.
   git revision and subdirectory, for example
   `require lightning from git "https://github.com/douglaz/lean-cyberkrill" @ "<rev>" / "packages" / "lightning"`.
   Lake then resolves `lightning`'s own `require bitcoin from ".." / "bitcoin"` and `bitcoin`'s
-  `require sha256 from ".." / "sha256"` inside that same clone. That resolution was checked with
-  `lake update` against a local clone; a build through it was not run.
+  `require sha256 from ".." / "sha256"` inside that same clone.
 - **What a split repository needs**: a root `lakefile.lean`, `lake-manifest.json` and
   `lean-toolchain`; copies of `LICENSE-MIT` and `LICENSE-APACHE` at its root (the lakefiles now name
   them through `../../`); a `README.md` (Reservoir shows it, and `reservoir-config` reports
