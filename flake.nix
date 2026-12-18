@@ -97,13 +97,16 @@
         OPENSSL_VERSION = pkgs.openssl.version;
       };
 
+      # The app's sources, for the default build and the static one.
+      appSource = pkgs.lib.fileset.toSource {
+        root = ./.;
+        fileset = pkgs.lib.fileset.unions [ ./lean-toolchain ./packages ./scripts ];
+      };
+
       cyberkrill = pkgs.stdenv.mkDerivation (ffiEnvironment // {
         pname = "cyberkrill";
         version = "0.1.0";
-        src = pkgs.lib.fileset.toSource {
-          root = ./.;
-          fileset = pkgs.lib.fileset.unions [ ./lean-toolchain ./packages ./scripts ];
-        };
+        src = appSource;
         # lake check refuses to start unless `which` finds git, though every dependency here is a path.
         nativeBuildInputs = [ lean pkgs.glibc.bin pkgs.binutils pkgs.python3 pkgs.openssl pkgs.gitMinimal pkgs.which ];
         buildInputs = [ pkgs.secp256k1 pkgs.curl pkgs.openssl ];
@@ -155,6 +158,14 @@
       # Lean v4.35.0 built from source against musl, for the static v1 release. A package only:
       # it is in no check, so `nix flake check` does not build it. See nix/musl/lean-musl.nix.
       leanMusl = import ./nix/musl/lean-musl.nix { inherit pkgs; };
+
+      # The app linked statically with that toolchain, for the v1 release. A package only, like
+      # lean-musl: no check depends on it. See nix/musl/cyberkrill-static.nix.
+      cyberkrillStatic = import ./nix/musl/cyberkrill-static.nix {
+        inherit pkgs leanMusl lean4-cli;
+        src = appSource;
+        inherit (cyberkrill) version;
+      };
     in
     {
       packages.${system} = {
@@ -162,6 +173,7 @@
         live-suite = liveSuite;
         inherit lean;
         lean-musl = leanMusl;
+        cyberkrill-static = cyberkrillStatic;
       };
 
       apps.${system}.live-suite = {
