@@ -412,6 +412,16 @@ same JSON field names and values for valid input, and the same success or failur
 order, behaviour on malformed input and the Reference's bugs are not part of it. The
 [differences](#differences-from-the-reference) are listed below.
 
+`scripts/equivalence-run.sh [<lean-binary> [<rust-binary>]]` runs both programs' offline commands
+(`version`, `convert-amount` without fiat, `ln-decode-invoice`, `ln-encode-invoice` with the BOLT #11
+example key, `ln-decode-lnurl`, `fm-decode-invite`, `fm-encode-invite`, `onchain-decode-psbt` and
+`generate-mnemonic`) on the published vectors in this repository and on inputs it writes out, inside
+a network namespace with only the loopback interface and a temporary `HOME`. It builds whichever
+binary it is not given: `.#default` and the Reference's own flake. It compares parsed JSON values
+and success or failure, labels each row `EQUAL` or `DOCUMENTED_DIFF` (naming the difference below)
+or `MISMATCH`, and exits 1 on any `MISMATCH`. For `generate-mnemonic` it prints only exit statuses
+and word counts. No check runs it, and nothing records its output.
+
 ### The proof bar
 
 A theorem is written only when it rules out a wrong answer a command could give. Reviewers ask ten
@@ -573,6 +583,7 @@ reason is one of these.
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
   that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason.
+- `version` prints the port's own version, `0.1.0`. The Reference at its pinned commit prints `0.2.0`.
 
 **Services**
 - Before listing a descriptor's coins, both ask Bitcoin Core to import the descriptor and carry on if
