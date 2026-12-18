@@ -19,10 +19,13 @@ target secpShim (pkg) : FilePath := do
   buildO (pkg.buildDir / "c" / "link_shim.o") src
     #["-I", (← getLeanIncludeDir).toString] #["-fPIC"] (← getLeanCc)
 
+/-- The shared library, or with `STATIC_LINK=1` the static archive in the same directory, as the
+static build (`nix build .#cyberkrill-static`) links it. -/
 target secpLib : Dynlib := do
   let some dir ← IO.getEnv "SECP256K1_LIB_DIR"
     | error "SECP256K1_LIB_DIR is missing; build inside nix develop"
-  let path := System.FilePath.mk dir / "libsecp256k1.so"
+  let static := (← IO.getEnv "STATIC_LINK") == some "1"
+  let path := System.FilePath.mk dir / (if static then "libsecp256k1.a" else "libsecp256k1.so")
   unless ← path.pathExists do
     error s!"libsecp256k1 is missing: {path}"
   return Job.pure { name := "secp256k1", path }
