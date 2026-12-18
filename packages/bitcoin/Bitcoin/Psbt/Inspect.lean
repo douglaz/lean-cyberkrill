@@ -57,6 +57,12 @@ def fee? (tx : Transaction) (inputs : List InputFields) : Option Nat :=
   | some total => if totalOut tx ≤ total then some (total - totalOut tx) else none
   | none => none
 
+/-- Whether no input carries a `witness_utxo` or `non_witness_utxo` record, with one field map per
+input. -/
+def noInputUtxos (tx : Transaction) (inputs : List InputFields) : Bool :=
+  tx.inputs.size == inputs.length &&
+    inputs.all fun fields => fields.nonWitnessUtxo.isNone && fields.witnessUtxo.isNone
+
 /-- The outpoints a transaction spends, in order. -/
 def outpoints (tx : Transaction) : List OutPoint := tx.inputs.toList.map (·.previousOutput)
 
@@ -83,7 +89,8 @@ def matchesRequest (mode : Mode) (request : Request) (tx : Transaction) : Bool :
   match mode with
   | .exact => outpoints tx == request.inputs && decide ((payments tx).Perm request.outputs)
   | .funded change position =>
-    request.inputs.all (fun point => (outpoints tx).contains point) &&
+    decide (outpoints tx).Nodup &&
+      request.inputs.all (fun point => (outpoints tx).contains point) &&
       match position with
       | none => decide ((payments tx).Perm request.outputs)
       | some index =>

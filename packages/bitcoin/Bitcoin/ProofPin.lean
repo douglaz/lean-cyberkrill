@@ -165,6 +165,10 @@ example : type_of% @Psbt.inputValue?_witnessUtxo = (∀ (input : TxInput)
     (fields : Psbt.InputFields), fields.nonWitnessUtxo = none →
       Psbt.inputValue? input fields = fields.witnessUtxo.map (·.amount.toNat)) := rfl
 
+example : type_of% @Psbt.noInputUtxos_spec = (∀ (tx : Transaction) (inputs : List Psbt.InputFields),
+    Psbt.noInputUtxos tx inputs = true ↔ tx.inputs.size = inputs.length ∧
+      ∀ fields ∈ inputs, fields.nonWitnessUtxo = none ∧ fields.witnessUtxo = none) := rfl
+
 example : type_of% @Psbt.fee?_spec = (∀ (tx : Transaction) (inputs : List Psbt.InputFields)
     (fee : Nat), Psbt.fee? tx inputs = some fee ↔ tx.inputs.size = inputs.length ∧
       ∃ values : List Nat, Psbt.inputValues tx inputs = values.map some ∧
@@ -175,7 +179,7 @@ example : type_of% @Psbt.matchesRequest_spec = (∀ (mode : Psbt.Mode) (request 
       match mode with
       | .exact => Psbt.outpoints tx = request.inputs ∧ (Psbt.payments tx).Perm request.outputs
       | .funded change position =>
-        (∀ point ∈ request.inputs, point ∈ Psbt.outpoints tx) ∧
+        (Psbt.outpoints tx).Nodup ∧ (∀ point ∈ request.inputs, point ∈ Psbt.outpoints tx) ∧
           match position with
           | none => (Psbt.payments tx).Perm request.outputs
           | some index => ∃ extra, (Psbt.payments tx)[index]? = some extra ∧

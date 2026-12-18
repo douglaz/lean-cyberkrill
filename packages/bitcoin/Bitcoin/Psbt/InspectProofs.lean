@@ -85,6 +85,12 @@ theorem sumAll_eq_some (values : List (Option Nat)) (total : Nat) :
           simp only [List.map_cons, List.cons.injEq, Option.some.injEq] at shape
           exact ⟨known.sum, ⟨known, shape.2, rfl⟩, by simp [shape.1]⟩
 
+/-- No input carries a previous transaction or a witness output, with one field map per input. -/
+theorem noInputUtxos_spec (tx : Transaction) (inputs : List InputFields) :
+    noInputUtxos tx inputs = true ↔ tx.inputs.size = inputs.length ∧
+      ∀ fields ∈ inputs, fields.nonWitnessUtxo = none ∧ fields.witnessUtxo = none := by
+  simp [noInputUtxos]
+
 /-- A fee is shown exactly when every input has a justified value and the fee and the outputs
 add up to the inputs, as natural numbers. An overspending transaction and an unjustified input
 both give no fee, never zero. -/
@@ -120,14 +126,15 @@ theorem fee?_spec (tx : Transaction) (inputs : List InputFields) (fee : Nat) :
 
 /-- A transaction is accepted exactly when it is the request. In exact mode it spends the
 requested outpoints in order and pays the requested scripts and amounts and nothing else. In
-funded mode every requested outpoint is spent, and the outputs are the requested ones, plus one
-more at the position the node reported, which pays the change script when one was asked for. -/
+funded mode the inputs are distinct outpoints containing every requested outpoint, and the
+outputs are the requested ones, plus one more at the position the node reported, which pays
+the change script when one was asked for. -/
 theorem matchesRequest_spec (mode : Mode) (request : Request) (tx : Transaction) :
     matchesRequest mode request tx = true ↔
       match mode with
       | .exact => outpoints tx = request.inputs ∧ (payments tx).Perm request.outputs
       | .funded change position =>
-        (∀ point ∈ request.inputs, point ∈ outpoints tx) ∧
+        (outpoints tx).Nodup ∧ (∀ point ∈ request.inputs, point ∈ outpoints tx) ∧
           match position with
           | none => (payments tx).Perm request.outputs
           | some index => ∃ extra, (payments tx)[index]? = some extra ∧
@@ -137,11 +144,11 @@ theorem matchesRequest_spec (mode : Mode) (request : Request) (tx : Transaction)
   | exact => simp [matchesRequest]
   | funded change position =>
     cases position with
-    | none => simp [matchesRequest]
+    | none => simp [matchesRequest, and_assoc]
     | some index =>
       cases extra : (payments tx)[index]? with
       | none => simp [matchesRequest, extra]
       | some extra =>
-        cases change <;> simp [matchesRequest, extra]
+        cases change <;> simp [matchesRequest, extra, and_assoc]
 
 end Bitcoin.Psbt

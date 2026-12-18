@@ -94,6 +94,17 @@ def signerNode : IO Unit := do
   check "create: an outpoint given twice is found under either spelling of its identifier"
     (PsbtCommands.distinct inputs &&
       !PsbtCommands.distinct (inputs.push { txid := (Hex.encode (txid 0xa1)).toUpper, vout := 0 }))
+  let funding : Transaction := ⟨2, #[spend (txid 9) 0], #[pay 5000 1], 0⟩
+  let honestTx : Transaction := ⟨2, #[spend funding.txid 0, spend (txid 0xa2) 1], #[pay 3000 6, pay 4000 5], 0⟩
+  let inspectedTotal := fun tx recs =>
+    (PsbtCommands.inspected (psbtText tx recs)).bind fun (tx2, fields) =>
+      PsbtCommands.checkedTotalIn? tx2 fields
+  check "create: invalid, contradictory or partial PSBT UTXO records are refused instead of falling back to RPC"
+    ((inspectedTotal honest [[], []] matches .ok none) &&
+      (inspectedTotal honest [[witness (pay 5000 1)], [witness (pay 3000 1)]] matches .ok (some 8000)) &&
+      refused "psbtFeeMismatch" (inspectedTotal honest [[previous funding], [witness (pay 3000 1)]]) &&
+      refused "psbtFeeMismatch" (inspectedTotal honestTx [[previous funding, witness (pay 5001 1)], [witness (pay 3000 1)]]) &&
+      refused "psbtFeeMismatch" (inspectedTotal honest [[witness (pay 5000 1)], []]))
   check "create: the fee is what the inputs leave, and outputs above them are refused"
     (feeOf (PsbtCommands.created false honest 8000 "") == some 1000 &&
       refused "insufficientFunds" (PsbtCommands.created false honest 6999 ""))
@@ -127,11 +138,14 @@ def signerNode : IO Unit := do
       refused "psbtFeeMismatch" (funded false none (reply answer 4000 500 1)) &&
       refused "psbtFeeMismatch" (funded false none ((reply answer 5000 500 1).setObjVal! "psbt" (.str (bare answer)))))
   -- Three inputs and three outputs are predicted at 308 virtual bytes.
+  check "funded: a repeated input outpoint in the node's PSBT is refused"
+    (refused "psbtRequestMismatch"
+      (funded false none (reply ⟨2, spends.push (spend (txid 0xa1) 0), answer.outputs, 0⟩ 5000 500 1)))
   check "funded: a fee above 10000 sat/vB is refused unless allowed"
     (feeOf (funded false none (reply answer 3084500 3080000 1)) == some 3080000 &&
       refused "feeTooHigh" (funded false none (reply answer 3084501 3080001 1)) &&
       feeOf (funded true none (reply answer 3084501 3080001 1)) == some 3080001)
-  IO.println "node answers to the PSBT commands: 10/10"
+  IO.println "node answers to the PSBT commands: 12/12"
 
 /-- What `onchain-move-utxos` plans and accepts. -/
 def signerMove : IO Unit := do
@@ -150,6 +164,18 @@ def signerMove : IO Unit := do
   check "move: input values in the PSBT that are not the selected total are refused"
     (refused "psbtFeeMismatch" (MoveUtxos.accept (some .regtest) (address 5) false plan
       (psbtText ⟨2, spends, #[pay 7000 5], 0⟩ [[witness (pay 5000 1)], [witness (pay 3001 1)]])))
+  let fundingMove : Transaction := ⟨2, #[spend (txid 9) 0], #[pay 5000 1], 0⟩
+  let matchingCoin : CoreRpc.Input := { txid := Hex.encode ⟨fundingMove.txid.data.reverse⟩, vout := 0 }
+  let matchingPlan ← getOk "move plan for matching txid"
+    (MoveUtxos.plan #[(matchingCoin, Amount.ofSats 5000), (coin 0xa2 1, Amount.ofSats 3000)] none none (some (Amount.ofSats 1000)))
+  let matchingSpends := #[spend fundingMove.txid 0, spend (txid 0xa2) 1]
+  check "move: invalid, contradictory or partial PSBT UTXO records are refused instead of skipping fee validation"
+    (refused "psbtFeeMismatch" (MoveUtxos.accept (some .regtest) (address 5) false plan
+      (psbtText ⟨2, spends, #[pay 7000 5], 0⟩ [[previous fundingMove], [witness (pay 3000 1)]])) &&
+      refused "psbtFeeMismatch" (MoveUtxos.accept (some .regtest) (address 5) false matchingPlan
+        (psbtText ⟨2, matchingSpends, #[pay 7000 5], 0⟩ [[previous fundingMove, witness (pay 5001 1)], [witness (pay 3000 1)]])) &&
+      refused "psbtFeeMismatch" (MoveUtxos.accept (some .regtest) (address 5) false plan
+        (psbtText ⟨2, spends, #[pay 7000 5], 0⟩ [[witness (pay 5000 1)], []])))
   check "move: an outpoint offered twice is refused, not counted twice"
     (refused "duplicateInput" (MoveUtxos.plan (values ++ values.extract 0 1) none none (some (Amount.ofSats 1000))))
   -- Two inputs and one output are predicted at 178 virtual bytes.
@@ -160,6 +186,6 @@ def signerMove : IO Unit := do
   check "move: a fee above 10000 sat/vB is refused unless allowed"
     (feeOf (costly false 1780000) == some 1780000 && refused "feeTooHigh" (costly false 1780001) &&
       feeOf (costly true 1780001) == some 1780001)
-  IO.println "move-utxos plan and acceptance: 5/5"
+  IO.println "move-utxos plan and acceptance: 6/6"
 
 end CyberkrillTests

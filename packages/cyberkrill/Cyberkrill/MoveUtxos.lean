@@ -89,8 +89,9 @@ must agree on their total. -/
 def accept (net : Option Address.Network) (destination : String) (allowHighFee : Bool)
     (plan : Plan) (psbt : String) : Except Error PsbtCommands.Result := do
   let (tx, fields) ← PsbtCommands.exact net plan.selected #[(destination, plan.output)] psbt
-  if let some total := Psbt.totalIn? tx fields then
-    unless total * 1000 = plan.total.msat do throw PsbtCommands.feeMismatch
+  match ← PsbtCommands.checkedTotalIn? tx fields with
+  | some total => unless total * 1000 = plan.total.msat do throw PsbtCommands.feeMismatch
+  | none => pure ()
   PsbtCommands.withinCeiling allowHighFee tx (plan.fee.msat / 1000)
   return { psbt, feeSats := plan.fee.msat / 1000, changePosition := .null }
 

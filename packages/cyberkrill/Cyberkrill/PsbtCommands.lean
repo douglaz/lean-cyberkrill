@@ -227,6 +227,15 @@ def exact (net : Option Address.Network) (inputs : Array CoreRpc.Input)
   matched .exact (net.bind (request · inputs outputs)) tx
   return (tx, fields)
 
+/-- The inputs' justified total when the PSBT carries every value, `none` when no input carries
+any UTXO record, and `feeMismatch` when any UTXO record is forged, contradictory, or only
+partially present. -/
+def checkedTotalIn? (tx : Transaction) (fields : List Psbt.InputFields) :
+    Except Error (Option Nat) :=
+  match Psbt.totalIn? tx fields with
+  | some total => .ok (some total)
+  | none => if Psbt.noInputUtxos tx fields then .ok none else .error feeMismatch
+
 /-- `onchain-create-psbt`'s answer: the fee is what inputs worth `total` satoshis leave after the
 outputs. -/
 def created (allowHighFee : Bool) (tx : Transaction) (total : Nat) (psbt : String) :
@@ -320,9 +329,10 @@ def fetch (client : CoreRpc.Client) (args : Args) (outputs : Array (String × Am
       let (tx, fields) ← match exact net inputs outputs psbt with
         | .error e => return .error e
         | .ok inspected => pure inspected
-      let total ← match Psbt.totalIn? tx fields with
-        | some total => pure total
-        | none => match ← inputTotal client inputs with
+      let total ← match checkedTotalIn? tx fields with
+        | .error e => return .error e
+        | .ok (some total) => pure total
+        | .ok none => match ← inputTotal client inputs with
           | .error e => return .error e
           | .ok total => pure total
       return created args.allowHighFee tx total psbt

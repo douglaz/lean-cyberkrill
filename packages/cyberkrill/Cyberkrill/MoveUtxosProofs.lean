@@ -224,9 +224,18 @@ private theorem accept_ok {net : Option Address.Network} {destination : String} 
     obtain ⟨tx, fields⟩ := pair
     simp only [seen, bind, Except.bind, pure, Except.pure] at h
     refine ⟨?_, tx, fields, rfl⟩
-    cases within : PsbtCommands.withinCeiling allow tx (p.fee.msat / 1000) <;>
-      simp only [within] at h <;> split at h <;> (try split at h) <;>
-      simp_all [throw, throwThe, MonadExceptOf.throw]
+    cases checked : PsbtCommands.checkedTotalIn? tx fields with
+    | error e => simp [checked] at h
+    | ok opt =>
+      cases opt with
+      | none =>
+        cases within : PsbtCommands.withinCeiling allow tx (p.fee.msat / 1000) <;>
+          simp_all
+      | some total =>
+        by_cases same : total * 1000 = p.total.msat
+        · cases within : PsbtCommands.withinCeiling allow tx (p.fee.msat / 1000) <;>
+            simp_all
+        · simp [checked, same, throw, throwThe, MonadExceptOf.throw] at h
 
 private theorem plan_ok {values : Array (CoreRpc.Input × Amount)} {maximum feeRate fee : Option Amount}
     {p : Plan} (h : plan values maximum feeRate fee = .ok p) :
