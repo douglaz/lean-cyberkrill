@@ -44,6 +44,7 @@ def main (args : List String) : IO UInt32 := do
       outputBoundaries
       privateOutput
       offlineBoundaries
+      jsonLimits
       jsonTextAgreement
       frozenkrillExport
       rpcPure

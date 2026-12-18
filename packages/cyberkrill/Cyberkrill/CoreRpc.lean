@@ -5,6 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Bitcoin.Amount
 import HttpCurl
 import Cyberkrill.JsonText
+import Cyberkrill.JsonBounds
 import Cyberkrill.RpcFlags
 import Cyberkrill.TimeoutFlags
 
@@ -95,7 +96,7 @@ def decodeValue (value : Json) : Except Error Json := do
 def decodeResponse (response : HttpCurl.Response) : Except Error Json := do
   unless response.status >= 200 && response.status < 300 do throw (.http response.status)
   let some body := String.fromUTF8? response.body | throw .malformed
-  decodeValue (← (Json.parse body).mapError (fun _ => Error.malformed))
+  decodeValue (← (JsonBounds.parseText body).mapError (fun _ => Error.malformed))
 
 -- JsonNumber's printer can emit an empty fractional part for zero with a large
 -- exponent. Canonicalize zero recursively, leaving every exact value unchanged.

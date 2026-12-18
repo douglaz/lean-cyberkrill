@@ -5,6 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Cyberkrill.Amounts
 import Cyberkrill.Capabilities
 import Cyberkrill.InvoiceJson
+import Cyberkrill.JsonBounds
 import Std.Time
 import Lean
 
@@ -173,7 +174,7 @@ def builderHrp (currency : Currency) (amount : Option Nat) : Except Error Hrp :=
   return ⟨currency, some (UInt64.ofNat (pico / factor)), some m⟩
 
 def encodeInvoice (input keyText : String) : Except Error String := do
-  let j ← jsonResult (Json.parse input)
+  let j ← jsonResult (JsonBounds.parseText input)
   InvoiceJson.validateSyntax input
   let j ← InvoiceJson.structObject j ["network", "amount_msats", "timestamp", "timestamp_millis", "payment_hash",
     "payment_secret", "features", "description", "description_hash", "destination", "expiry_seconds",
