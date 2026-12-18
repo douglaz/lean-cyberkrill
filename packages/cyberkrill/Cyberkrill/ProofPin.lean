@@ -2,6 +2,7 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
+import Cyberkrill.CoreRpcProofs
 import Cyberkrill.FiatProofs
 import Cyberkrill.FrozenkrillProofs
 import Cyberkrill.InvoiceJsonProofs
@@ -193,3 +194,81 @@ example : type_of% @enumName_spec = (∀ (value : Json) (name : String),
         ∃ members, value = .obj members ∧ members.toList = [(name, .null)]) := rfl
 
 end InvoiceJson
+
+/-! ## Core's JSON-RPC: the cookie, the request body, the response and its amounts -/
+
+namespace CoreRpc
+open Lean
+
+example : type_of% @decodeResponse_spec = (∀ (response : HttpCurl.Response) (result : Json),
+    decodeResponse response = .ok result ↔
+      (200 ≤ response.status ∧ response.status < 300) ∧ ∃ body value members,
+        String.fromUTF8? response.body = some body ∧ Json.parse body = .ok value ∧
+        value = .obj members ∧
+        (∀ error, value.getObjVal? "error" = .ok error → error = .null) ∧
+        value.getObjVal? "result" = .ok result) := rfl
+
+example : type_of% @decodeResponse_http = (∀ response : HttpCurl.Response,
+    ¬(200 ≤ response.status ∧ response.status < 300) →
+      decodeResponse response = .error (.http response.status)) := rfl
+
+example : type_of% @decodeResponse_malformed = (∀ response : HttpCurl.Response,
+    200 ≤ response.status ∧ response.status < 300 →
+    (∀ body value, String.fromUTF8? response.body = some body → Json.parse body ≠ .ok value) →
+      decodeResponse response = .error .malformed) := rfl
+
+example : type_of% @decodeResponse_parsed = (∀ (response : HttpCurl.Response) (body : String)
+    (value : Json), 200 ≤ response.status ∧ response.status < 300 →
+    String.fromUTF8? response.body = some body → Json.parse body = .ok value →
+      decodeResponse response = decodeValue value) := rfl
+
+example : type_of% @decodeValue_malformed = (∀ value : Json,
+    (∀ members, value ≠ .obj members) → decodeValue value = .error .malformed) := rfl
+
+example : type_of% @decodeValue_rpc = (∀ value error : Json,
+    value.getObjVal? "error" = .ok error → error ≠ .null →
+      decodeValue value = .error (.rpc (error.getObjValAs? Int "code").toOption)) := rfl
+
+example : type_of% @decodeValue_missingResult = (∀ (value : Json)
+    (members : Std.TreeMap.Raw String Json compare), value = .obj members →
+    (∀ error, value.getObjVal? "error" = .ok error → error = .null) →
+    (∀ result, value.getObjVal? "result" ≠ .ok result) →
+      decodeValue value = .error .missingResult) := rfl
+
+example : type_of% @amount_spec = (∀ (value : Json) (a : Amount),
+    amount value = .ok a ↔
+      ∃ n, value = .num n ∧ (a.msat : Int) * 10 ^ n.exponent = n.mantissa * 10 ^ 11) := rfl
+
+example : type_of% @amount_refused = (∀ value : Json,
+    (∀ a, amount value ≠ .ok a) → amount value = .error .invalidAmount) := rfl
+
+example : type_of% @amount_amountJson_roundtrip =
+    (∀ a : Amount, amount (amountJson a) = .ok a) := rfl
+
+example : type_of% @parseCookie_spec = (∀ cookie user password : String,
+    parseCookie cookie = some (user, password) ↔
+      ∃ name secret, cookieTrim cookie = name ++ ':' :: secret ∧ ':' ∉ name ∧
+        user = String.ofList name ∧ password = String.ofList secret) := rfl
+
+example : type_of% @parseCookie_none = (∀ cookie : String,
+    parseCookie cookie = none ↔ ':' ∉ cookieTrim cookie) := rfl
+
+example : type_of% @wireJson_num = (∀ n : JsonNumber,
+    wireJson (.num n) = if n.mantissa = 0 then .num 0 else .num n) := rfl
+
+example : type_of% @wireJson_arr = (∀ values : Array Json,
+    wireJson (.arr values) = .arr (values.map wireJson)) := rfl
+
+example : type_of% @wireJson_getObjVal? = (∀ (value : Json) (key : String),
+    (wireJson value).getObjVal? key = (value.getObjVal? key).map wireJson) := rfl
+
+example : type_of% @commandPosition_preserves_other_fields = (∀ (body : String) (value : Json)
+    (key : String), key ≠ "changepos" →
+      (commandPosition body value).getObjVal? key = value.getObjVal? key) := rfl
+
+example : type_of% @commandPosition_changepos = (∀ (body : String) (value : Json),
+    positionInteger body = false →
+      (commandPosition body value).getObjVal? "changepos" =
+        (value.getObjVal? "changepos").map fun _ => .null) := rfl
+
+end CoreRpc
