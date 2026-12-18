@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.Psbt.SamePoint
+import Bitcoin.Psbt.Inspect
 import Bitcoin.Address
 import FedimintInvite.Codec
 import Cyberkrill.Capabilities
@@ -48,38 +49,33 @@ private def btc (sats : Nat) : Json :=
   -- JsonNumber stores an exact decimal coefficient and exponent, never Float.
   .num ⟨Int.ofNat sats, 8⟩
 
-private def inputValue (input : TxInput) (fields : InputFields) : Option UInt64 :=
-  fields.witnessUtxo.map (·.amount) <|>
-    (fields.nonWitnessUtxo.bind fun tx => tx.outputs[input.previousOutput.index.toNat]?.map (·.amount))
-
-def decode (input : String) (net : Address.Network) : Except Error String := do
+/-- The transaction a PSBT signs, with the fields of each of its inputs. -/
+def inspect (input : String) : Except Error (Transaction × List InputFields) := do
   let decoded ← parse input
-  let tx ← decoded.unsignedTransaction.mapError parseError
-  let mut inputs := []
-  let mut totalInput := 0
-  let mut allValues := true
-  for ((input, fields), index) in (tx.inputs.toList.zip decoded.inputs).zipIdx do
-    let mut values := [("index", toJson index),
+  return (← decoded.unsignedTransaction.mapError parseError, decoded.inputs)
+
+/-- Values, totals and the fee come from `Bitcoin.Psbt.Inspect`: an input has a value only
+when the PSBT justifies it, the totals are exact, and the fee is absent unless every input
+has a value and the inputs cover the outputs. -/
+def decode (input : String) (net : Address.Network) : Except Error String := do
+  let (tx, fields) ← inspect input
+  let inputs := ((tx.inputs.toList.zip fields).zipIdx.map fun ((input, fields), index) =>
+    Json.mkObj ([("index", toJson index),
       ("txid", toJson (Hex.encode ⟨input.previousOutput.txid.data.toList.reverse.toArray⟩)),
-      ("vout", toJson input.previousOutput.index.toNat), ("sequence", toJson input.sequence.toNat)]
-    match inputValue input fields with
-    | none => allValues := false
-    | some value =>
-      values := values ++ [("value_sats", toJson value.toNat), ("value_btc", btc value.toNat)]
-      totalInput := (totalInput + value.toNat) % 2^64
-    if !fields.partialSigs.isEmpty then
-      values := values ++ [("signatures", toJson fields.partialSigs.length)]
-    inputs := inputs ++ [Json.mkObj values]
+      ("vout", toJson input.previousOutput.index.toNat), ("sequence", toJson input.sequence.toNat)] ++
+      (match inputValue? input fields with
+        | some value => [("value_sats", toJson value), ("value_btc", btc value)]
+        | none => []) ++
+      if fields.partialSigs.isEmpty then [] else [("signatures", toJson fields.partialSigs.length)]))
   let outputs := tx.outputs.toList.zipIdx.map fun (output, index) => Json.mkObj [
     ("index", toJson index), ("value_sats", toJson output.amount.toNat),
     ("value_btc", btc output.amount.toNat), ("script_pubkey", toJson (Hex.encode output.scriptPubKey)),
     ("address", toJson (Address.encodeScript net output.scriptPubKey).toOption)]
-  let totalOutput := tx.outputs.foldl (fun sum out => (sum + out.amount.toNat) % 2^64) 0
   return (Json.mkObj [("network", toJson (networkText net)), ("version", toJson tx.signedVersion),
     ("locktime", toJson tx.locktime.toNat), ("input_count", toJson tx.inputs.size),
     ("output_count", toJson tx.outputs.size), ("inputs", toJson inputs), ("outputs", toJson outputs),
-    ("total_input_value", if allValues then toJson totalInput else .null),
-    ("total_output_value", toJson totalOutput),
-    ("fee", if allValues then toJson (totalInput - totalOutput) else .null)]).pretty
+    ("total_input_value", toJson (totalIn? tx fields)),
+    ("total_output_value", toJson (totalOut tx)),
+    ("fee", toJson (fee? tx fields))]).pretty
 
 end Cyberkrill.PsbtCli

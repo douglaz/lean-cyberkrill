@@ -13,6 +13,7 @@ import CyberkrillTests.Rpc
 import CyberkrillTests.ListUtxos
 import CyberkrillTests.PsbtCommands
 import CyberkrillTests.MoveUtxos
+import CyberkrillTests.Signer
 import CyberkrillTests.PriceFeed
 import CyberkrillTests.GenerateInvoice
 import CyberkrillTests.FetchConfig
@@ -49,6 +50,7 @@ def main (args : List String) : IO UInt32 := do
       listBoundaries
       psbtBoundaries
       moveBoundaries
+      signerDecode
       fiatBoundaries
       generateInvoiceOrdering
       fetchConfigOrdering
