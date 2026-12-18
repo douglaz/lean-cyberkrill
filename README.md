@@ -90,6 +90,12 @@ Every command that makes a request takes two flags: `convert-amount`, `ln-genera
 `fm-fetch-config`, `onchain-list-utxos`, `onchain-create-psbt`, `onchain-create-funded-psbt`,
 `onchain-move-utxos` and `onchain-dca-report`.
 
+```bash
+cyberkrill convert-amount 100USD --timeout 3s                       # each price feed gets 3 seconds
+cyberkrill fm-fetch-config fed1… --connect-timeout 500ms --timeout 20
+cyberkrill onchain-list-utxos --addresses bc1q… --bitcoin-dir ~/.bitcoin --timeout 120
+```
+
 - `--connect-timeout <DURATION>` limits connecting, for each request.
 - `--timeout <DURATION>` limits each whole request: each price feed, each redirect hop of an invoice
   or guardian request, each Bitcoin Core call. For a price lookup of `onchain-dca-report` it is one
@@ -339,8 +345,8 @@ reason is one of these.
   Reference keeps it on both branches, where it no longer matches, so Core refuses the scan.
 - Prices and figures are exact decimals; a quotient that repeats is printed to 24 places. The
   Reference computes in binary64.
-- A price lookup sends `User-Agent: cyberkrill/0.1.0`; CoinGecko answers a request without one
-  with status 403, which both read as a day without a price.
+- A price lookup sends `User-Agent: cyberkrill/0.1.0`. CoinGecko answers a request without one
+  with status 403, which is read as a day without a price.
   It sends no `Referer` on a redirect.
 - `--currency` is one to sixteen ASCII letters or digits (`invalidCurrency` otherwise), since it
   becomes part of a cache file's name.
