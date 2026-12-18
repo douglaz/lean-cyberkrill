@@ -13,7 +13,8 @@ def jsonTextAgreement : IO Unit := do
   let texts := ["0", "-0", "1.5", "1e3", "1E-2", "01", "1.", ".5", "-", "+1", "1e", "true", "nul",
     " [1, [2, {\"a\": null}], \"x\"] ", "[1,]", "[1 2]", "{\"a\":1,\"a\":2}", "{\"a\":1,}", "{a:1}",
     "{\"a\" 1}", "\"\\ud83d\\ude00\"", "\"\\ud83d\"", "\"\\ude00x\"", "\"\\u00e9\\n\\/\"", "\"\\x\"",
-    "\"\\u12g4\"", "\"open", "\"a\tb\"", "1 2", "", "[]", "{}", "{\"\\u0041\":[]}x"]
+    "\"\\u12g4\"", "\"open", "\"a\tb\"", "1 2", "", "[]", "{}", "{\"\\u0041\":[]}x", "1e+5",
+    "1.5e-3", "1E+", "-01", "\"\\uD83D\\uDE00\"", "\"\\ud83d\\u0041\"", "\"\\udbff\\udfff\""]
   for text in texts do
     let scanned := match value (skip text.toList) with
       | some rest => rest.1.isEmpty
@@ -22,6 +23,19 @@ def jsonTextAgreement : IO Unit := do
     check s!"JSON text accepted alike: {text}" (scanned == parsed.isSome)
     if text.startsWith "\"" then
       check s!"JSON string read alike: {text}" ((tokenString text.toList).map Json.str == parsed)
-  counted "JSON text agreement" texts.length 33
+  counted "JSON text agreement" texts.length 40
+
+/-- The kernel cannot run `Lean.Json.parse`, so the whole export reader runs here: a written
+export is read, the same export under another wallet name is refused, and so is a version
+written as `1e0`, which `Lean.Json` reads as a whole number. -/
+def frozenkrillExport : IO Unit := do
+  let text (wallet version : String) :=
+    "{\"wallet\":\"" ++ wallet ++ "\",\"version\":" ++ version ++ ",\"sigtype\":\"2-of-3\"," ++
+    "\"script_type\":\"segwit-native\",\"network\":\"bitcoin\",\"receiving_addresses\":[]," ++
+    "\"change_addresses\":[],\"receiving_output_descriptor\":\"r\",\"change_output_descriptor\":\"c\"}"
+  check "frozenkrill export read" ((Frozenkrill.parse (text "frozenkrill" "0")).toOption ==
+    some { receiving := "r", change := "c" })
+  check "other wallet refused" (!(Frozenkrill.parse (text "other" "0")).isOk)
+  check "exponent version refused" (!(Frozenkrill.parse (text "frozenkrill" "1e0")).isOk)
 
 end CyberkrillTests

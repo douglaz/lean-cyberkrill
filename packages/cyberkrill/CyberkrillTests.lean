@@ -33,6 +33,7 @@ def main (args : List String) : IO UInt32 := do
       privateOutput
       offlineBoundaries
       jsonTextAgreement
+      frozenkrillExport
       rpcPure
       listBoundaries
       psbtBoundaries
