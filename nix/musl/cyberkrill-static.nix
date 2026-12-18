@@ -22,6 +22,8 @@ let
   inherit (pkgs) lib;
   s = pkgs.pkgsStatic;
   opensslLibDir = "${lib.getLib s.openssl}/lib";
+  glibcOut = builtins.unsafeDiscardStringContext (toString pkgs.stdenv.cc.libc);
+  glibcStaticOut = builtins.unsafeDiscardStringContext (toString pkgs.stdenv.cc.libc.static);
 
   # libcurl's dependencies, the libraries `pkg-config --static --libs libcurl` names besides
   # OpenSSL and libc, in link order: each archive comes after every archive that uses it.
@@ -115,8 +117,8 @@ pkgs.stdenvNoCC.mkDerivation {
     cmp "$bin" "$TMPDIR/relinked"
     echo "Archives the static link took members from, with the number of members:"
     sed -n 's/^(\([^)]*\.a\)).*/\1/p' "$TMPDIR/trace" | sort | uniq -c
-    linked_archives=$(sed -n 's/^(\([^)]*\.a\)).*/\1/p' "$TMPDIR/trace" | sort -u)
-    openssl_archives=$(printf '%s\n' "$linked_archives" | grep -E '/lib(ssl|crypto)\.a$' || true)
+    all_archives=$(grep -oE '/[^()[:space:]]+\.a' "$TMPDIR/trace" | sort -u)
+    openssl_archives=$(printf '%s\n' "$all_archives" | grep -E '/lib(ssl|crypto)\.a$' || true)
     expected_openssl=$(printf '%s\n%s\n' "${opensslLibDir}/libcrypto.a" "${opensslLibDir}/libssl.a" | sort)
     if [ "$openssl_archives" != "$expected_openssl" ]; then
       echo "unexpected OpenSSL archives in link trace:" >&2
@@ -125,8 +127,9 @@ pkgs.stdenvNoCC.mkDerivation {
       printf '%s\n' "$expected_openssl" >&2
       exit 1
     fi
-    if printf '%s\n' "$linked_archives" | grep -Fq "${pkgs.stdenv.cc.libc}"; then
-      echo "glibc archive appeared in static link trace" >&2
+    if grep -Eq '(/nix/store/[^/[:space:]]*-glibc-|${glibcOut}|${glibcStaticOut})' "$TMPDIR/trace"; then
+      echo "glibc path appeared in static link trace:" >&2
+      grep -E '(/nix/store/[^/[:space:]]*-glibc-|${glibcOut}|${glibcStaticOut})' "$TMPDIR/trace" >&2
       exit 1
     fi
     runHook postBuild

@@ -321,7 +321,7 @@ neither script runs in a check.
   variable it names. It runs `version`, `convert-amount`, `ln-decode-invoice`,
   `ln-encode-invoice` (with the BOLT #11 example key, decoded again), `fm-encode-invite`,
   `fm-decode-invite`, `onchain-decode-psbt` and `generate-mnemonic`, whose stdout and stderr it
-  never prints, only the exit status and the word count. Then `fm-fetch-config` exercises TLS
+  never prints, only the exit status, the word count, and the stderr byte count. Then `fm-fetch-config` exercises TLS
   verification against `packages/http-curl/test/responder.py --tls` (`status-418`, standing for no
   Fedimint service) in the same loopback-only network namespace: with `SSL_CERT_FILE` naming the
   test CA, and with `SSL_CERT_FILE` and `NIX_SSL_CERT_FILE` unset and the test CA at
