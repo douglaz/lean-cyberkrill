@@ -13,6 +13,7 @@ import Bitcoin.DecideExcept
 import Bitcoin.Fee
 import Bitcoin.Hex
 import Bitcoin.Psbt.Proofs
+import Bitcoin.Psbt.InspectProofs
 import Bitcoin.Slip132
 import Bitcoin.TransactionProofs
 
@@ -129,6 +130,81 @@ example : (Psbt.Psbt.parse noCurve noHashes unsigned.serialize).isOk = true := b
 example : Psbt.Psbt.parse noCurve noHashes (unsigned.serialize.push 0) = .error .trailingData := by
   decide +kernel
 
+/-! ## PSBT inspection: values, totals, fee and the comparison with a request
+
+Inputs written out here. The published BIP174, BIP370 and BIP371 vectors run in `lake test`. -/
+
+section Inspect
+open Psbt
+
+private def pay (sats : UInt64) (tag : UInt8) : TxOutput := ⟨sats, ⟨#[0x00, 0x14, tag]⟩⟩
+private def funding : Transaction := ⟨2, #[], #[pay 7000 1, pay 9000 2], 0⟩
+private def spending (txid : ByteArray) (index : UInt32) : TxInput := ⟨⟨txid, index⟩, ByteArray.empty, 0xffffffff⟩
+private def paying (inputs : Array TxInput) (outputs : Array TxOutput) : Transaction := ⟨2, inputs, outputs, 0⟩
+private def witness (output : TxOutput) : InputFields := { witnessUtxo := some output }
+private def whole (output : Option TxOutput := none) : InputFields :=
+  { nonWitnessUtxo := some funding, witnessUtxo := output }
+
+-- A previous transaction counts only under its own identifier, at an index it has, and only
+-- when a witness output beside it says the same.
+example : inputValue? (spending funding.txid 1) whole = some 9000 ∧
+    inputValue? (spending funding.txid 1) (whole (some (pay 9000 2))) = some 9000 := by decide +kernel
+example : inputValue? (spending ⟨Array.replicate 32 7⟩ 1) whole = none ∧
+    inputValue? (spending funding.txid 2) whole = none ∧
+    inputValue? (spending funding.txid 1) (whole (some (pay 9001 2))) = none ∧
+    inputValue? (spending funding.txid 1) (whole (some (pay 9000 3))) = none ∧
+    inputValue? (spending funding.txid 1) {} = none := by decide +kernel
+
+-- A fee only when every input is justified and the outputs are covered; sums do not wrap.
+private def one : Transaction := paying #[spending funding.txid 0] #[pay 6000 3]
+example : fee? one [whole] = some 1000 ∧ totalIn? one [whole] = some 7000 ∧ totalOut one = 6000 := by
+  decide +kernel
+example : fee? (paying #[spending funding.txid 0] #[pay 7001 3]) [whole] = none ∧
+    fee? one [{}] = none ∧ fee? one [] = none ∧ fee? one [whole, whole] = none := by decide +kernel
+example : totalIn? (paying #[spending ⟨#[]⟩ 0, spending ⟨#[]⟩ 1] #[])
+      [witness (pay 18446744073709551615 1), witness (pay 2 1)] = some 18446744073709551617 ∧
+    totalOut (paying #[] #[pay 18446744073709551615 1, pay 2 1]) = 18446744073709551617 := by
+  decide +kernel
+
+-- The request: two outpoints, two payments. Outputs may come in either order.
+private def first : OutPoint := ⟨⟨Array.replicate 32 1⟩, 0⟩
+private def second : OutPoint := ⟨⟨Array.replicate 32 2⟩, 5⟩
+private def asked : Request := ⟨[first, second], [(⟨#[0x00, 0x14, 1]⟩, 5000), (⟨#[0x00, 0x14, 2]⟩, 700)]⟩
+private def answer (inputs : List OutPoint) (outputs : Array TxOutput) : Transaction :=
+  paying (inputs.map fun point => spending point.txid point.index).toArray outputs
+
+example : matchesRequest .exact asked (answer [first, second] #[pay 700 2, pay 5000 1]) = true := by
+  decide +kernel
+-- Refused: an added output, a changed amount, a swapped script, a missing output, inputs out of
+-- order, an added input.
+example : ∀ tx ∈ [answer [first, second] #[pay 5000 1, pay 700 2, pay 1 9],
+      answer [first, second] #[pay 5000 1, pay 701 2],
+      answer [first, second] #[pay 5000 1, pay 700 9],
+      answer [first, second] #[pay 5000 1],
+      answer [second, first] #[pay 5000 1, pay 700 2],
+      answer [first, second, second] #[pay 5000 1, pay 700 2]],
+    matchesRequest .exact asked tx = false := by decide +kernel
+
+-- Funded: the node may add an input and one output, at the position it reports.
+private def change : ByteArray := ⟨#[0x00, 0x14, 9]⟩
+private def funded : Transaction := answer [second, ⟨⟨#[3]⟩, 1⟩, first] #[pay 5000 1, pay 42 9, pay 700 2]
+example : matchesRequest (.funded (some change) (some 1)) asked funded = true ∧
+    matchesRequest (.funded none (some 1)) asked funded = true ∧
+    matchesRequest (.funded (some change) none) asked (answer [first, second] #[pay 700 2, pay 5000 1]) =
+      true := by decide +kernel
+-- Refused: another position, no position, a position past the end, change to another script,
+-- a requested input left out, two added outputs.
+example : matchesRequest (.funded (some change) (some 0)) asked funded = false ∧
+    matchesRequest (.funded (some change) none) asked funded = false ∧
+    matchesRequest (.funded (some change) (some 3)) asked funded = false ∧
+    matchesRequest (.funded (some ⟨#[0x51]⟩) (some 1)) asked funded = false ∧
+    matchesRequest (.funded none (some 1)) asked (answer [second] #[pay 5000 1, pay 42 9, pay 700 2]) =
+      false ∧
+    matchesRequest (.funded none (some 1)) asked
+      (answer [first, second] #[pay 5000 1, pay 42 9, pay 700 2, pay 1 8]) = false := by decide +kernel
+
+end Inspect
+
 /-! ## Fees: the largest P2WPKH spend, then a half up, just under a half, and zero -/
 
 example : Fee.estimateWeight 1 1 = 438 ∧ Fee.vbytes 438 = 110 := by decide
@@ -136,5 +212,8 @@ example : Fee.estimateFee 438 ⟨1150⟩ = Amount.ofSats 127 := by decide
 example : Fee.estimateFee 4 ⟨1499⟩ = Amount.ofSats 1 := by decide
 example : Fee.estimateFee 4 ⟨500⟩ = Amount.ofSats 1 := by decide
 example : Fee.estimateFee 4 ⟨499⟩ = ⟨0⟩ := by decide
+
+-- The ceiling for one input and one output, 110 virtual bytes at 10000 sat each.
+example : Fee.aboveCeiling 1100000 1 1 = false ∧ Fee.aboveCeiling 1100001 1 1 = true := by decide
 
 end Bitcoin.Vectors

@@ -206,6 +206,35 @@ private def transactions : IO Unit := do
     (serializeWitnessTransaction tx.transaction tx.witnesses == network)
   IO.println "published transactions: 34/34"
 
+/-- The fee each published valid vector leaves, in satoshis: inputs less outputs where every
+input carries its value. Bitcoin Core 31.1's `decodepsbt` reports the same for the BIP174 and
+BIP371 rows, apart from a negative fee for the row that has outputs and no inputs. -/
+private def fees (name : String) (vs : List (String × String × String))
+    (expected : List (Option Nat)) : IO Unit := do
+  check (name ++ " fee count") (vs.length == expected.length)
+  for i in [:vs.length] do
+    let d ← getOk s!"{name} fee decode {i}" (parse (hex vs[i]!.2.1) >>= decode)
+    let tx ← getOk s!"{name} fee transaction {i}" d.unsignedTransaction
+    check s!"{name} fee {i}" (fee? tx d.inputs == expected[i]!)
+  IO.println s!"{name} fees: {vs.length}/{expected.length}"
+
+/-- The first BIP174 vector with its previous transaction made richer: re-serialized by the
+library, it still parses, and the input no longer has a value. -/
+private def forged : IO Unit := do
+  let p ← getOk "forged base" (parse (hex bip174Valid[0]!.2.1))
+  let d ← getOk "forged base decode" (decode p)
+  let tx ← getOk "forged transaction" d.unsignedTransaction
+  let some previous := d.inputs.head?.bind (·.nonWitnessUtxo) | check "forged previous" false
+  let outputs := previous.outputs.map fun output => { output with amount := output.amount + 100000000 }
+  let record := serializeTransaction { previous with outputs }
+  let inputs := p.inputs.map (·.insert (recordKey KeyType.inNonWitnessUtxo) record)
+  let altered := { p with inputs }
+  let again ← getOk "forged decode" (parse altered.serialize >>= decode)
+  check "forged previous transaction gives no value and no fee"
+    (fee? tx d.inputs == some 301 && inputValues tx again.inputs == [none] &&
+      totalIn? tx again.inputs == none && fee? tx again.inputs == none)
+  IO.println "forged previous transaction: 1/1"
+
 private def errorOf {α : Type} : Except PsbtError α → Option PsbtError
   | .ok _ => none
   | .error e => some e
@@ -304,6 +333,11 @@ def run : IO Unit := do
     ("BIP174 signer failures", validSet "BIP174 signer failures" 4 bip174SignerFailures),
     ("BIP370 valid", validSet "BIP370 valid" 14 bip370Valid),
     ("BIP371 valid", validSet "BIP371 valid" 6 bip371Valid),
+    ("BIP174 fees", fees "BIP174" bip174Valid
+      [some 301, none, some 301, some 90341, some 1013, some 10000, none, some 100000, some 0, none]),
+    ("BIP370 fees", fees "BIP370" bip370Valid (none :: List.replicate 13 (some 141))),
+    ("BIP371 fees", fees "BIP371" bip371Valid (List.replicate 6 (some 3000))),
+    ("forged previous transaction", forged),
     ("BIP174 roles", roles), ("BIP370 locktimes", locktimes),
     ("transactions", transactions), ("records", records),
     ("network magic", check "network magic" (parse (hex bip174Roles[7]!.2.1) == .error .magic)),
