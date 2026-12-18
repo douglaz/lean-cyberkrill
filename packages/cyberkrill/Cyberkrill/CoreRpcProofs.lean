@@ -6,8 +6,10 @@ import Cyberkrill.CoreRpc
 
 /-! Every on-chain command talks to Bitcoin Core through `Client.call`. These theorems are about
 the functions it runs on what it sends and on what comes back: the cookie, the request body,
-the response, and the amounts in both directions. `Lean.Json.parse` itself cannot be reasoned
-about, so the response theorems say what happens for each answer it can give. -/
+the response, and the amounts in both directions. The response theorems stop at the total
+`decodeValue : Json → Except Error Json`. The status check and the call to `Lean.Json.parse`,
+which delegates to a `partial` parser (`Lean.Json.Parser.anyCore`), sit in `decodeResponse`, and
+no theorem here names it. -/
 namespace Cyberkrill.CoreRpc
 open Lean Bitcoin
 
@@ -92,76 +94,6 @@ theorem decodeValue_missingResult (value : Json) (members : Std.TreeMap.Raw Stri
       subst this
       rfl
 
-/-- Any status outside 200 to 299 is refused with that status, whatever the body says. -/
-theorem decodeResponse_http (response : HttpCurl.Response)
-    (status : ¬(200 ≤ response.status ∧ response.status < 300)) :
-    decodeResponse response = .error (.http response.status) := by
-  have outside : (decide (response.status ≥ 200) && decide (response.status < 300)) = false := by
-    simpa using status
-  simp [decodeResponse, outside, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
-
-/-- A body that is not UTF-8 or not JSON is refused as malformed. -/
-theorem decodeResponse_malformed (response : HttpCurl.Response)
-    (status : 200 ≤ response.status ∧ response.status < 300)
-    (bad : ∀ body value, String.fromUTF8? response.body = some body →
-      Json.parse body ≠ .ok value) :
-    decodeResponse response = .error .malformed := by
-  have inRange : (decide (response.status ≥ 200) && decide (response.status < 300)) = true := by
-    simpa using status
-  unfold decodeResponse
-  simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, inRange, ↓reduceIte]
-  cases utf8 : String.fromUTF8? response.body with
-  | none => rfl
-  | some body =>
-    cases parsed : Json.parse body with
-    | error e => simp [parsed, Except.mapError]
-    | ok value => exact absurd parsed (bad body value utf8)
-
-/-- A 2xx body that parses is judged by `decodeValue` alone. -/
-theorem decodeResponse_parsed (response : HttpCurl.Response) (body : String) (value : Json)
-    (status : 200 ≤ response.status ∧ response.status < 300)
-    (utf8 : String.fromUTF8? response.body = some body) (parsed : Json.parse body = .ok value) :
-    decodeResponse response = decodeValue value := by
-  have inRange : (decide (response.status ≥ 200) && decide (response.status < 300)) = true := by
-    simpa using status
-  unfold decodeResponse
-  simp [bind, Except.bind, inRange, utf8, parsed, Except.mapError]
-
-/-- A result is returned only for a 2xx status and a body that is UTF-8 and a JSON object with
-no `error` other than null and with a `result` field, whose value it is. -/
-theorem decodeResponse_spec (response : HttpCurl.Response) (result : Json) :
-    decodeResponse response = .ok result ↔
-      (200 ≤ response.status ∧ response.status < 300) ∧ ∃ body value members,
-        String.fromUTF8? response.body = some body ∧ Json.parse body = .ok value ∧
-        value = .obj members ∧
-        (∀ error, value.getObjVal? "error" = .ok error → error = .null) ∧
-        value.getObjVal? "result" = .ok result := by
-  constructor
-  · intro h
-    by_cases status : 200 ≤ response.status ∧ response.status < 300
-    · refine ⟨status, ?_⟩
-      cases utf8 : String.fromUTF8? response.body with
-      | none =>
-        rw [decodeResponse_malformed response status (by simp [utf8])] at h
-        cases h
-      | some body =>
-        cases parsed : Json.parse body with
-        | error e =>
-          rw [decodeResponse_malformed response status (fun body' value utf8' => by
-            rw [utf8] at utf8'
-            cases utf8'
-            simp [parsed])] at h
-          cases h
-        | ok value =>
-          rw [decodeResponse_parsed response body value status utf8 parsed] at h
-          obtain ⟨members, object, rest⟩ := (decodeValue_spec value result).mp h
-          exact ⟨body, value, members, rfl, parsed, object, rest⟩
-    · rw [decodeResponse_http response status] at h
-      cases h
-  · rintro ⟨status, body, value, members, utf8, parsed, object, rest⟩
-    rw [decodeResponse_parsed response body value status utf8 parsed]
-    exact (decodeValue_spec value result).mpr ⟨members, object, rest⟩
-
 /-! `Lean.Json.parse` does not reduce in the kernel, so the witnesses start from the value it
 returns. -/
 
@@ -185,10 +117,6 @@ example : decodeValue (Json.mkObj [("error", .null)]) = .error .missingResult :=
       cases this)
 example : decodeValue (.arr #[.str "cHNidP8="]) = .error .malformed :=
   decodeValue_malformed _ (by simp)
-example : decodeResponse ⟨404, #[], (reply .null).compress.toUTF8⟩ = .error (.http 404) :=
-  decodeResponse_http _ (by decide)
-example : decodeResponse ⟨200, #[], ⟨#[0xff]⟩⟩ = .error .malformed :=
-  decodeResponse_malformed _ (by decide) (fun _ _ utf8 => nomatch utf8)
 
 /-! ## Amounts -/
 

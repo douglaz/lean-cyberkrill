@@ -8,7 +8,9 @@ import Cyberkrill.Frozenkrill
 
 /-! `onchain-list-utxos --wallet-file` takes its descriptors from a frozenkrill export. These
 theorems are about the functions `Frozenkrill.parse` runs on the export's text and on the value
-`Lean.Json` read from it. -/
+`Lean.Json` read from it. They stop at the total `parseValue`: `parse` itself calls
+`Lean.Json.parse`, which delegates to a `partial` parser (`Lean.Json.Parser.anyCore`), and no
+theorem here names it. -/
 namespace Cyberkrill.Frozenkrill
 open Lean JsonText
 
@@ -108,10 +110,6 @@ theorem singlesig_spec (value : String) (single : Bool) :
             rw [hn] at hb
             simp only [Option.some.injEq] at ha hb
             omega
-
-/-- What follows a value is shorter than the text it started at, so scanning ends. -/
-theorem parseSyntax_consumes {cs : List Char} {value : Syntax} {rest : Rest (skip cs).length}
-    (_ : parseSyntax cs = some (value, rest)) : rest.1.length < (skip cs).length := rest.2
 
 /-- A struct passes only as an object whose key escapes are valid, in which no known field is
 written twice and no known field holds a string with a lone surrogate. -/
@@ -274,17 +272,11 @@ theorem parseValue_ok (text : String) (j : Json) (w : Wallet) (h : parseValue te
     · simp at h
 
 /-- An export whose `wallet` field is not `frozenkrill` is refused, whatever else it holds. -/
-theorem parse_rejects_wrong_wallet (text : String) (j : Json)
-    (read : Json.parse (String.ofList (schemaNumbers text.toList)) = .ok j)
-    (wrong : string j "wallet" ≠ .ok "frozenkrill") : ∃ e, parse text = .error e := by
-  cases result : parse text with
+theorem parseValue_rejects_wrong_wallet (text : String) (j : Json)
+    (wrong : string j "wallet" ≠ .ok "frozenkrill") : ∃ e, parseValue text j = .error e := by
+  cases result : parseValue text j with
   | error e => exact ⟨e, rfl⟩
-  | ok w =>
-    unfold parse at result
-    simp only [bind, Except.bind, read] at result
-    split at result
-    · cases result
-    · exact absurd (parseValue_ok text j w result).1 wrong
+  | ok w => exact absurd (parseValue_ok text j w result).1 wrong
 
 /-! ## Witnesses, checked by the kernel
 

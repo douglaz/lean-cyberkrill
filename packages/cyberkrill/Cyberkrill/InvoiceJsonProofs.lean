@@ -11,10 +11,6 @@ and the two readers that turn Serde's struct and enum forms into fields. -/
 namespace Cyberkrill.InvoiceJson
 open Lean JsonText
 
-/-- What follows a value is shorter than the text it started at, so scanning ends. -/
-theorem parseSyntax_consumes {cs : List Char} {value : Syntax} {rest : Rest (skip cs).length}
-    (_ : parseSyntax cs = some (value, rest)) : rest.1.length < (skip cs).length := rest.2
-
 /-- An unsigned integer is written with digits only: no sign, fraction or exponent. -/
 theorem digits_spec (literal : List Char) :
     digits literal = true ↔ literal ≠ [] ∧ ∀ c ∈ literal, '0' ≤ c ∧ c ≤ '9' := by

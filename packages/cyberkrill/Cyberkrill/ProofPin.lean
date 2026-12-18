@@ -114,10 +114,6 @@ example : type_of% @singlesig_spec = (∀ (value : String) (single : Bool),
         firstMultisig value.toLower.toList = some (m, n) ∧ m.toNat? = some a ∧
         n.toNat? = some b ∧ 0 < a ∧ a ≤ b ∧ b ≤ 15)) := rfl
 
-example : type_of% @parseSyntax_consumes = (∀ {cs : List Char} {value : Syntax}
-    {rest : Rest (skip cs).length}, parseSyntax cs = some (value, rest) →
-      rest.1.length < (skip cs).length) := rfl
-
 example : type_of% @checkObject_spec = (∀ (value : Syntax) (known : List String)
     (fields : List (String × Syntax)), checkObject value known = .ok fields ↔
       value = .object fields true ∧
@@ -132,9 +128,19 @@ example : type_of% @checkSyntax_spec = (∀ (text : String) (single : Bool),
         key = "receiving_addresses" ∨ key = "change_addresses" →
         ∀ item ∈ values, addressSyntax item = true) := rfl
 
-example : type_of% @parse_rejects_wrong_wallet = (∀ (text : String) (j : Json),
-    Json.parse (String.ofList (schemaNumbers text.toList)) = .ok j →
-    string j "wallet" ≠ .ok "frozenkrill" → ∃ e, parse text = .error e) := rfl
+example : type_of% @parseValue_ok = (∀ (text : String) (j : Json) (w : Wallet),
+    parseValue text j = .ok w →
+      string j "wallet" = .ok "frozenkrill" ∧ ∃ sigtype single,
+        string j "sigtype" = .ok sigtype ∧ singlesig sigtype = .ok single ∧
+        checkSyntax text single = .ok () ∧
+        (∃ version n, required j "version" = .ok version ∧ u32 version = .ok n) ∧
+        string j (if single then "singlesig_receiving_output_descriptor"
+          else "receiving_output_descriptor") = .ok w.receiving ∧
+        string j (if single then "singlesig_change_output_descriptor"
+          else "change_output_descriptor") = .ok w.change) := rfl
+
+example : type_of% @parseValue_rejects_wrong_wallet = (∀ (text : String) (j : Json),
+    string j "wallet" ≠ .ok "frozenkrill" → ∃ e, parseValue text j = .error e) := rfl
 
 end Frozenkrill
 
@@ -145,10 +151,6 @@ open Lean JsonText
 
 example : invoiceNumbers =
     ["amount_msats", "timestamp_millis", "expiry_seconds", "min_final_cltv_expiry"] := rfl
-
-example : type_of% @parseSyntax_consumes = (∀ {cs : List Char} {value : Syntax}
-    {rest : Rest (skip cs).length}, parseSyntax cs = some (value, rest) →
-      rest.1.length < (skip cs).length) := rfl
 
 example : type_of% @digits_spec = (∀ literal : List Char,
     digits literal = true ↔ literal ≠ [] ∧ ∀ c ∈ literal, '0' ≤ c ∧ c ≤ '9') := rfl
@@ -200,27 +202,10 @@ end InvoiceJson
 namespace CoreRpc
 open Lean
 
-example : type_of% @decodeResponse_spec = (∀ (response : HttpCurl.Response) (result : Json),
-    decodeResponse response = .ok result ↔
-      (200 ≤ response.status ∧ response.status < 300) ∧ ∃ body value members,
-        String.fromUTF8? response.body = some body ∧ Json.parse body = .ok value ∧
-        value = .obj members ∧
-        (∀ error, value.getObjVal? "error" = .ok error → error = .null) ∧
-        value.getObjVal? "result" = .ok result) := rfl
-
-example : type_of% @decodeResponse_http = (∀ response : HttpCurl.Response,
-    ¬(200 ≤ response.status ∧ response.status < 300) →
-      decodeResponse response = .error (.http response.status)) := rfl
-
-example : type_of% @decodeResponse_malformed = (∀ response : HttpCurl.Response,
-    200 ≤ response.status ∧ response.status < 300 →
-    (∀ body value, String.fromUTF8? response.body = some body → Json.parse body ≠ .ok value) →
-      decodeResponse response = .error .malformed) := rfl
-
-example : type_of% @decodeResponse_parsed = (∀ (response : HttpCurl.Response) (body : String)
-    (value : Json), 200 ≤ response.status ∧ response.status < 300 →
-    String.fromUTF8? response.body = some body → Json.parse body = .ok value →
-      decodeResponse response = decodeValue value) := rfl
+example : type_of% @decodeValue_spec = (∀ value result : Json,
+    decodeValue value = .ok result ↔ ∃ members, value = .obj members ∧
+      (∀ error, value.getObjVal? "error" = .ok error → error = .null) ∧
+      value.getObjVal? "result" = .ok result) := rfl
 
 example : type_of% @decodeValue_malformed = (∀ value : Json,
     (∀ members, value ≠ .obj members) → decodeValue value = .error .malformed) := rfl
