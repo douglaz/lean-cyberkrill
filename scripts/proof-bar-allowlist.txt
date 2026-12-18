@@ -2,15 +2,6 @@
 packages/bitcoin/Bitcoin/Base58.lean	@[csimp] private theorem digits_eq_digitsTR : @digits = @digitsTR := by
 packages/bitcoin/Bitcoin/Base58.lean	@[csimp] private theorem readChars_eq_readCharsTR : readChars = readCharsTR := by
 packages/bitcoin/Bitcoin/Base58.lean	@[csimp] private theorem value_eq_valueTR : @value = @valueTR := by
-packages/cyberkrill/Cyberkrill/CoreRpc.lean	private partial def positionMembers (key : String) (special : Parser Bool) (found : Bool) : Parser Bool := do
-packages/cyberkrill/Cyberkrill/CoreRpc.lean	private partial def wireJson : Json → Json
-packages/cyberkrill/Cyberkrill/Frozenkrill.lean	private partial def parseSyntax (cs : List Char) : Except String (Syntax × List Char) := do
-packages/cyberkrill/Cyberkrill/Frozenkrill.lean	private partial def schemaNumbers (cs : List Char) (quoted escaped : Bool := false) : List Char :=
-packages/cyberkrill/Cyberkrill/Frozenkrill.lean	private partial def stringToken (cs : List Char) (acc : List Char := ['"']) :
-packages/cyberkrill/Cyberkrill/InvoiceJson.lean	private partial def checkEnumSyntax : Syntax → Except Error Unit
-packages/cyberkrill/Cyberkrill/InvoiceJson.lean	private partial def checkStrings (value : Syntax) : Except Error Unit := do
-packages/cyberkrill/Cyberkrill/InvoiceJson.lean	private partial def parseSyntax (cs : List Char) : Except Error (Syntax × List Char) := do
-packages/cyberkrill/Cyberkrill/InvoiceJson.lean	private partial def stringToken (cs : List Char) (acc : List Char := ['"']) :
 packages/cyberkrill/Cyberkrill/PrivateOutput.lean	@[extern "lck_write_private_file"]
 packages/http-curl/HttpCurl.lean	@[extern "lck_curl_error_message"]
 packages/http-curl/HttpCurl.lean	@[extern "lck_curl_request"]
