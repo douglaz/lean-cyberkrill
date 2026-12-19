@@ -12,7 +12,7 @@ library comes from the build environment.
   (ureq 3.6.0, rustls 0.23.49, ring 0.17.14 and the crates they use; no OpenSSL, no compiled-in CA
   roots). Every network, TLS, CA-file, deadline and size decision is made here. The CA bundle read
   and the name lookup count against the connect limit and run on at most eight helper threads at
-  once; a request that finds them all held by stalled calls fails at once. The library also
+  once; a request waits for a free slot within its connect and total limits. The library also
   holds the private-file writer the `cyberkrill` app calls (`rust/src/private_file.rs`), because an
   executable links one Rust static library at most.
 - `lean_ffi.c`: the shim between Lean objects and the Rust functions. It converts strings and byte

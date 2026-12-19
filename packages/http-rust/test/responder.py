@@ -75,6 +75,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # A value byte that is not UTF-8 is still a valid field value.
             "/trailers-raw": b"X-After: caf\xe9\r\n",
             "/trailers-malformed": b"X-Bad Name: value\r\n",
+            "/trailers-after-lf": b"\nX-Bad Name: v\r\n",
             "/trailers-many": b"".join(b"X-T%d: v\r\n" % i for i in range(100)),
             # Exact 16 KiB cutoff (7 + N + 2 wire bytes, plus 2 for the final CRLF):
             # 16,383 bytes accepted, 16,384 bytes refused, and one past the native side's cap.
@@ -84,6 +85,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         }
         if self.path in trailers:
             return self.raw(chunked + trailers[self.path] + b"\r\n")
+        if self.path == "/trailers-size-with-lf":
+            return self.raw(chunked[:-2] + b"\n\r\nX-Bad Name: v\r\n\r\n")
         if self.path == "/head-then-stall":
             # The final head and two of ten body bytes at once, then nothing until the deadline.
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nab")

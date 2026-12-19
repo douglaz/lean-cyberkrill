@@ -14,7 +14,8 @@
 #        table or (dynamic mode) the dynamic one: libcurl (curl_, Curl_), OpenSSL (SSL_,
 #        OPENSSL_, EVP_, CRYPTO_), libidn2 (idn2_), libunistring (unistring_, u8_normalize,
 #        u32_normalize), libnghttp2 (nghttp2_), libnghttp3 (nghttp3_), libngtcp2 (ngtcp2_),
-#        libssh2 (libssh2_), libpsl (psl_), libzstd (ZSTD_) and libbrotli (BrotliDecoder);
+#        libssh2 (libssh2_), libpsl (psl_), libzstd (ZSTD_), libbrotli (Brotli) and zlib
+#        (zlibVersion, inflateInit2_, deflateInit2_);
 #   (n3) no libcurl or OpenSSL version string is present.
 # The dynamic mode also checks that:
 #   (d1) ldd resolves every library, and the closure holds none of libcurl, libssl, libcrypto,
@@ -50,11 +51,11 @@ for entry in lck_rs_http_perform lck_rs_http_response_free lck_rs_http_version \
     [[ $found == 1 ]] || fail "(n1) $entry is defined $found times, not once"
 done
 
-denied_symbols='^(curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|idn2_|unistring_|u8_normalize|u16_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|Brotli)'
+denied_symbols='^(curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|idn2_|unistring_|u8_normalize|u16_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|Brotli|zlibVersion|inflateInit2_|deflateInit2_)'
 forbidden=$(awk -v re="$denied_symbols" '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ re {print}' <<<"$symbols")
 if [[ $static == 0 ]]; then
     dynamic=$(nm -D --defined-only -- "$exe" 2>&1) || usage_error "nm -D failed for $exe: $dynamic"
-    forbidden+=$(awk -v re="$denied_symbols" '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ re {print}' <<<"$dynamic")
+    forbidden+=$'\n'$(awk -v re="$denied_symbols" '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ re {print}' <<<"$dynamic")
 fi
 count=$(awk 'NF {n++} END {print n+0}' <<<"$forbidden")
 printf 'defined libcurl, OpenSSL or former libcurl dependency symbols: %s\n' "$count"
@@ -93,7 +94,7 @@ else
     [[ $closure != *"not found"* ]] || usage_error "unresolved dependency for $exe: $closure"
     printf 'NEEDED: %s\n' "$(readelf -dW -- "$exe" | awk '/\(NEEDED\)/ {print $NF}' | tr -d '[]' | tr '\n' ' ')"
     printf 'ldd closure:\n%s\n' "$closure"
-    denied=$(awk '{print $1}' <<<"$closure" | grep -E '^lib(curl|ssl|crypto|idn2|unistring|nghttp2|nghttp3|ngtcp2[a-z_]*|ssh2|psl|zstd|brotli[a-z]*|z)\.so' || true)
+    denied=$(awk '{sub(".*/", "", $1); print $1}' <<<"$closure" | grep -E '^lib(curl|ssl|crypto|idn2|unistring|nghttp2|nghttp3|ngtcp2[a-z_]*|ssh2|psl|zstd|brotli[a-z]*|z)\.so' || true)
     if [[ -n $denied ]]; then
         fail "(d1) the closure holds C HTTP or TLS libraries: $(tr '\n' ' ' <<<"$denied")"
     else
