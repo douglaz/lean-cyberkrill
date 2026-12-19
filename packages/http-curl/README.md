@@ -28,9 +28,9 @@ All in `HttpCurl`:
 
 | Name | What it does |
 |---|---|
-| `request : Request → IO (Except Error Response)` | One request; the status, headers and body of the final response |
-| `requestDetailed` | The same, also keeping raw header bytes and a failed body read apart from transport errors |
-| `requestFinalHeaders` | The same, with headers taken from the final response head only |
+| `request : Request → IO (Except Error Response)` | The final status and body, with header lines from interim and final response heads and any trailers |
+| `requestDetailed` | The final status and fields from the final response head, with field values also available as bytes and body read failures reported separately |
+| `requestFinalHeaders` | The final status and body, with fields from the final response head only |
 | `parseFinalHeaders` | The fields of the final response head in libcurl's header text |
 | `version` | The linked libcurl and TLS versions |
 

@@ -117,6 +117,11 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
       check "F1 legacy request still lists every header line"
         (legacy.headers.filter (·.1 == "x-stage") == #[("x-stage", "interim"), ("x-stage", "final")] &&
           legacy.headers.contains ("link", "</interim>; rel=preload"))
+      let .ok detailed ← requestDetailed { base with url }
+        | throw <| IO.userError "assertion failed: F1 detailed request"
+      check "F1 detailed request uses the final head"
+        (detailed.status == r.status && detailed.headers == r.headers &&
+          detailed.headerBytes == some (r.headers.map fun (name, value) => (name, value.toUTF8)))
       -- An interim Location is never the one a caller reads, whether libcurl refuses the
       -- exchange or hands it over.
       let hinted ← requestFinalHeaders { base with url := http ++ "/early-hints-location" }
@@ -170,30 +175,21 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
   | _ => throw <| IO.userError s!"unknown case: {name}"
 
 /-- The endpoint launcher cleans up after itself, so a failed case leaves nothing running. -/
-private def runEndpointCase (name : String) : IO Unit := do
-  match name with
-  | "E1" =>
-    let dirRef ← IO.mkRef (none : Option System.FilePath)
-    try
-      HttpCurlTestSupport.withEndpoint true fun endpoint => do
-        dirRef.set (some endpoint.tempDir)
-        throw <| IO.userError "callback failure"
-    catch _ => pure ()
-    let some dir ← dirRef.get | throw <| IO.userError "E1 callback not reached"
-    check "E1 exception cleanup" (!(← dir.pathExists))
-  | "E2" => HttpCurlTestSupport.withEndpoint true fun endpoint => do
-    let result ← IO.Process.output {
-      cmd := "python3", args := #["-I", "../http-curl/test/check-tls-eof.py",
-        endpoint.tempDir.toString] }
-    IO.print result.stdout
-    IO.eprint result.stderr
-    check "E2 TLS stdin EOF deadline" (result.exitCode == 0)
-  | _ => throw <| IO.userError s!"unknown endpoint case: {name}"
+private def testEndpointCleanup : IO Unit := do
+  let dirRef ← IO.mkRef (none : Option System.FilePath)
+  try
+    HttpCurlTestSupport.withEndpoint true fun endpoint => do
+      dirRef.set (some endpoint.tempDir)
+      throw <| IO.userError "callback failure"
+  catch _ => pure ()
+  let some dir ← dirRef.get | throw <| IO.userError "E1 callback not reached"
+  check "E1 exception cleanup" (!(← dir.pathExists))
 
 private def runTests (only : Option String) : IO Unit := do
     HttpCurlTestSupport.withEndpoint false fun http => do
       HttpCurlTestSupport.withEndpoint true fun tls => do
         let cert := tls.caCert
+        let app := (← IO.appPath).toString
         let mut count := 0
         for name in caseNames do
           if only.isSome && only != some name then continue
@@ -203,10 +199,14 @@ private def runTests (only : Option String) : IO Unit := do
             else if name == "C8" || name == "C9" then some (cert.toString ++ ".missing")
             else none
           let nix := if name == "C3" then some cert.toString else none
-          let args := if name.startsWith "E" then #["--endpoint-case", name] else
-            #["--case", name, http.url, tls.url, s!"http://127.0.0.1:{http.closedPort}/", cert.toString]
+          let args := match name with
+            | "E1" => #[app, "--endpoint-cleanup"]
+            -- The helper starts its own responder. Reuse the suite's certificate and key.
+            | "E2" => #["python3", "-I", "../http-curl/test/check-tls-eof.py", tls.tempDir.toString]
+            | _ => #[app, "--case", name, http.url, tls.url,
+                s!"http://127.0.0.1:{http.closedPort}/", cert.toString]
           let result ← IO.Process.output {
-            cmd := "timeout", args := #["--kill-after=1s", "2s", (← IO.appPath).toString] ++ args
+            cmd := "timeout", args := #["--kill-after=1s", "2s"] ++ args
             env := #[("SSL_CERT_FILE", ssl), ("NIX_SSL_CERT_FILE", nix)] }
           IO.print result.stdout
           IO.eprint result.stderr
@@ -219,7 +219,7 @@ private def runTests (only : Option String) : IO Unit := do
 
 def main (args : List String) : IO Unit := do
   match args with
-  | ["--endpoint-case", name] => runEndpointCase name
+  | ["--endpoint-cleanup"] => testEndpointCleanup
   | ["--case", name, http, tls, closed, ca] => runCase name http tls closed ca
   | ["--only", name] => runTests (some name)
   | [] => runTests none
