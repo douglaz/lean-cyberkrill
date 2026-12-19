@@ -198,10 +198,11 @@
         '';
 
       # The Live suite reaches public services, so no check runs it: `nix run .#live-suite`. Its
-      # DCA report reads a throwaway regtest node, hence bitcoind.
+      # DCA report reads a throwaway regtest node, hence bitcoind. It tests the flake's binary
+      # unless CYBERKRILL_BIN names another one, such as the static release's.
       liveSuite = pkgs.writeShellScriptBin "cyberkrill-live-suite" ''
         export PATH=${recordingPkgs.bitcoind}/bin:${pkgs.coreutils}/bin:$PATH
-        export CYBERKRILL_BIN=${cyberkrill}/bin/cyberkrill
+        export CYBERKRILL_BIN=''${CYBERKRILL_BIN:-${cyberkrill}/bin/cyberkrill}
         export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
         exec ${cyberkrill.suites}/bin/cyberkrill-live-suite "$@"
       '';
