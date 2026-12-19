@@ -1,0 +1,20 @@
+# Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
+# Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
+#
+# The native half of the secp256k1 package: key parsing, DER parsing, ECDSA verification, recovery
+# and signing over RustCrypto's pure-Rust, constant-time k256. `packages/secp256k1/link_shim.c`
+# converts Lean objects to the plain C types these functions take. A library crate: the static
+# libraries in ../lck-secp and ../lck-native package it (see ../Cargo.toml).
+[package]
+name = "lck-secp-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "lck_secp_core"
+path = "src/lib.rs"
+
+[dependencies]
+k256 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdsa"] }

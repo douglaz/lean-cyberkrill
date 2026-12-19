@@ -2,20 +2,19 @@
 # Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 #
 # The native half of http-rust: HTTP(S) over ureq and rustls with the ring provider, and the
-# app's private-file writer, as one static library. `../lean_ffi.c` converts Lean objects to the
-# plain C types these functions take. Every executable links at most one Rust static library, so
-# both live here.
+# app's private-file writer. `packages/http-rust/lean_ffi.c` converts Lean objects to the plain C
+# types these functions take. A library crate: the static libraries in ../lck-http and
+# ../lck-native package it (see ../Cargo.toml).
 [package]
-name = "lck-http"
+name = "lck-http-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false
 
 [lib]
-name = "lck_http"
+name = "lck_http_core"
 path = "src/lib.rs"
-crate-type = ["staticlib"]
 
 [dependencies]
 # Exact: the connector and resolver hooks used here are ureq's `unversioned` API.
@@ -24,8 +23,3 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
 base64 = "0.23"
 libc = "0.2"
-
-[profile.release]
-codegen-units = 1
-lto = true
-panic = "unwind"

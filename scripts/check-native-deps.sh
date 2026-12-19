@@ -2,25 +2,34 @@
 # Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 # Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 #
-# What native code an executable carries. HTTP and TLS are Rust (packages/http-rust/rust: ureq,
-# rustls, ring); no C HTTP or TLS library may be linked, statically or dynamically.
+# What native code an executable carries. The curve operations, HTTP and TLS are Rust (rust/: k256;
+# ureq, rustls, ring), linked as one Rust static library; no C secp256k1, HTTP or TLS library may
+# be linked, statically or dynamically.
 #
 #   check-native-deps.sh <executable>           a dynamically linked build (nix build, lake build)
 #   check-native-deps.sh --static <executable>  the static musl release (nix build .#cyberkrill-static)
 #
+# `--package secp256k1` or `--package http-rust` (after --static, if both) checks a test executable
+# of that package alone, which links only its own Rust static library.
+#
 # Both modes check that:
-#   (n1) the Rust entry points and their Lean shim are defined exactly once;
-#   (n2) no symbol of libcurl, OpenSSL or a former libcurl dependency is defined, in the symbol
-#        table or (dynamic mode) the dynamic one: libcurl (curl_, Curl_), OpenSSL (SSL_,
-#        OPENSSL_, EVP_, CRYPTO_), libidn2 (idn2_), libunistring (unistring_, u8_normalize,
-#        u32_normalize), libnghttp2 (nghttp2_), libnghttp3 (nghttp3_), libngtcp2 (ngtcp2_),
-#        libssh2 (libssh2_), libpsl (psl_), libzstd (ZSTD_), libbrotli (Brotli) and zlib
-#        (zlibVersion, inflateInit2_, deflateInit2_);
+#   (n1) Rust's standard library is linked once (`rust_eh_personality` is defined exactly once),
+#        and each Rust entry point and Lean shim function is defined exactly once: those of
+#        secp256k1 (lck_rs_secp_*, lck_secp_*) and of http-rust (lck_rs_http_*,
+#        lck_rs_private_file_write, lck_http_*, lck_write_private_file). With --package, the
+#        other package's are defined nowhere;
+#   (n2) no symbol of libsecp256k1, libcurl, OpenSSL or a former libcurl dependency is defined, in
+#        the symbol table or (dynamic mode) the dynamic one: libsecp256k1 (secp256k1_, and the
+#        rustsecp256k1_ prefix of its copy in the Rust secp256k1-sys crate), libcurl (curl_,
+#        Curl_), OpenSSL (SSL_, OPENSSL_, EVP_, CRYPTO_), libidn2 (idn2_), libunistring
+#        (unistring_, u8_normalize, u32_normalize), libnghttp2 (nghttp2_), libnghttp3 (nghttp3_),
+#        libngtcp2 (ngtcp2_), libssh2 (libssh2_), libpsl (psl_), libzstd (ZSTD_), libbrotli
+#        (Brotli) and zlib (zlibVersion, inflateInit2_, deflateInit2_);
 #   (n3) no libcurl or OpenSSL version string is present.
 # The dynamic mode also checks that:
-#   (d1) ldd resolves every library, and the closure holds none of libcurl, libssl, libcrypto,
-#        libidn2, libunistring, libnghttp2, libnghttp3, libngtcp2, libssh2, libpsl, libzstd,
-#        libbrotli* or libz.
+#   (d1) ldd resolves every library, and the closure holds none of libsecp256k1, libcurl, libssl,
+#        libcrypto, libidn2, libunistring, libnghttp2, libnghttp3, libngtcp2, libssh2, libpsl,
+#        libzstd, libbrotli* or libz.
 # The static mode also checks that:
 #   (s1) `file` reports a statically linked executable, with no INTERP and no DYNAMIC header,
 #        and ldd refuses it.
@@ -29,9 +38,15 @@ set -euo pipefail
 export LC_ALL=C
 
 usage_error() { echo "usage error: $*" >&2; exit 2; }
-usage="check-native-deps.sh [--static] <executable>"
+usage="check-native-deps.sh [--static] [--package secp256k1|http-rust] <executable>"
 static=0
+package=app
 if [[ ${1:-} == --static ]]; then static=1; shift; fi
+if [[ ${1:-} == --package ]]; then
+    [[ ${2:-} == secp256k1 || ${2:-} == http-rust ]] || usage_error "$usage"
+    package=$2
+    shift 2
+fi
 [[ $# == 1 ]] || usage_error "$usage"
 exe=$1
 [[ -f $exe ]] || usage_error "missing file: $exe"
@@ -41,26 +56,42 @@ done
 readelf -h "$exe" >/dev/null 2>&1 || usage_error "not an ELF file: $exe"
 failed=0
 fail() { printf '%s\n' "$*" >&2; failed=1; }
-printf 'native dependency audit (%s): %s\n' "$([[ $static == 1 ]] && echo static || echo dynamic)" "$exe"
+printf 'native dependency audit (%s, %s): %s\n' "$([[ $static == 1 ]] && echo static || echo dynamic)" "$package" "$exe"
 
 symbols=$(nm --defined-only -- "$exe" 2>&1) || usage_error "nm failed for $exe: $symbols"
-for entry in lck_rs_http_perform lck_rs_http_response_free lck_rs_http_version \
-        lck_rs_private_file_write lck_http_request lck_http_version lck_write_private_file; do
-    found=$(awk -v name="$entry" '$NF == name && $(NF-1) ~ /^[Tt]$/ {n++} END {print n+0}' <<<"$symbols")
+secp_entries=(lck_rs_secp_context_round_trip lck_rs_secp_pubkey_parse lck_rs_secp_xonly_pubkey_parse
+    lck_rs_secp_der_signature_parse lck_rs_secp_compress_pubkey lck_rs_secp_verify lck_rs_secp_recover
+    lck_rs_secp_sign lck_secp_context_round_trip lck_secp_pubkey_parse lck_secp_xonly_pubkey_parse
+    lck_secp_der_signature_parse lck_secp_compress_pubkey lck_secp_verify lck_secp_recover lck_secp_sign)
+http_entries=(lck_rs_http_perform lck_rs_http_response_free lck_rs_http_version
+    lck_rs_private_file_write lck_http_request lck_http_version lck_write_private_file)
+case $package in
+    app) once=(rust_eh_personality "${secp_entries[@]}" "${http_entries[@]}"); none=() ;;
+    secp256k1) once=(rust_eh_personality "${secp_entries[@]}"); none=("${http_entries[@]}") ;;
+    http-rust) once=(rust_eh_personality "${http_entries[@]}"); none=("${secp_entries[@]}") ;;
+esac
+definitions() { awk -v name="$1" '$NF == name && $(NF-1) ~ /^[Tt]$/ {n++} END {print n+0}' <<<"$symbols"; }
+for entry in "${once[@]}"; do
+    found=$(definitions "$entry")
     printf 'definitions of %s: %s\n' "$entry" "$found"
     [[ $found == 1 ]] || fail "(n1) $entry is defined $found times, not once"
 done
+for entry in "${none[@]}"; do
+    found=$(definitions "$entry")
+    printf 'definitions of %s: %s\n' "$entry" "$found"
+    [[ $found == 0 ]] || fail "(n1) $entry belongs to the other package but is defined $found times"
+done
 
-denied_symbols='^(curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|idn2_|unistring_|u8_normalize|u16_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|Brotli|zlibVersion|inflateInit2_|deflateInit2_)'
+denied_symbols='^(secp256k1_|rustsecp256k1_|curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|idn2_|unistring_|u8_normalize|u16_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|Brotli|zlibVersion|inflateInit2_|deflateInit2_)'
 forbidden=$(awk -v re="$denied_symbols" '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ re {print}' <<<"$symbols")
 if [[ $static == 0 ]]; then
     dynamic=$(nm -D --defined-only -- "$exe" 2>&1) || usage_error "nm -D failed for $exe: $dynamic"
     forbidden+=$'\n'$(awk -v re="$denied_symbols" '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ re {print}' <<<"$dynamic")
 fi
 count=$(awk 'NF {n++} END {print n+0}' <<<"$forbidden")
-printf 'defined libcurl, OpenSSL or former libcurl dependency symbols: %s\n' "$count"
+printf 'defined libsecp256k1, libcurl, OpenSSL or former libcurl dependency symbols: %s\n' "$count"
 if [[ $count != 0 ]]; then
-    fail "(n2) libcurl, OpenSSL or former libcurl dependency symbols are defined:"
+    fail "(n2) libsecp256k1, libcurl, OpenSSL or former libcurl dependency symbols are defined:"
     awk 'NR <= 8' <<<"$forbidden" >&2
 fi
 
@@ -94,11 +125,11 @@ else
     [[ $closure != *"not found"* ]] || usage_error "unresolved dependency for $exe: $closure"
     printf 'NEEDED: %s\n' "$(readelf -dW -- "$exe" | awk '/\(NEEDED\)/ {print $NF}' | tr -d '[]' | tr '\n' ' ')"
     printf 'ldd closure:\n%s\n' "$closure"
-    denied=$(awk '{sub(".*/", "", $1); print $1}' <<<"$closure" | grep -E '^lib(curl|ssl|crypto|idn2|unistring|nghttp2|nghttp3|ngtcp2[a-z_]*|ssh2|psl|zstd|brotli[a-z]*|z)\.so' || true)
+    denied=$(awk '{sub(".*/", "", $1); print $1}' <<<"$closure" | grep -E '^lib(secp256k1|curl|ssl|crypto|idn2|unistring|nghttp2|nghttp3|ngtcp2[a-z_]*|ssh2|psl|zstd|brotli[a-z]*|z)\.so' || true)
     if [[ -n $denied ]]; then
-        fail "(d1) the closure holds C HTTP or TLS libraries: $(tr '\n' ' ' <<<"$denied")"
+        fail "(d1) the closure holds C secp256k1, HTTP or TLS libraries: $(tr '\n' ' ' <<<"$denied")"
     else
-        echo 'C HTTP or TLS libraries in the closure: none'
+        echo 'C secp256k1, HTTP or TLS libraries in the closure: none'
     fi
 fi
 

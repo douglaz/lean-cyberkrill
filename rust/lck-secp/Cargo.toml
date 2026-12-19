@@ -1,0 +1,18 @@
+# Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
+# Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
+#
+# liblck_secp.a. The secp256k1 package alone links this archive: its curve operations and nothing else.
+[package]
+name = "lck-secp"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "lck_secp"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+lck-secp-core = { path = "../secp" }

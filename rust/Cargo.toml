@@ -1,0 +1,24 @@
+# Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
+# Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
+#
+# The repository's Rust code, as one workspace with one Cargo.lock. An executable can link at most
+# one Rust static library: two would each carry Rust's standard library and collide on its
+# symbols (`rust_eh_personality` and the rest). So the code lives in two ordinary library crates,
+# and three static libraries package them, one per kind of executable:
+#
+#   secp/        lck-secp-core: the secp256k1 curve operations over k256
+#   http/        lck-http-core: HTTP(S) over ureq and rustls, and the app's private-file writer
+#   lck-secp/    liblck_secp.a    = lck-secp-core               (the secp256k1 package alone)
+#   lck-http/    liblck_http.a    = lck-http-core               (the http-rust package alone)
+#   lck-native/  liblck_native.a  = lck-secp-core + lck-http-core (any build with both, the app)
+#
+# The secp256k1 and http-rust lakefiles pick liblck_native.a whenever the Lake workspace holds both
+# packages, so no executable ever links two of these archives.
+[workspace]
+resolver = "2"
+members = ["secp", "http", "lck-secp", "lck-http", "lck-native"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "unwind"

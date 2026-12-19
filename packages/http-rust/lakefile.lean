@@ -20,15 +20,18 @@ target ffiShim (pkg) : FilePath := do
   buildO (pkg.buildDir / "c" / "lean_ffi.o") src
     #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-Wall", "-Wextra", "-Werror"] (← getLeanCc)
 
-/-- `liblck_http.a`, the static library `rust/` builds, from `HTTP_RUST_LIB_DIR`. Its hash is
-part of the trace, so a rebuilt library relinks every executable. -/
+/-- The Rust static library, from `LCK_NATIVE_LIB_DIR`: `liblck_http.a`, or `liblck_native.a`
+when the Lake workspace also holds secp256k1. An executable links one Rust static library at most,
+so a build with both packages takes the archive that carries both (secp256k1's lakefile picks the
+same one). Its hash is part of the trace, so a rebuilt library relinks every executable. -/
 target rustLib : Dynlib := do
-  let some dir ← IO.getEnv "HTTP_RUST_LIB_DIR"
-    | error "HTTP_RUST_LIB_DIR is missing; build inside nix develop"
-  let path := FilePath.mk dir / "liblck_http.a"
+  let some dir ← IO.getEnv "LCK_NATIVE_LIB_DIR"
+    | error "LCK_NATIVE_LIB_DIR is missing; build inside nix develop"
+  let name := if (← findPackageByName? `secp256k1).isSome then "lck_native" else "lck_http"
+  let path := FilePath.mk dir / s!"lib{name}.a"
   unless ← path.pathExists do
     error s!"the Rust static library is missing: {path}"
-  return (← inputBinFile path).map fun path => { name := "lck_http", path }
+  return (← inputBinFile path).map fun path => { name, path }
 
 @[default_target]
 lean_lib HttpRust where
