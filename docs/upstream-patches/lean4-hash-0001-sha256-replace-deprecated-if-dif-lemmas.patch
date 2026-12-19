@@ -1,0 +1,102 @@
+Subject: Hash/Sha256: replace if_pos, dif_pos and dif_neg, deprecated in Lean 4.35
+Upstream: https://github.com/pure-algebra/lean4-hash @ ab7eda433f0390fde7aa240189761540c9744c79
+Licence: MIT, as the upstream files it changes.
+
+Lean 4.35 deprecates `if_pos`, `dif_pos` and `dif_neg`, and the deprecation warnings fail a
+build with `warningAsError`. Each rewrite uses the replacement lemma with the same hypothesis:
+`ite_eq_left`, `dite_eq_left` and `dite_eq_right`. No statement or proof step changes otherwise.
+
+diff --git a/Hash/Sha256/Digest.lean b/Hash/Sha256/Digest.lean
+index d65f562..c9847b4 100644
+--- a/Hash/Sha256/Digest.lean
++++ b/Hash/Sha256/Digest.lean
+@@ -71,7 +71,7 @@ theorem ofHexChars?_toHexChars {n : Nat} (d : Digest n) :
+     ofHexChars? n d.toHexChars = some d := by
+   rw [ofHexChars?, toHexChars, Hex.decodeChars?_encodeChars]
+   show (if h : d.bytes.size = n then some ⟨d.bytes, h⟩ else none) = some d
+-  rw [dif_pos d.size_eq]
++  rw [dite_eq_left d.size_eq]
+ 
+ instance instDecidableEq {n : Nat} : DecidableEq (Digest n) := fun a b =>
+   if h : a.bytes.data.toList = b.bytes.data.toList then
+diff --git a/Hash/Sha256/Fast.lean b/Hash/Sha256/Fast.lean
+index 6389672..45fc93d 100644
+--- a/Hash/Sha256/Fast.lean
++++ b/Hash/Sha256/Fast.lean
+@@ -170,8 +170,8 @@ theorem scheduleInit_abs (w : Vector Word 16) :
+   intro i hi
+   rw [Vector.getElem_map, scheduleInit, Spec.scheduleInit, Vec.getElem_ofFn, Vec.getElem_ofFn]
+   by_cases h16 : i < 16
+-  · rw [dif_pos h16, dif_pos h16, Vector.getElem_map]
+-  · rw [dif_neg h16, dif_neg h16]
++  · rw [dite_eq_left h16, dite_eq_left h16, Vector.getElem_map]
++  · rw [dite_eq_right h16, dite_eq_right h16]
+     rfl
+ 
+ theorem scheduleStep_abs (i : Nat) (hi : i < 48) (acc : Vector Word 64) :
+@@ -260,9 +260,9 @@ theorem byteAt_eq (bs : ByteArray) (i : Nat) : byteAt bs i = bs.data.toList.getD
+   have hsz : bs.size = bs.data.toList.length := (Array.length_toList).symm
+   rw [byteAt]
+   by_cases h : i < bs.size
+-  · rw [dif_pos h, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
++  · rw [dite_eq_left h, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
+     rfl
+-  · rw [dif_neg h, List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega)]
++  · rw [dite_eq_right h, List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega)]
+     rfl
+ 
+ /-- Big-endian word `i` of the 64-byte block at `off`; absent bytes read `0`. -/
+diff --git a/Hash/Sha256/Impl.lean b/Hash/Sha256/Impl.lean
+index 3a9bc86..2cf8ce9 100644
+--- a/Hash/Sha256/Impl.lean
++++ b/Hash/Sha256/Impl.lean
+@@ -82,11 +82,11 @@ termination_by P.length
+ decreasing_by simp only [List.length_drop]; omega
+ 
+ theorem blocks_nil_of_lt (P : List UInt8) (h : P.length < 64) : blocks P = [] := by
+-  rw [blocks, dif_pos h]
++  rw [blocks, dite_eq_left h]
+ 
+ theorem blocks_cons (P : List UInt8) (h : ¬ (P.length < 64)) :
+     blocks P = P.take 64 :: blocks (P.drop 64) := by
+-  rw [blocks, dif_neg h]
++  rw [blocks, dite_eq_right h]
+ 
+ /-- FIPS 180-4 §6.2 on an already-padded byte string. -/
+ def hash' (P : List UInt8) : St := ((blocks P).map wordsOfBlock).foldl compress Spec.H0
+diff --git a/Hash/Sha256/Spec.lean b/Hash/Sha256/Spec.lean
+index 19711ac..451ed47 100644
+--- a/Hash/Sha256/Spec.lean
++++ b/Hash/Sha256/Spec.lean
+@@ -153,7 +153,7 @@ theorem bitsOfNat_natOfBits (bits : List Bool) :
+       have h2 : bitsOfNat bs.length (2 ^ bs.length * (if b then 1 else 0) + natOfBits bs)
+           = bitsOfNat bs.length (natOfBits bs) := by
+         refine bitsOfNat_congr _ fun j hj => ?_
+-        rw [Nat.testBit_two_pow_mul_add _ hlt, if_pos hj]
++        rw [Nat.testBit_two_pow_mul_add _ hlt, ite_eq_left hj]
+       simp only [List.length_cons, bitsOfNat, hval, h1, h2, ih]
+ 
+ /-- Splitting a big-endian spelling: the top `a` bits are the spelling of the
+@@ -261,7 +261,7 @@ theorem bytesOfBits_append8 (b8 rest : List Bool) (h : b8.length = 8) :
+     bytesOfBits (b8 ++ rest) = byteOfBits b8 :: bytesOfBits rest := by
+   have hnot : ¬ ((b8 ++ rest).length < 8) := by
+     simp only [List.length_append, h]; omega
+-  rw [bytesOfBits, dif_neg hnot, List.take_left' h, List.drop_left' h]
++  rw [bytesOfBits, dite_eq_right hnot, List.take_left' h, List.drop_left' h]
+ 
+ /-! ## §4.1.2 — the SHA-224 and SHA-256 logical functions -/
+ 
+@@ -337,11 +337,11 @@ termination_by P.length
+ decreasing_by simp only [List.length_drop]; omega
+ 
+ theorem parse_nil_of_lt (P : List Bool) (h : P.length < 512) : parse P = [] := by
+-  rw [parse, dif_pos h]
++  rw [parse, dite_eq_left h]
+ 
+ theorem parse_cons (P : List Bool) (h : ¬ (P.length < 512)) :
+     parse P = blockOfBits (P.take 512) :: parse (P.drop 512) := by
+-  rw [parse, dif_neg h]
++  rw [parse, dite_eq_right h]
+ 
+ /-! ## §6.2.2 — the SHA-256 hash computation -/
+ 

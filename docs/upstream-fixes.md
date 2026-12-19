@@ -2,7 +2,8 @@
 
 These notes concern `pure-algebra/lean4-hash` at
 `ab7eda433f0390fde7aa240189761540c9744c79` (MIT). Paths and line numbers below
-refer to that revision. Sending patches remains Phase 10 work.
+refer to that revision. The fixes that belong upstream are ready as patches in
+[`upstream-patches/`](upstream-patches/README.md); sending them is the Phase 10b owner's decision.
 
 | File | Problem | Fix used in this port |
 |---|---|---|

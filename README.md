@@ -54,6 +54,8 @@ mode-`0600` file atomically.
 | `onchain-dca-report` | Report what a descriptor's coins cost on the days they were bought and what they are worth today |
 
 Hardware wallets, Electrum, Esplora and the MCP server of the Reference are not ported.
+[`docs/migrating-from-cyberkrill.md`](docs/migrating-from-cyberkrill.md) lists what a user or a script
+of the Reference will find different.
 
 The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
 directory that holds Core's `.cookie` file (for regtest, the `regtest` directory inside the data
@@ -333,7 +335,7 @@ neither script runs in a check.
   support, which the default build's libcurl has. No command uses it.
 
 The link takes members from these archives, all built by the pinned nixpkgs (musl, static) or,
-for Lean's, by `lean-musl`. The third-party notices derive from this list.
+for Lean's, by `lean-musl`. [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) derives from this list.
 
 | Archives | From |
 |---|---|
@@ -411,6 +413,16 @@ Someone who works with the Reference can work with the port: the same commands, 
 same JSON field names and values for valid input, and the same success or failure. Wording, layout, key
 order, behaviour on malformed input and the Reference's bugs are not part of it. The
 [differences](#differences-from-the-reference) are listed below.
+
+`scripts/equivalence-run.sh [<lean-binary> [<rust-binary>]]` runs both programs' offline commands
+(`version`, `convert-amount` without fiat, `ln-decode-invoice`, `ln-encode-invoice` with the BOLT #11
+example key, `ln-decode-lnurl`, `fm-decode-invite`, `fm-encode-invite`, `onchain-decode-psbt` and
+`generate-mnemonic`) on the published vectors in this repository and on inputs it writes out, inside
+a network namespace with only the loopback interface and a temporary `HOME`. It builds whichever
+binary it is not given: `.#default` and the Reference's own flake. It compares parsed JSON values
+and success or failure, labels each row `EQUAL` or `DOCUMENTED_DIFF` (naming the difference below)
+or `MISMATCH`, and exits 1 on any `MISMATCH`. For `generate-mnemonic` it prints only exit statuses
+and word counts. No check runs it, and nothing records its output.
 
 ### The proof bar
 
@@ -573,6 +585,7 @@ reason is one of these.
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
   that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason.
+- `version` prints the port's own version, `0.1.0`. The Reference at its pinned commit prints `0.2.0`.
 
 **Services**
 - Before listing a descriptor's coins, both ask Bitcoin Core to import the descriptor and carry on if
@@ -639,3 +652,78 @@ ignored.
 Dual-licensed under MIT or Apache-2.0, at your option: [`LICENSE-MIT`](LICENSE-MIT),
 [`LICENSE-APACHE`](LICENSE-APACHE). Code and vectors copied from other projects keep their own notice
 or provenance file beside them.
+
+### Licence metadata, re-checked for v1
+
+- GitHub detects the repository's licence as `Apache-2.0`, in both the REST `license.spdx_id` and
+  the GraphQL `licenseInfo.spdxId`, from the two root files
+  (`curl -fsS https://api.github.com/repos/douglaz/lean-cyberkrill`).
+- `nix develop -c lake reservoir-config`, run in each of the seven packages, reports
+  `"license": "MIT OR Apache-2.0"` and `licenseFiles` naming the root `LICENSE-MIT` and
+  `LICENSE-APACHE` (through `../../`). Every package also reports `"readmeFile": null`, as none has
+  its own `README.md`, and an empty `homepage`.
+- The docstring of `license` in Lake v4.35.0 (`Lake/Config/PackageConfig.lean`) still says
+  Reservoir "currently only supports single identifier SPDX expressions". Reservoir's indexer
+  ([leanprover/reservoir](https://github.com/leanprover/reservoir) @ `5c4ddb0`,
+  `scripts/utils/repo.py`) still takes a package's licence from GitHub's `licenseInfo.spdxId`, so a
+  listed package would show Apache 2.0. The lakefiles keep the accurate expression (`plan.md` §5).
+- The same indexer finds packages by searching for a `lake-manifest.json` at a repository's root.
+  This repository has none there, so Reservoir cannot discover any of its packages while they
+  live in subdirectories. [`docs/package-split.md`](docs/package-split.md) weighs splitting them out.
+
+### Third-party notices and Phase 10b obligations
+
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) lists, for the static binary's 27 archives and
+for the third-party code and data compiled into the Lean packages and the app, each component's version, licence,
+copyright notice and licence files. Distributing the static binary carries these obligations. Phase
+10b's owner decides how a release meets them; nothing is published yet.
+
+- **LGPL-3.0: relinking.** Three archives come under LGPL-3.0-or-later (or GPL-2.0-or-later):
+  `libgmp.a` (GMP 6.3.0, which Lean's runtime uses for big numbers), and `libidn2.a` (libidn2
+  2.3.8) and `libunistring.a` (libunistring 1.4.2), which libcurl and libpsl use for international
+  domain names. The GPL-2.0 option does not help: the binary also contains Apache-2.0 code (Lean,
+  OpenSSL), which GPL-2.0 cannot take. Conveying a binary that links them statically
+  (LGPL-3.0 §4) needs a prominent notice that the libraries are used and are under the LGPL, the
+  GPL-3.0 and LGPL-3.0 texts, the libraries' own source (nixpkgs applies no `patches` to the three
+  at the pinned revision), and one of these, for the owner to pick:
+  - **Source to relink from** (§4(d)(0)): the application is free software, and its source at the
+    release tag with `flake.lock` rebuilds the binary (`nix build .#cyberkrill-static`). A user
+    relinks against a changed library by overriding that nixpkgs package. The release names the
+    tag and keeps the source and the three library tarballs available.
+  - **Relinkable objects** (§4(d)(0)): ship the Lean module objects, the C shims, every
+    non-LGPL archive and the link line the build prints, so the binary relinks without Lean or
+    Nix. A larger release, and the build must keep and package those files.
+  - **Dynamic linking** (§4(d)(1)): link the three as shared libraries. The binary would then
+    need a loader and those `.so` files, so it would no longer run without a shared library or
+    dynamic loader as described under "The static binary".
+  - **Remove them**: build Lean with `-DUSE_GMP=OFF` (Lean's built-in big numbers, which its CMake
+    describes as having "some performance cost"), and libcurl and libpsl without libidn2 (no
+    international domain names: LNURL, Lightning-address and guardian URLs already refuse
+    non-ASCII hosts, and the price feeds and CoinGecko have fixed ASCII URLs; `--rpc-url` was not
+    checked). Not tried; the static link table and the checks would change.
+- **Notices.** MIT (mimalloc, libuv, musl, libsecp256k1, nghttp2, nghttp3, ngtcp2, libpsl, brotli, lean4-cli,
+  the copied lean4-hash and lean-miniscript code, the BIP39 wordlist, Bitcoin Core's vectors),
+  BSD-2-Clause and BSD-3-Clause (libssh2, zstd, libuv's `tree.h`, the BIP173 and BIP350 vectors), ISC
+  (libuv's `inet.c`), curl and Unicode licences: the release carries each copyright notice and
+  licence text. Zlib asks for none in a binary; carrying it costs nothing.
+- **Apache-2.0** (Lean 4.35.0, OpenSSL 3.5.8): a copy of the licence. Neither ships a `NOTICE`
+  file. The one change to Lean's sources is the CMake link-flag rewrite, which changes no file
+  compiled into the binary.
+- **MPL-2.0** (the Public Suffix List built into `libpsl.a`): say where its source is (the
+  `publicsuffix/list` revision in `THIRD-PARTY-NOTICES.md`) and include the MPL-2.0 text. The list
+  is unmodified.
+- **CC-BY-4.0** (the BOLT #11 and BOLT #1 values compiled into the libraries): attribution to the
+  lightning/bolts contributors, a link to the licence, and the note "extracted and reformatted".
+- **GCC runtime library exception** (`libstdc++.a`, `libgcc.a`, `libgcc_eh.a`): no condition on the
+  binary, which GCC compiled. Listed for completeness.
+
+### Release material
+
+- [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md): the notices above, component by component.
+- [`docs/package-split.md`](docs/package-split.md): a split recommendation for each package.
+- [`docs/upstream-patches/`](docs/upstream-patches/README.md): the upstream fixes as local patches,
+  not yet sent.
+- [`docs/migrating-from-cyberkrill.md`](docs/migrating-from-cyberkrill.md): the guide for users of the
+  Reference.
+- `scripts/equivalence-run.sh`: the offline comparison with the Reference described under
+  [Equivalence](#equivalence).

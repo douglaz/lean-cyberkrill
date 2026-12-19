@@ -1,0 +1,172 @@
+# Migrating from cyberkrill
+
+This guide is for people and scripts that use
+[cyberkrill](https://github.com/douglaz/cyberkrill) at commit
+`27cad1faba86260b06665a89f0af5134d23525c2`, the Reference this port follows. The port keeps the
+command names, flags, defaults and JSON field names. What it adds, refuses or does differently is
+below. [README.md](../README.md#differences-from-the-reference) gives the reasons in full, and
+`scripts/equivalence-run.sh` compares the two programs' offline commands on published vectors.
+
+## The 16 ported commands
+
+| Command | Notes for migration |
+|---|---|
+| `version` | Prints `{"version":"0.1.0"}`, the port's own version. The Reference at that commit prints `0.2.0`. |
+| `convert-amount` | Exact amounts. Fiat goes through nine price feeds with a quorum of three, as in the Reference. Takes `--timeout` and `--connect-timeout`. |
+| `generate-mnemonic` | Same JSON (`mnemonic`, `words`, `entropy_bits`). `-o` creates a new owner-only file. |
+| `ln-decode-invoice` | Stricter BOLT #11 checks. |
+| `ln-encode-invoice` | Signs the invoice JSON with `-k`, as the Reference does. |
+| `ln-generate-invoice` | Checks the invoice the service returns. Takes the time-limit flags. |
+| `ln-decode-lnurl` | Stricter URL checks. Never fetches the URL. |
+| `fm-decode-invite`, `fm-encode-invite` | Same as the Reference, `--skip-api-secret` included. |
+| `fm-fetch-config` | Falls back to JSON-RPC for guardians that do not serve `/config`. Takes the time-limit flags. |
+| `onchain-decode-psbt` | Also decodes version 2 PSBTs; shows only values the PSBT justifies. |
+| `onchain-list-utxos` | Bitcoin Core only; `--wallet-file` works. |
+| `onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos` | Check Core's PSBT against the request before printing it; fee units are required; high fees are refused. |
+| `onchain-dca-report` | Bitcoin Core only, with a CoinGecko price cache. |
+
+## Not ported
+
+- **Hardware wallets**: every `hw-` command of the Reference (Tapsigner, Satscard, Coldcard,
+  Trezor, Jade) is absent.
+- **The MCP server** (`mcp-server`) is absent.
+- **Electrum, Esplora and the BDK routes**: `--electrum` and `--esplora` on `onchain-dca-report`,
+  and `--descriptor` together with `--bitcoin-dir` on `onchain-list-utxos`,
+  `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`, are refused with
+  `unsupportedBackend` (`onchain-dca-report` requires `--descriptor` and accepts `--bitcoin-dir`
+  for cookie authentication). The three commands that create PSBTs refuse `--wallet-file` with
+  `unsupportedWalletFile`. The five on-chain commands that talk to a node (`onchain-list-utxos`,
+  `onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos`, and
+  `onchain-dca-report`) use Bitcoin Core over RPC; `onchain-decode-psbt` runs offline.
+
+## Differences a user or a script will meet
+
+### Output and exit status
+
+- JSON is printed compact on one line; the Reference pretty-prints it. Key order can differ. Parse
+  the JSON rather than matching text.
+- Error messages are worded differently and start with a name such as `feeUnitRequired:`. A failed
+  command exits 1, usage errors included; the Reference exits 2 on a usage error. Test for success
+  or failure, not for a particular message or non-zero status.
+- A flag given twice is refused, except `--inputs` on `onchain-create-psbt`,
+  `onchain-create-funded-psbt` and `onchain-move-utxos`, which may be repeated.
+
+### Amounts and fees
+
+- **Fee units are required.** `--fee-rate` and `--fee` need a unit, for example `--fee-rate 15sats`
+  (sat/vB) or `--fee 1000sats`. A bare number is refused with `feeUnitRequired`; the Reference
+  reads it as BTC, so `--fee-rate 15` there means 1.5 billion sat/vB.
+- Amounts are exact integers of millisatoshis and prices exact decimals. The Reference computes in
+  binary64, so its last digits can differ.
+- Precision below one millisatoshi is refused, as are exponent forms (`1e-3`), `inf`, `nan` and
+  `infinity`.
+- A fee from `--fee-rate` is the exact product of size and rate, rounded half up to a whole
+  satoshi (110 vB at 1.15 sat/vB is 127 sats here, 126 in the Reference).
+
+### `generate-mnemonic`
+
+- Without `-o` the mnemonic goes to standard output, as in the Reference; there is no separate flag
+  to allow that.
+- `-o FILE` creates a new file with mode `0600` and refuses a path that already exists
+  (`outputPathExists`). The Reference overwrites the file with default permissions.
+- Error messages are fixed texts, so a failure never repeats the mnemonic.
+
+### PSBTs
+
+- **Version 2 PSBTs** (BIP370) are decoded; the Reference fails on them.
+- Refused where the Reference accepts: non-canonical CompactSize key types and proprietary
+  subtypes, a global extended key whose path length differs from its depth, and version 2 fields
+  in a version 0 PSBT.
+- `onchain-decode-psbt` gives an input a value only when the PSBT justifies it. `total_input_value`
+  is `null` when an input has no value, and `fee` is `null` unless every input has one and the
+  inputs cover the outputs. The Reference prints 0 when the outputs exceed the inputs.
+- **The three commands that create PSBTs check Bitcoin Core's answer** before printing or writing
+  anything:
+  - `psbtRequestMismatch`: the PSBT is not the transaction asked for. All three require locktime
+    zero. `onchain-create-psbt` and `onchain-move-utxos` require the requested inputs, in order,
+    with final sequences (`0xffffffff`), and the requested outputs.
+    `onchain-create-funded-psbt` lets the wallet add inputs and choose sequences, and allows one
+    change output at the position Core reports.
+  - `psbtFeeMismatch`: the input values the PSBT carries do not give the fee reported, or a funded
+    PSBT lacks an input value.
+  - `duplicateInput`: an outpoint given twice, or once and again through a descriptor.
+  - `insufficientFunds`, `wholeSatRequired`.
+  - `feeTooHigh`: a fee above **10,000 sat/vB**, Bitcoin Core's own default ceiling, for the size
+    predicted from the inputs and outputs. **`--allow-high-fee`** accepts it.
+  - On a refusal nothing is printed and `--psbt-output` is not written; an `-o` file, opened before
+    the checks, is left empty.
+- **`--network` matters on these commands.** The addresses are read for the network it names
+  (default `mainnet`). A regtest, testnet or signet address needs its `--network`; the Reference
+  ignores the flag there.
+- `fee_sats` of `onchain-create-psbt` is inputs less outputs, from the PSBT's input values or the
+  node's answer for each input. The Reference prints 0, or with `--fee-rate` a prediction the PSBT
+  need not pay. `--fee-rate` is still accepted there and changes nothing.
+- See [Signing](../README.md#signing) for the hand-off to a signer.
+
+### Lightning and LNURL
+
+- BOLT #11: the signing hash covers the invoice as written, as the specification says. On an
+  invoice whose amount has leading zeros the Reference, which hashes a re-encoding, recovers a
+  different payee key.
+- BOLT #11: non-canonical padding in a byte-valued field (`nonCanonicalPadding`) and leading zeros
+  in `x`, `c` or `9` (`leadingZero`) are refused.
+- LNURL: URLs may be `http` or `https` with an ASCII domain name or a plain dotted IPv4 address.
+  User info, IPv6, other IPv4 spellings, non-ASCII and `xn--` hosts are refused with
+  `unsupportedUrlForm`, other schemes with `unsupportedScheme`. The same applies to the URL a
+  Lightning address turns into.
+- `ln-generate-invoice` verifies the service's invoice: its amount must be the one asked for and
+  its description hash the SHA-256 of the service's metadata (LUD-06). Otherwise it fails with
+  `lnurlInvoiceMismatch`. The Reference does not check.
+
+### Time limits
+
+Every command that makes a request takes `--connect-timeout <DURATION>` and `--timeout <DURATION>`:
+`convert-amount`, `ln-generate-invoice`, `fm-fetch-config`, `onchain-list-utxos`,
+`onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos` and `onchain-dca-report`.
+A duration is `500ms`, `10s` or a bare number of seconds, from `1ms` to `3600s`; anything else, zero
+included, is refused with `invalidTimeout` before any request. The Reference has no such flags, sets
+no limit on invoice and guardian requests, and 30 seconds on a DCA price lookup. The port's defaults
+are in [README.md](../README.md#time-limits): for example 2 seconds per invoice request and
+60 seconds per guardian request. A slow service that the Reference waited for can now time out
+(`rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or `timeout` in a transport error); raise
+`--timeout` if needed. A reply to an invoice, guardian, Bitcoin Core or price-history request may
+be at most 1 MiB.
+
+### HTTPS certificates and the static binary
+
+- HTTPS requests trust the bundle `SSL_CERT_FILE` names. When it is unset or empty, the first of
+  `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt` and `/etc/ssl/cert.pem`
+  that exists is used. With none of them an HTTPS request fails before connecting. On a system that
+  keeps its bundle elsewhere, set `SSL_CERT_FILE`.
+- Proxy environment variables are ignored.
+- The static binary (`nix build .#cyberkrill-static`) has a libcurl without GSS-API (Kerberos)
+  support; no command uses it.
+
+### `onchain-dca-report`
+
+- Bitcoin Core only (see "Not ported"). It also takes `--rpc-url`, `--rpc-user` and
+  `--rpc-password`; the Reference takes only `--bitcoin-dir` and always asks
+  `http://127.0.0.1:8332`. With none of the credentials flags the cookie is read from
+  `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. Core needs
+  `txindex=1`.
+- Prices come from CoinGecko's history, one lookup per purchase day, 300 ms apart, with at most ten
+  redirects, sending `User-Agent: cyberkrill/0.1.0`. Today's price is required
+  (`dcaCurrentPrice`). A day without a price leaves `price_at_purchase` and `cost_basis` `null`
+  with a warning on stderr, and unknown costs can overstate the gain.
+- CoinGecko's unauthenticated history can refuse days more than a year old. A cache entry for that
+  day supplies the price. `--cache-dir` keeps one file per day,
+  `btc_<currency>_<YYYY-MM-DD>.json`, of at most 1 MiB, holding `date`, `currency` and `price`; an
+  unreadable or mismatched cache file stops the report (`dcaCache`).
+- `--currency` is one to sixteen ASCII letters or digits (`invalidCurrency` otherwise).
+- Figures are exact decimals; a repeating quotient is printed to 24 places. The Reference computes
+  in binary64.
+- With `-o` the file is written only once the whole report exists.
+
+### Other services
+
+- Before listing a descriptor's coins, the port asks Core to import the descriptor with a request
+  Core 31.1 accepts; the Reference's import is refused by Core 31.1, so it lists only coins the
+  wallet already watched.
+- `fm-fetch-config` asks each guardian for `/config`, as the Reference does, and when a guardian
+  answers with an error status or as a JSON-RPC server, asks for `client_config` by JSON-RPC. The
+  Reference fails on such guardians.
