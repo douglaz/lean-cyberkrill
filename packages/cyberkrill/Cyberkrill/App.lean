@@ -21,13 +21,20 @@ namespace Cyberkrill
 
 open Lean
 
+/-- Where `ln-encode-invoice` takes its signing key from: the hex argument of `-k`, or a file
+named by `--private-key-file`, `-` for stdin, which keeps the key out of the process arguments. -/
+inductive KeySource where
+  | literal (hex : String)
+  | file (path : String)
+  deriving DecidableEq, Repr
+
 inductive Command where
   | version
   | convert (input : String) (unit : Option String) (timeouts : TimeoutConfig := {})
   | mnemonic (words : Nat) (output : Option String)
   | decodeInvoice (input output : Option String)
   | decodeLnurl (input output : Option String)
-  | encodeInvoice (input : Option String) (key : String) (output : Option String)
+  | encodeInvoice (input : Option String) (key : KeySource) (output : Option String)
   | generateInvoice (address amount : String) (comment output : Option String)
       (timeouts : TimeoutConfig := {})
   | fetchConfig (invite : String) (output : Option String) (timeouts : TimeoutConfig := {})
@@ -132,6 +139,7 @@ private def parser : Cli.Cmd :=
         (run := fun _ => pure 0),
       Cli.Cmd.mk "ln-encode-invoice" none "Sign an invoice JSON file, or stdin when omitted or '-'"
         (flags := #[⟨some "k", "private-key", "Signing key in hex", String⟩,
+                    ⟨none, "private-key-file", "File holding the signing key in hex, or '-' for stdin", String⟩,
                     ⟨some "o", "output", "Write the invoice to a file", String⟩])
         (variableArg? := some ⟨"input", "Optional UTF-8 JSON file or '-'", String⟩)
         (run := fun _ => pure 0),
@@ -168,7 +176,7 @@ private def wordCount? (s : String) : Option Nat := do
 -- Only an attached output value can start with '-' (apart from literal '-').
 -- Skip consumed values so filenames are never inspected as option syntax.
 private def valueFlags : List String :=
-  ["-o", "--output", "-w", "--words", "-k", "--private-key", "--network", "--as",
+  ["-o", "--output", "-w", "--words", "-k", "--private-key", "--private-key-file", "--network", "--as",
    "--descriptor", "--addresses", "--wallet-file", "--rpc-url", "--bitcoin-dir",
    "--rpc-user", "--rpc-password", "--min-conf", "--max-conf", "--inputs", "--outputs",
    "--fee-rate", "--psbt-output", "--conf-target", "--estimate-mode"]
@@ -206,7 +214,8 @@ private def outputArgsValid (valueFlags : List String) : List String → Bool
         valueFlags.contains flag then
       (!(value.startsWith "-") || value == "-") && outputArgsValid valueFlags rest
     else if ["--descriptor", "--addresses", "--wallet-file", "--rpc-url", "--bitcoin-dir",
-        "--rpc-user", "--rpc-password", "--inputs", "--outputs", "--psbt-output", "--estimate-mode"].contains flag then
+        "--rpc-user", "--rpc-password", "--inputs", "--outputs", "--psbt-output", "--estimate-mode",
+        "--private-key-file"].contains flag then
       (!(value.startsWith "-") || value == "-") && outputArgsValid valueFlags rest
     else if valueFlags.contains flag then outputArgsValid valueFlags rest
     else outputArgsValid valueFlags (value :: rest)
@@ -470,7 +479,13 @@ def parseCommand (args : List String) : Except Error Command := do
     | "fm-decode-invite" => return .decodeInvite input (flag "output")
     | "onchain-decode-psbt" => return .decodePsbt input ((flag "network").getD "mainnet") (flag "output")
     | _ =>
-      let some key := flag "private-key" | throw .invalidArguments
+      let key ← match flag "private-key", flag "private-key-file" with
+        | some _, some _ => throw .privateKeyConflict
+        | some hex, none => pure (KeySource.literal hex)
+        | none, some path => pure (KeySource.file path)
+        | none, none => throw .invalidArguments
+      -- Stdin can hold one of the two, never both: refuse before anything is read.
+      if key == .file "-" && (input.isNone || input == some "-") then throw .stdinConflict
       return .encodeInvoice input key (flag "output")
   | _ => throw .invalidArguments
 
@@ -782,6 +797,12 @@ def execute (version : String) (services : Services)
     return (LightningCli.decodeLnurl text).map (lightningOutput · writer false)
   | .encodeInvoice input key path => do
     let .ok text ← lightningInput services input true | return .error .inputFailure
+    let key ← match key with
+      | .literal hex => pure hex
+      | .file source =>
+        -- No error names the file's content or the exception, so none can echo the key.
+        try pure (← if source == "-" then services.readStdin else services.readFile source).trimAscii.toString
+        catch _ => return .error .keyReadFailure
     let invoice ← match LightningCli.encodeInvoice text key with
       | .ok invoice => pure invoice
       | .error e => return .error e
