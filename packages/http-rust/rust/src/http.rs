@@ -63,6 +63,9 @@ const DEFAULT_CONNECT: Duration = Duration::from_secs(300);
 /// its deadline keeps its slot until it returns; with every slot taken a request fails at once.
 const MAX_HELPERS: usize = 8;
 
+/// Maximum CA bundle size read from disk, bounding allocation on oversized or non-terminating files.
+const CA_BUNDLE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
 /// Trailer bytes kept: past hyper's 16 KiB trailer limit, so the Lean side sees the overflow.
 const TRAILER_CAP: usize = 16384 + 256;
 
@@ -431,7 +434,7 @@ fn run(input: &Input) -> Result<Outcome, u32> {
     let connect_deadline = total_limit.map_or(deadline(connect_limit), |t| deadline(connect_limit.min(t)));
     let roots = if https {
         let fallback = input.ca_fallback.map(<[u8]>::to_vec);
-        Some(on_helper(connect_deadline, code::CA_BUNDLE, move || trusted_roots(fallback.as_deref()))??)
+        Some(on_helper(connect_deadline, code::CA_BUNDLE, move || trusted_roots(fallback.as_deref(), connect_deadline))??)
     } else {
         None
     };
@@ -540,8 +543,9 @@ fn trim_whitespace(mut value: &[u8]) -> &[u8] {
 }
 
 /// The roots of the one bundle in use. An unset or empty `SSL_CERT_FILE` falls through to the
-/// override, then to the probes; a set one is used alone, readable or not.
-fn trusted_roots(fallback: Option<&[u8]>) -> Result<Vec<Certificate<'static>>, u32> {
+/// override, then to the probes; a set one is used alone, readable or not. Reads are capped at
+/// `CA_BUNDLE_MAX_BYTES` and stop if `deadline` passes.
+fn trusted_roots(fallback: Option<&[u8]>, deadline: Instant) -> Result<Vec<Certificate<'static>>, u32> {
     use std::os::unix::ffi::OsStrExt;
     let chosen: Option<std::path::PathBuf> = match env::var_os("SSL_CERT_FILE") {
         Some(path) if !path.is_empty() => Some(path.into()),
@@ -551,7 +555,25 @@ fn trusted_roots(fallback: Option<&[u8]>) -> Result<Vec<Certificate<'static>>, u
         },
     };
     let path = chosen.filter(|p| !p.as_os_str().is_empty()).ok_or(code::CA_BUNDLE)?;
-    let pem = fs::read(path).map_err(|_| code::CA_BUNDLE)?;
+    let mut file = fs::File::open(path).map_err(|_| code::CA_BUNDLE)?;
+    let mut pem = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        if Instant::now() >= deadline {
+            return Err(code::TIMEOUT);
+        }
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if pem.len() + n > CA_BUNDLE_MAX_BYTES {
+                    return Err(code::CA_BUNDLE);
+                }
+                pem.extend_from_slice(&buf[..n]);
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return Err(code::CA_BUNDLE),
+        }
+    }
     let roots = CertificateDer::pem_slice_iter(&pem)
         .map(|der| der.map(|der| Certificate::from_der(&der).to_owned()))
         .collect::<Result<Vec<_>, _>>()

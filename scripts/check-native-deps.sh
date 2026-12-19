@@ -50,7 +50,7 @@ for entry in lck_rs_http_perform lck_rs_http_response_free lck_rs_http_version \
     [[ $found == 1 ]] || fail "(n1) $entry is defined $found times, not once"
 done
 
-denied_symbols='^(curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|idn2_|unistring_|u8_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|BrotliDecoder)'
+denied_symbols='^(curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|idn2_|unistring_|u8_normalize|u16_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|Brotli)'
 forbidden=$(awk -v re="$denied_symbols" '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ re {print}' <<<"$symbols")
 if [[ $static == 0 ]]; then
     dynamic=$(nm -D --defined-only -- "$exe" 2>&1) || usage_error "nm -D failed for $exe: $dynamic"

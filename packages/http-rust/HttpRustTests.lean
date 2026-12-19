@@ -153,8 +153,13 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
       check s!"F4 {path} valid trailers pass the detailed request" (detailed.bodyError.isNone &&
         detailed.body == "ok".toUTF8 && detailed.headers == r.headers)
   | "F8" =>
-    -- A malformed trailer field, 100 fields, a 16 KiB section and one past the native cap, over
-    -- HTTP, and a malformed field over TLS: each completes with an invalid-trailer body error.
+    -- 16,383 bytes (including final CRLF) is the largest accepted trailer section.
+    let .ok maxOk ← requestDetailed { base with url := http ++ "/trailers-max" }
+      | throw <| IO.userError "assertion failed: F8 /trailers-max detailed request"
+    check "F8 /trailers-max accepted" (maxOk.status == 200 && maxOk.body == "ok".toUTF8 &&
+      maxOk.bodyError.isNone)
+    -- A malformed trailer field, 100 fields, an exact 16,384-byte section and one past the native
+    -- cap, over HTTP, and a malformed field over TLS: each gives an invalid-trailer body error.
     let cases : List (String × Request) :=
       ["/trailers-malformed", "/trailers-many", "/trailers-large", "/trailers-overflow"].map
         (fun path => (path, { base with url := http ++ path })) ++
@@ -202,6 +207,9 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
   | "C7" => check "C7 plain HTTP without CA" (is2xx (← success "C7 plain HTTP without CA" (← request base)))
   | "C8" => check "C8 environment precedence" (isTls (← request { tlsReq with caFallback := some ca }))
   | "C10" =>
+    -- An oversized / non-terminating CA bundle stops at the read cap instead of exhausting memory.
+    check "C10 oversized CA bundle refused" (match ← request { tlsReq with caFallback := some "/dev/zero" } with
+      | .error (.tls 77 _) => true | _ => false)
     -- A CA bundle that never opens (a FIFO with no writer) is bounded by the connect limit.
     let dir ← IO.FS.createTempDir
     let fifo := dir / "stalled-ca.pem"

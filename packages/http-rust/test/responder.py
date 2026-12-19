@@ -76,8 +76,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/trailers-raw": b"X-After: caf\xe9\r\n",
             "/trailers-malformed": b"X-Bad Name: value\r\n",
             "/trailers-many": b"".join(b"X-T%d: v\r\n" % i for i in range(100)),
-            # One field past 16 KiB but inside the native side's cap, and one past the cap.
-            "/trailers-large": b"X-Big: " + b"v" * 16400 + b"\r\n",
+            # Exact 16 KiB cutoff (7 + N + 2 wire bytes, plus 2 for the final CRLF):
+            # 16,383 bytes accepted, 16,384 bytes refused, and one past the native side's cap.
+            "/trailers-max": b"X-Big: " + b"v" * 16372 + b"\r\n",
+            "/trailers-large": b"X-Big: " + b"v" * 16373 + b"\r\n",
             "/trailers-overflow": b"X-Big: " + b"v" * 20000 + b"\r\n",
         }
         if self.path in trailers:
