@@ -1,8 +1,10 @@
 // Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 // Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 
-//! The app's private-file writer: a new file, mode 0600, never through a symbolic link, never over
-//! an existing file, with every byte written, synced and closed before success is reported.
+//! The app's private-file writer: a new file, mode 0600. It never opens an existing destination
+//! leaf or follows a symbolic link at the final path component (`O_NOFOLLOW`); directory
+//! components before it are resolved as usual. Every byte is written, synced and closed before
+//! success is reported.
 
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
