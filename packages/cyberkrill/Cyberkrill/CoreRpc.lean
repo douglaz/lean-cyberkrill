@@ -32,11 +32,12 @@ ends. -/
 inductive Scan where
   | text | escape | csi | osc
 
-/-- A character a terminal acts on instead of showing: C0 and C1 controls, DEL, and the Unicode
-bidirectional embeddings, overrides and isolates. -/
+/-- A character a terminal acts on instead of showing: C0 and C1 controls, DEL, the Unicode line
+and paragraph separators, and the bidirectional marks, embeddings, overrides and isolates. -/
 def controlChar (c : Char) : Bool :=
   let n := c.toNat
-  n < 0x20 || (0x7F ≤ n && n ≤ 0x9F) || (0x202A ≤ n && n ≤ 0x202E) || (0x2066 ≤ n && n ≤ 0x2069)
+  n < 0x20 || (0x7F ≤ n && n ≤ 0x9F) || n == 0x061C || n == 0x200E || n == 0x200F ||
+    (0x2028 ≤ n && n ≤ 0x202E) || (0x2066 ≤ n && n ≤ 0x2069)
 
 /-- One character of the scan, with the kept characters in reverse: escape sequences are
 dropped whole and every other control character becomes a space. -/

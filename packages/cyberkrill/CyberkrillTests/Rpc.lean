@@ -69,7 +69,7 @@ def rpcErrorMessages : IO Unit := do
     (some 1, some "first\nsecond\r\n\tthird\x00\x7f end", refusal ++ " (code 1): first second third end"),
     (some 1, some "\x1b[31mred\x1b[0m plain \x1b]0;title\x07shown \x1b]8;;x\x1b\\link\x1b(B",
       refusal ++ " (code 1): red plain shown link"),
-    (some 1, some "left\u202eright\u2066\u0085next", refusal ++ " (code 1): left right next"),
+    (some 1, some "left\u202eright\u2066\u0085next\u2028line\u200fmark", refusal ++ " (code 1): left right next line mark"),
     (some 1, some "dangling\x1b", refusal ++ " (code 1): dangling"),
     (some 1, some long, refusal ++ " (code 1): " ++ String.ofList (List.replicate 200 'x') ++ "...")]
   for (code, message, expected) in cases do
