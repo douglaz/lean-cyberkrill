@@ -4,13 +4,15 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.DecideExcept
 import FedimintInvite.Proofs
+import FedimintInvite.FederationId
 
 /-! # Published vectors and witnesses, checked by the kernel
 
 The BigSize values are extracted and reformatted from Appendix A of
 https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/01-messaging.md
 (lightning/bolts contributors, CC-BY-4.0).
-The invite is the first in `test-data/primary.json`, whose source is in the README there. -/
+The invite is the first in `test-data/primary.json`, whose source is in the README there.
+The endpoints that hash to its federation ID are those its guardians serve in `client_config`. -/
 
 namespace FedimintInvite.Vectors
 
@@ -57,5 +59,23 @@ example : encode { invite with federationId := "00" } = .error (.federationLengt
 example : decode (published ++ "q") = .error (.bech32 .checksumMismatch) := by
   decide +kernel
 example : decode "lnbc1qqqqqq" = .error .prefix := by decide +kernel
+
+/-- The `api_endpoints` of the same federation, as its guardians publish them in their
+`client_config`. Their hash is the federation ID of the published invite above. -/
+private def endpoints : List PeerUrl := [
+  ⟨0, "wss://api.bitcoin-principles.com/", "Guardian 1"⟩,
+  ⟨1, "wss://api.bitcoinprinciples.xyz/", "Guardian 4"⟩,
+  ⟨2, "wss://api.bitcoinprinciples.net/", "Guardian 3"⟩,
+  ⟨3, "wss://api.bitcoinprinciples.dev/", "guardian 2"⟩]
+
+example : federationIdOf endpoints = some invite.federationId := by decide +kernel
+/-- The map's order, not the order the entries arrive in, is what is hashed. -/
+example : federationIdOf endpoints.reverse = some invite.federationId := by decide +kernel
+/-- A renamed guardian is another federation. -/
+example : federationIdOf (endpoints.set 3 ⟨3, "wss://api.bitcoinprinciples.dev/", "Guardian 2"⟩) ≠
+    some invite.federationId := by decide +kernel
+/-- Two entries for one peer are no map. -/
+example : federationIdOf (endpoints ++ [⟨1, "wss://api.bitcoinprinciples.xyz/", "Guardian 4"⟩]) =
+    none := by decide +kernel
 
 end FedimintInvite.Vectors
