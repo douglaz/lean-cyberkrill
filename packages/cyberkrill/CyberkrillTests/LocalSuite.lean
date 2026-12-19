@@ -232,6 +232,12 @@ def listDescriptors (ctx : Context) (node : Node) : IO Unit := do
     (← ctx.succeeds "list a paid descriptor" (list cold.receiving)) #[(coins[0]!, 1)]
   ctx.refuses "two-branch descriptor with an invalid checksum"
     (list (both ++ "#invalid")) "rpcError"
+  -- Core says why, with its code, on one line.
+  let refused ← ctx.cyberkrill (list (both ++ "#invalid"))
+  ctx.expect "an invalid checksum: Core's code and message on one line"
+    (refused.stderr.startsWith "rpcError: Core rejected the request (code -5): " &&
+      (refused.stderr.splitOn "checksum").length > 1 &&
+      refused.stderr.endsWith "\n" && (refused.stderr.splitOn "\n").length == 2) refused.describe
 
 /-- The binary's own decoder and Core's agree on what a PSBT spends and pays. Returns the
 inputs as outpoints and the outputs as address and satoshis, both in transaction order. -/
