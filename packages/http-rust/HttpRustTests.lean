@@ -158,10 +158,11 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
       | throw <| IO.userError "assertion failed: F8 /trailers-max detailed request"
     check "F8 /trailers-max accepted" (maxOk.status == 200 && maxOk.body == "ok".toUTF8 &&
       maxOk.bodyError.isNone)
-    -- A malformed trailer field, 100 fields, an exact 16,384-byte section and one past the native
-    -- cap, over HTTP, and a malformed field over TLS: each gives an invalid-trailer body error.
+    -- Malformed fields (including after a lone LF), too many fields, and oversized sections
+    -- give an invalid-trailer body error.
     let cases : List (String × Request) :=
-      ["/trailers-malformed", "/trailers-many", "/trailers-large", "/trailers-overflow"].map
+      ["/trailers-malformed", "/trailers-after-lf", "/trailers-size-with-lf",
+        "/trailers-many", "/trailers-large", "/trailers-overflow"].map
         (fun path => (path, { base with url := http ++ path })) ++
       [("TLS /trailers-malformed", { tlsReq with url := tls ++ "/trailers-malformed", caFallback := some ca })]
     for (label, req) in cases do
@@ -220,12 +221,24 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
       let start ← IO.monoMsNow
       check "C10 stalled CA bundle times out" (isTimeout (← request stalled))
       check "C10 timeout bound" ((← IO.monoMsNow) - start <= 600)
-      -- Seven more stalled reads fill the eight helper threads; the next request is refused at
-      -- once, as no usable CA bundle, instead of starting a ninth.
+      -- Seven more stalled reads fill the eight helper threads. A request with a usable CA
+      -- bundle then spends its connect budget waiting for a slot.
       for _ in [0:7] do
         check "C10 stalled again" (isTimeout (← request stalled))
-      check "C10 helper threads bounded" (match ← request stalled with
-        | .error (.tls 77 _) => true | _ => false)
+      let ready := { stalled with caFallback := some ca }
+      let waitStart ← IO.monoMsNow
+      check "C10 saturated helper pool times out" (isTimeout (← request ready))
+      let waited := (← IO.monoMsNow) - waitStart
+      check s!"C10 capacity wait took {waited} ms" (waited >= 90 && waited <= 600)
+      -- Opening the FIFO for writing releases the blocked opens while the next request waits.
+      let writer ← IO.Process.spawn { cmd := "timeout", args := #["1s", "sh", "-c",
+        "sleep 0.15 && : > \"$1\"", "sh", fifo.toString] }
+      try
+        check "C10 request succeeds after capacity frees" (is2xx
+          (← success "C10 released slot" (← request { ready with connectTimeoutMs := 700 })))
+      finally
+        let exitCode ← writer.wait
+        check s!"C10 FIFO writer exit {exitCode}" (exitCode == 0)
     finally
       if ← fifo.pathExists then IO.FS.removeFile fifo
       IO.FS.removeDir dir

@@ -18,8 +18,8 @@
 
 use std::io::{ErrorKind, Read};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
@@ -60,7 +60,7 @@ const CA_PATHS: [&str; 3] = ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls
 const DEFAULT_CONNECT: Duration = Duration::from_secs(300);
 
 /// Helper threads for blocking calls (CA bundle read, name lookup) alive at once. A call stuck past
-/// its deadline keeps its slot until it returns; with every slot taken a request fails at once.
+/// its deadline keeps its slot until it returns; a request waits for a slot until its deadline.
 const MAX_HELPERS: usize = 8;
 
 /// Maximum CA bundle size read from disk, bounding allocation on oversized or non-terminating files.
@@ -192,7 +192,7 @@ impl TrailerObserver {
                     let (taken, ended) = take_line(bytes);
                     self.trailers.extend_from_slice(&bytes[..taken]);
                     bytes = &bytes[taken..];
-                    if ended {
+                    if ended && self.trailers.ends_with(b"\r\n") {
                         self.trailer_line();
                     } else if self.trailers.len() > TRAILER_CAP {
                         self.overflow();
@@ -203,7 +203,7 @@ impl TrailerObserver {
                     self.line.extend_from_slice(&bytes[..taken]);
                     bytes = &bytes[taken..];
                     let cap = if self.stage == Stage::Head { HEAD_LINE_CAP } else { SIZE_LINE_CAP };
-                    if ended {
+                    if ended && (self.stage == Stage::Head || self.line.ends_with(b"\r\n")) {
                         let line = std::mem::take(&mut self.line);
                         self.stage = self.line_done(&line);
                     } else if self.line.len() > cap {
@@ -214,7 +214,7 @@ impl TrailerObserver {
         }
     }
 
-    /// The stage after a complete head, size or data-end line, which ends in a line feed.
+    /// The stage after a complete head line or CRLF-terminated chunk framing line.
     fn line_done(&mut self, line: &[u8]) -> Stage {
         match self.stage {
             Stage::Head => self.head_line(line),
@@ -266,10 +266,10 @@ impl TrailerObserver {
         }
     }
 
-    /// A trailer line has ended: the blank line closes the section, any other is kept.
+    /// Like ureq-proto, end the trailer section only at an empty CRLF line.
     fn trailer_line(&mut self) {
         let line = &self.trailers[self.line_start..];
-        if line == b"\n" || line == b"\r\n" {
+        if line == b"\r\n" {
             self.trailers.truncate(self.line_start);
             self.stage = Stage::Done;
         } else if self.trailers.len() > TRAILER_CAP {
@@ -354,41 +354,53 @@ impl<T: Transport> Transport for Observed<T> {
 }
 
 /// Live helper threads, counted by `Slot`.
-static HELPERS: AtomicUsize = AtomicUsize::new(0);
+static HELPERS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
 /// One of `MAX_HELPERS` places for a helper thread, given back when the thread ends.
 struct Slot;
 
 impl Slot {
-    fn take() -> Option<Slot> {
-        // A failed take gives its increment back at once, so the count never stays above the cap.
-        let slot = Slot;
-        (HELPERS.fetch_add(1, Ordering::SeqCst) < MAX_HELPERS).then_some(slot)
+    fn take(deadline: Instant) -> Result<Slot, u32> {
+        let (count, available) = &HELPERS;
+        let mut active = count.lock().unwrap();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(code::TIMEOUT);
+            }
+            if *active < MAX_HELPERS {
+                *active += 1;
+                return Ok(Slot);
+            }
+            (active, _) = available.wait_timeout(active, left).unwrap();
+        }
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        HELPERS.fetch_sub(1, Ordering::SeqCst);
+        let (count, available) = &HELPERS;
+        *count.lock().unwrap() -= 1;
+        available.notify_all();
     }
 }
 
-/// Runs a blocking call on a helper thread and waits for it until `deadline`: `TIMEOUT` when it
-/// is late, `busy` when no slot is free or the thread cannot run. A late thread runs on, holding
+/// Uses the same deadline to acquire a slot and wait for the result. An expired deadline returns
+/// `TIMEOUT`; a thread that cannot run returns `failed`. A late thread runs on, holding
 /// its slot, and its result is dropped.
-fn on_helper<T: Send + 'static>(deadline: Instant, busy: u32, work: impl FnOnce() -> T + Send + 'static) -> Result<T, u32> {
-    let slot = Slot::take().ok_or(busy)?;
+fn on_helper<T: Send + 'static>(deadline: Instant, failed: u32, work: impl FnOnce() -> T + Send + 'static) -> Result<T, u32> {
+    let slot = Slot::take(deadline)?;
     let (sender, receiver) = mpsc::channel();
     thread::Builder::new()
         .spawn(move || {
             let _slot = slot;
             let _ = sender.send(work());
         })
-        .map_err(|_| busy)?;
+        .map_err(|_| failed)?;
     match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         Ok(value) => Ok(value),
         Err(mpsc::RecvTimeoutError::Timeout) => Err(code::TIMEOUT),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(busy),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(failed),
     }
 }
 
@@ -562,7 +574,8 @@ fn trusted_roots(fallback: Option<&[u8]>, deadline: Instant) -> Result<Vec<Certi
         if Instant::now() >= deadline {
             return Err(code::TIMEOUT);
         }
-        match file.read(&mut buf) {
+        let want = (CA_BUNDLE_MAX_BYTES + 1 - pem.len()).min(buf.len());
+        match file.read(&mut buf[..want]) {
             Ok(0) => break,
             Ok(n) => {
                 if pem.len() + n > CA_BUNDLE_MAX_BYTES {

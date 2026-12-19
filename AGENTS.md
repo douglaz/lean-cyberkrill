@@ -92,12 +92,17 @@ vector) and avoid the ones it lists.
   real addresses, xpubs or device dumps, apart from that BOLT #11 example key. No hardware wallets,
   no signing outside test vectors, no broadcast, no mainnet funds.
 - **Licence.** New Lean, C, Rust and script files we write start with (third-party and copied files follow
-  the rule below; JSON and other formats without comments need none):
+  the rule below; JSON and other formats without comments need none). For Lean:
   ```
   /-
   Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
   Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
   -/
+  ```
+  For Rust and C:
+  ```
+  // Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
+  // Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
   ```
   Third-party material:
   - Admitted in the tree, each with a provenance sidecar or header line (source URL, commit, path,
