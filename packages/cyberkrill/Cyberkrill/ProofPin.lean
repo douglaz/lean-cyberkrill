@@ -237,7 +237,8 @@ example : type_of% @decodeValue_malformed = (∀ value : Json,
 
 example : type_of% @decodeValue_rpc = (∀ value error : Json,
     value.getObjVal? "error" = .ok error → error ≠ .null →
-      decodeValue value = .error (.rpc (error.getObjValAs? Int "code").toOption)) := rfl
+      decodeValue value = .error (.rpc (error.getObjValAs? Int "code").toOption
+        (error.getObjValAs? String "message").toOption)) := rfl
 
 example : type_of% @decodeValue_missingResult = (∀ (value : Json)
     (members : Std.TreeMap.Raw String Json compare), value = .obj members →

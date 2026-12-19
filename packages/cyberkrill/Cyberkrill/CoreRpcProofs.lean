@@ -64,10 +64,12 @@ theorem decodeValue_malformed (value : Json) (other : ∀ members, value ≠ .ob
   | obj members => exact absurd rfl (other members)
   | _ => rfl
 
-/-- An `error` field that is not null is always refused, even beside a `result`. -/
+/-- An `error` field that is not null is always refused, even beside a `result`, with the code
+and message it carries. -/
 theorem decodeValue_rpc (value error : Json) (field : value.getObjVal? "error" = .ok error)
     (present : error ≠ .null) :
-    decodeValue value = .error (.rpc (error.getObjValAs? Int "code").toOption) := by
+    decodeValue value = .error (.rpc (error.getObjValAs? Int "code").toOption
+      (error.getObjValAs? String "message").toOption) := by
   cases value with
   | obj members =>
     unfold decodeValue
@@ -106,9 +108,13 @@ example : decodeValue (Json.mkObj [("result", .num 1)]) = .ok (.num 1) :=
   (decodeValue_spec _ _).mpr ⟨_, rfl, fun _ field => (by
     have : (Except.error _ : Except String Json) = .ok _ := field
     cases this), rfl⟩
-example : decodeValue (reply (Json.mkObj [("code", .num (-4))])) = .error (.rpc (some (-4))) :=
+example : decodeValue (reply (Json.mkObj [("code", .num (-4))])) = .error (.rpc (some (-4)) none) :=
   decodeValue_rpc _ (Json.mkObj [("code", .num (-4))]) rfl (by simp [Json.mkObj])
-example : decodeValue (reply (.str "busy")) = .error (.rpc none) :=
+example : decodeValue (reply (Json.mkObj [("code", .num (-5)), ("message", .str "Invalid address")])) =
+    .error (.rpc (some (-5)) (some "Invalid address")) :=
+  decodeValue_rpc _ (Json.mkObj [("code", .num (-5)), ("message", .str "Invalid address")]) rfl
+    (by simp [Json.mkObj])
+example : decodeValue (reply (.str "busy")) = .error (.rpc none none) :=
   decodeValue_rpc _ (.str "busy") rfl (by simp)
 example : decodeValue (Json.mkObj [("error", .null)]) = .error .missingResult :=
   decodeValue_missingResult _ _ rfl (fun _ field => (Except.ok.inj field).symm)

@@ -55,4 +55,33 @@ def rpcPure : IO Unit := do
   check "RPC flags remain scoped" ((Cyberkrill.parseCommand ["version", "--rpc-user=x"]).toOption.isNone)
   IO.println "RPC pure optional/scoped boundaries: 2/2"
 
+/-- Core's refusal shows its code and its message, on one line a terminal shows as written. -/
+def rpcErrorMessages : IO Unit := do
+  let refusal := "rpcError: Core rejected the request"
+  let rendered := fun code message => (CoreRpc.Error.rpc code message).message
+  let long := String.ofList (List.replicate 500 'x')
+  let cases : List (Option Int × Option String × String) := [
+    (some (-5), some "Invalid address", refusal ++ " (code -5): Invalid address"),
+    (some (-4), none, refusal ++ " (code -4)"),
+    (none, some "busy", refusal ++ ": busy"),
+    (none, none, refusal),
+    (some (-8), some " \n\t ", refusal ++ " (code -8)"),
+    (some 1, some "first\nsecond\r\n\tthird\x00\x7f end", refusal ++ " (code 1): first second third end"),
+    (some 1, some "\x1b[31mred\x1b[0m plain \x1b]0;title\x07shown \x1b]8;;x\x1b\\link\x1b(B",
+      refusal ++ " (code 1): red plain shown link"),
+    (some 1, some "left\u202eright\u2066\u0085next", refusal ++ " (code 1): left right next"),
+    (some 1, some "dangling\x1b", refusal ++ " (code 1): dangling"),
+    (some 1, some long, refusal ++ " (code 1): " ++ String.ofList (List.replicate 200 'x') ++ "...")]
+  for (code, message, expected) in cases do
+    check s!"RPC error rendering {(expected.take 60).toString}" (rendered code message == expected)
+  check "RPC message limit keeps exactly the limit uncut"
+    (CoreRpc.sanitizeMessage (String.ofList (List.replicate 200 'y')) == String.ofList (List.replicate 200 'y'))
+  counted "RPC error renderings" cases.length 10
+  -- A reply from Core as it arrives, with an escape and a newline in its message.
+  let reply := "{\"result\":null,\"error\":{\"code\":-5,\"message\":\"Invalid \\u001b[1maddress\\nhere\"},\"id\":\"cyberkrill\"}"
+  match CoreRpc.decodeResponse ⟨200, #[], reply.toUTF8⟩ with
+  | .error e => check "RPC reply error message" (e.message == refusal ++ " (code -5): Invalid address here")
+  | .ok _ => check "RPC reply with an error is refused" false
+  IO.println "RPC error code and message: 12/12"
+
 end CyberkrillTests

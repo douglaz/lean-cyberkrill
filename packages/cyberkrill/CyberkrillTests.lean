@@ -48,6 +48,7 @@ def main (args : List String) : IO UInt32 := do
       jsonTextAgreement
       frozenkrillExport
       rpcPure
+      rpcErrorMessages
       listBoundaries
       psbtBoundaries
       moveBoundaries
