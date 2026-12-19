@@ -257,7 +257,9 @@ private def peer? (text : String) : Option Nat := do
       if n ≤ 65535 then some n else none
 
 /-- The entries of `api_endpoints` in fedimintd's layout: under each peer id, an object with the
-guardian's URL and name. -/
+guardian's URL and name. Operates on the parsed JSON object (identical raw object member names
+collapse during `Lean.Json.parse` before both hashing and command output, while distinct keys
+naming the same peer id, such as `"1"` and `"01"`, are rejected by `federationIdOf`). -/
 def peerUrls (endpoints : Json) : Except Error (List FedimintInvite.PeerUrl) := do
   let .ok members := endpoints.getObj? | throw (failure "fmInvalidApiEndpoints")
   members.toList.mapM fun (key, value) => do
@@ -274,9 +276,10 @@ def derivesId (rpc : Bool) (endpoints : Json) : Bool :=
 
 /-- Check the configuration against the invite's federation ID `id`. A `federation_id` the
 configuration states must be `id`, as in the Reference. When the endpoints imply an ID
-(`derivesId`), it is the SHA-256 of their consensus encoding, and it must be `id` too: so a
-guardian cannot answer with another federation's configuration. `true` when nothing tied the
-configuration to `id`: neither a stated nor an implied ID. -/
+(`derivesId`), it is the SHA-256 of their consensus encoding, and it must be `id` too, binding the
+returned `api_endpoints` to `id` (other fields of the configuration, such as `modules`, are not
+covered by that hash). `true` when nothing tied the configuration to `id`: neither a stated nor an
+implied ID. -/
 def validate (config : Json) (id : String) (rpc : Bool) : Except Error Bool := do
   let some endpoints := (field config "global").bind (field · "api_endpoints") |
     throw (failure "fmMissingApiEndpoints")

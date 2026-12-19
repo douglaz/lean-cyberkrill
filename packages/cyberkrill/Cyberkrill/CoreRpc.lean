@@ -27,10 +27,11 @@ inductive Error where
   deriving BEq, Repr
 
 /-- Where a scan of Core's message stands: in text, after an escape character, inside a control
-sequence (`ESC [`), or inside an operating-system command (`ESC ]`), which a bell or `ESC \`
-ends. -/
+sequence (CSI: `ESC [` or `0x9B`), inside an operating-system command (OSC: `ESC ]` or `0x9D`,
+ended by BEL, `0x9C`, or `ESC \`), or inside a DCS/SOS/PM/APC control string (`ESC P`/`X`/`^`/`_`
+or `0x90`/`0x98`/`0x9E`/`0x9F`, ended by `0x9C` or `ESC \`). -/
 inductive Scan where
-  | text | escape | csi | osc
+  | text | escape | csi | osc | oscEsc | str | strEsc
 
 /-- A character a terminal acts on instead of showing: C0 and C1 controls, DEL, the Unicode line
 and paragraph separators, and the bidirectional marks, embeddings, overrides and isolates. -/
@@ -39,18 +40,40 @@ def controlChar (c : Char) : Bool :=
   n < 0x20 || (0x7F ≤ n && n ≤ 0x9F) || n == 0x061C || n == 0x200E || n == 0x200F ||
     (0x2028 ≤ n && n ≤ 0x202E) || (0x2066 ≤ n && n ≤ 0x2069)
 
-/-- One character of the scan, with the kept characters in reverse: escape sequences are
-dropped whole and every other control character becomes a space. -/
+/-- One character of the scan, with the kept characters in reverse: CSI, OSC, DCS, SOS, PM, APC,
+and two-byte escape sequences are dropped whole and every other control character becomes a space. -/
 def scanStep : Scan × List Char → Char → Scan × List Char
   | (.text, kept), c =>
-    if c.toNat == 0x1B then (.escape, kept) else (.text, (if controlChar c then ' ' else c) :: kept)
+    let n := c.toNat
+    if n == 0x1B then (.escape, kept)
+    else if n == 0x9B then (.csi, kept)
+    else if n == 0x9D then (.osc, kept)
+    else if n == 0x90 || n == 0x98 || n == 0x9E || n == 0x9F then (.str, kept)
+    else (.text, (if controlChar c then ' ' else c) :: kept)
   | (.escape, kept), c =>
-    if c == '[' then (.csi, kept) else if c == ']' then (.osc, kept)
+    if c == '[' then (.csi, kept)
+    else if c == ']' then (.osc, kept)
+    else if c == 'P' || c == 'X' || c == '^' || c == '_' then (.str, kept)
     -- Intermediate bytes, as in `ESC ( B`, precede the one final byte.
-    else if 0x20 ≤ c.toNat && c.toNat ≤ 0x2F then (.escape, kept) else (.text, kept)
+    else if 0x20 ≤ c.toNat && c.toNat ≤ 0x2F then (.escape, kept)
+    else (.text, kept)
   | (.csi, kept), c => if 0x40 ≤ c.toNat && c.toNat ≤ 0x7E then (.text, kept) else (.csi, kept)
   | (.osc, kept), c =>
-    if c.toNat == 0x07 then (.text, kept) else if c.toNat == 0x1B then (.escape, kept) else (.osc, kept)
+    if c.toNat == 0x07 || c.toNat == 0x9C then (.text, kept)
+    else if c.toNat == 0x1B then (.oscEsc, kept)
+    else (.osc, kept)
+  | (.oscEsc, kept), c =>
+    if c == '\\' || c.toNat == 0x07 || c.toNat == 0x9C then (.text, kept)
+    else if c.toNat == 0x1B then (.oscEsc, kept)
+    else (.osc, kept)
+  | (.str, kept), c =>
+    if c.toNat == 0x9C then (.text, kept)
+    else if c.toNat == 0x1B then (.strEsc, kept)
+    else (.str, kept)
+  | (.strEsc, kept), c =>
+    if c == '\\' || c.toNat == 0x9C then (.text, kept)
+    else if c.toNat == 0x1B then (.strEsc, kept)
+    else (.str, kept)
 
 /-- The most characters of Core's message an error shows. -/
 def messageLimit : Nat := 200

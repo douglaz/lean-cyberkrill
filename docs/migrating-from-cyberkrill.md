@@ -181,7 +181,9 @@ be at most 1 MiB.
 - `fm-fetch-config` recomputes the federation ID from the configuration's `api_endpoints`, as
   Fedimint derives it, and refuses a configuration whose ID is not the invite's
   (`fmFederationIdMismatch`) or whose endpoints are malformed (`fmInvalidApiEndpoints`,
-  `fmInvalidPeerId`). A guardian can no longer answer with another federation's configuration.
+  `fmInvalidPeerId`). This binds the returned `api_endpoints` to the invite's federation ID, so a
+  guardian cannot substitute another federation's endpoint set (other fields in the reply, such as
+  `modules`, are not covered by that hash).
   The Reference checks only a `federation_id` the reply states, and warns
   `Could not verify federation ID from config` when there is none; the port still does for a
   `/config` reply whose endpoints are URLs alone.

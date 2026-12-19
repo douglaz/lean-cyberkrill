@@ -36,8 +36,10 @@ from `secp256k1`. The only other C is `packages/cyberkrill/private_output.c`, wh
 mode-`0600` file atomically.
 
 Each library package has a README with its entry points, what its `ProofPin` module states, what
-it assumes, and the C libraries and environment variables of the two bindings. `ProofPin` is the
-stability contract: a pinned statement does not change without a version bump.
+it assumes, and the C libraries and environment variables of the two bindings. For the library
+packages, `ProofPin` is the stability contract: once released, a library's pinned statement does not
+change without a version bump (the app package `packages/cyberkrill` keeps its own internal
+`ProofPin`, and no package is released yet at `0.1.0`).
 
 The four pure libraries need no C library and no environment variable.
 [`examples/consumer`](examples/consumer) is a Lake project outside `packages/` that requires them by
