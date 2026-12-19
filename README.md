@@ -476,7 +476,7 @@ Seven checks are mechanical and block a change:
 | No unlisted `partial`, `unsafe`, `extern`, `csimp`, `native_decide`, `sorry` and the like | `scripts/check-proof-bar.sh` against `scripts/proof-bar-allowlist.txt` |
 | Witnesses that conditional theorems apply, and that refusals refuse | `Vectors` module of each library (`ProofPin` in `sha256`); beside the theorems in the app |
 | Published vectors in the kernel | `Vectors` module of each library (`ProofPin` in `sha256`) |
-| Exact statements of headline theorems | `ProofPin` module of each library and of the app |
+| Exact statements of headline theorems | `ProofPin` module of each proved library (all except `secp256k1`) and of the app |
 | Core lints | `lake lint --builtin-lint`, with `linter.extra` on |
 
 `lake check` runs without its own sandbox, because that sandbox hides the neighbouring packages a
@@ -485,7 +485,7 @@ has a sandbox around the whole check.
 
 ## What is proved
 
-The `ProofPin` module of each library and of the app states its headline theorems in full.
+The `ProofPin` module of each proved library (all except `secp256k1`, which has none) and of the app states its headline theorems in full.
 
 | Library | Headline theorems |
 |---|---|
