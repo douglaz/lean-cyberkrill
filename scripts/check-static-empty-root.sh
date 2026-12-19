@@ -5,8 +5,8 @@
 # Runs the static `cyberkrill` binary in an empty root directory: no /nix, /lib or /usr, only
 # the binary, a test CA certificate, the input files written below and /dev/urandom, bound from
 # the host because the Lean runtime opens it when it starts. The offline commands run first, then
-# `fm-fetch-config` exercises TLS verification against the C-binding transport endpoint
-# (`packages/http-curl/test/responder.py --tls`, path `/status-418`; echoes HTTP 418 and stands
+# `fm-fetch-config` exercises TLS verification against the native binding's transport endpoint
+# (`packages/http-rust/test/responder.py --tls`, path `/status-418`; echoes HTTP 418 and stands
 # for no Fedimint service) inside a network namespace that has only the loopback interface:
 #   (a) with SSL_CERT_FILE naming the test CA inside the root (TLS passes -> `fmHttpStatus`),
 #   (b) with SSL_CERT_FILE and NIX_SSL_CERT_FILE unset and the test CA at the first path the
@@ -174,7 +174,7 @@ fi
 binary=$1
 [[ -f $binary ]] || usage_error "missing file: $binary"
 script_dir=$(cd "$(dirname "$0")" && pwd -P)
-responder="$script_dir/../packages/http-curl/test/responder.py"
+responder="$script_dir/../packages/http-rust/test/responder.py"
 [[ -f $responder ]] || usage_error "missing transport endpoint: $responder"
 export responder
 

@@ -3,8 +3,9 @@
 Bitcoin, Lightning and Fedimint libraries for Lean 4, and a Lean port of the
 [cyberkrill](https://github.com/douglaz/cyberkrill) command-line tool built on them.
 
-The pure Lean libraries contain proofs about the code the commands run. Two packages bind
-libsecp256k1 and libcurl.
+The pure Lean libraries contain proofs about the code the commands run. Two packages bind native
+code: `secp256k1` binds libsecp256k1 (C), and `http-rust` is an HTTP(S) client over Rust's ureq and
+rustls.
 
 The port is Equivalent to the Reference, cyberkrill at commit `27cad1faba86260b06665a89f0af5134d23525c2`.
 [`CONTEXT.md`](CONTEXT.md) defines those words, and [`plan.md`](plan.md) holds the scope, the decisions
@@ -20,29 +21,31 @@ binary.
 | `packages/bitcoin` | `Bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, addresses, exact amounts, transactions, PSBT, BIP39, SLIP-132, RIPEMD-160, fee estimation |
 | `packages/lightning` | `Lightning` | BOLT #11 invoices, LNURL, Lightning addresses, LNURL-pay messages |
 | `packages/fedimint-invite` | `FedimintInvite` | Fedimint invite codes, and the federation ID a configuration's endpoints imply |
-| `packages/http-curl` | `HttpCurl` | An HTTP(S) client over libcurl |
+| `packages/http-rust` | `HttpRust` | An HTTP(S) client over Rust's ureq, with TLS by rustls and its ring provider |
 | `packages/cyberkrill` | `Cyberkrill`, `Main` | The command-line tool |
 
 ```
 sha256 ──► bitcoin ──► lightning
                   └──► fedimint-invite
-secp256k1 (C)        http-curl (C)
+secp256k1 (C)        http-rust (Rust)
 all six ──► cyberkrill
 ```
 
-Pure packages never import the two C bindings. Curve operations that pure code needs (PSBT key checks,
-invoice recovery, verification and signing) arrive as a structure of functions, which the app fills
-from `secp256k1`. The only other C is `packages/cyberkrill/private_output.c`, which creates a
-mode-`0600` file atomically.
+Pure packages never import the two native bindings. Curve operations that pure code needs (PSBT key
+checks, invoice recovery, verification and signing) arrive as a structure of functions, which the app
+fills from `secp256k1`. The only other native code is the app's private-file writer, which creates a
+mode-`0600` file atomically. It is Rust, in http-rust's library
+(`packages/http-rust/rust/src/private_file.rs`), because an executable links one Rust static library
+at most.
 
 Each library package has a README with its entry points, what its `ProofPin` module states (for the
-five libraries that have one; `secp256k1` has no `ProofPin`), what it assumes, and the C libraries
-and environment variables of the two bindings. For those library packages, `ProofPin` is the
+five libraries that have one; `secp256k1` has no `ProofPin`), what it assumes, and the native
+libraries and environment variables of the two bindings. For those library packages, `ProofPin` is the
 stability contract: once released, a library's pinned statement does not change without a version
 bump (the app package `packages/cyberkrill` keeps its own internal `ProofPin`, and no package is
 released yet at `0.1.0`).
 
-The four pure libraries need no C library and no environment variable.
+The four pure libraries need no native library and no environment variable.
 [`examples/consumer`](examples/consumer) is a Lake project outside `packages/` that requires them by
 path, calls each and checks the answers:
 
@@ -220,7 +223,9 @@ own verification and display remain the check that counts.
 ## Building and checking
 
 The flake packages the official Lean v4.35.0 release for `x86_64-linux`, so Nix is the only
-requirement.
+requirement. It also builds http-rust's Rust library from `packages/http-rust/rust/Cargo.lock`
+(`nix build .#lck-http`; each crate is a fixed-output fetch, so the build itself is offline), and
+`nix develop` points `HTTP_RUST_LIB_DIR` at it.
 
 ```bash
 nix build && ./result/bin/cyberkrill version            # the command-line tool
@@ -233,8 +238,9 @@ nix run .#live-suite                                    # the Live suite, over t
 ```
 
 `nix flake check` runs three checks. `checks.x86_64-linux.default` builds every package without
-warnings, runs every `lake test`, checks that the binary links exactly one OpenSSL
-(`scripts/check-link-spike.sh`), and runs the proof bar. `checks.x86_64-linux.local` runs the Local
+warnings, runs every `lake test`, checks that the binary and http-rust's test driver carry the Rust
+HTTP stack and no C HTTP or TLS library, libcurl and OpenSSL included
+(`scripts/check-native-deps.sh`), and runs the proof bar. `checks.x86_64-linux.local` runs the Local
 suite: the binary that check built, against a regtest Bitcoin Core 31.1 node that lives for the run
 in a temporary directory. The Nix sandbox gives it the loopback interface and no other network.
 `checks.x86_64-linux.consumer` builds and runs `examples/consumer` with the Lean toolchain alone,
@@ -308,8 +314,7 @@ runs on x86_64 Linux without Nix.
 ```bash
 nix build -L .#cyberkrill-static
 ./result/bin/cyberkrill version
-nix develop -c bash scripts/check-one-openssl.sh --static result/bin/cyberkrill \
-  "$(nix eval --raw .#cyberkrill-static.opensslVersion)"
+nix develop -c bash scripts/check-native-deps.sh --static result/bin/cyberkrill
 nix develop -c bash scripts/check-static-empty-root.sh result/bin/cyberkrill
 ```
 
@@ -317,32 +322,36 @@ Like `lean-musl` it is a package and not a check, so `nix flake check` does not 
 neither script runs in a check.
 
 - **How it links.** Lake builds the app with `musl-static-cc` as `LEAN_CC`. With `STATIC_LINK=1`
-  the `secp256k1` and `http-curl` lakefiles name `libsecp256k1.a` and `libcurl.a` in
-  `SECP256K1_LIB_DIR` and `CURL_LIB_DIR` instead of the shared libraries, and `http-curl` adds
-  libcurl's own dependencies, the archives `CURL_STATIC_DEPS` lists in link order. The link line
-  is then the Lean module objects and the three C shims; `-lsecp256k1`; `-lcurl` and its
-  dependencies; and the toolchain's own flags: Lean's libraries, `-lstdc++`, and then
-  `-lgmp -luv -lssl -lcrypto -lm -ldl -pthread`. The compiler adds `libgcc.a`, `libgcc_eh.a` and
-  musl's `libc.a` last. The build prints the whole line.
-- **Exactly one OpenSSL.** libcurl, libssh2 and ngtcp2's OpenSSL backend call OpenSSL, and none
-  of their archives carries a copy. The toolchain's `-lssl -lcrypto` resolve them all to the one
-  static OpenSSL on the search path, nixpkgs' `pkgsStatic.openssl`, which libcurl is built
-  against. The build checks that `pkg-config --static libcurl` points at no other OpenSSL and that
-  `CURL_STATIC_DEPS` lists exactly the libraries pkg-config names besides OpenSSL and libc.
+  the `secp256k1` lakefile names `libsecp256k1.a` in `SECP256K1_LIB_DIR` instead of the shared
+  library, and `HTTP_RUST_LIB_DIR` names the musl build of http-rust's Rust library
+  (`nix build .#lck-http-static`, by nixpkgs' `pkgsStatic.rustPlatform`). The link line is then
+  the Lean module objects and the two C shims; `-lsecp256k1`; `-llck_http`; and the toolchain's
+  own flags: Lean's libraries, `-lstdc++`, and then `-lgmp -luv -lssl -lcrypto -lm -ldl -pthread`.
+  The compiler adds `libgcc.a`, `libgcc_eh.a` (which also provides the unwinder Rust's standard
+  library calls) and musl's `libc.a` last. The build prints the whole line.
+- **No OpenSSL.** HTTP and TLS are ureq, rustls and ring, all Rust; ring carries its own
+  cryptographic code. Lean 4.35's runtime hooks for OpenSSL are stubs that call nothing, but its
+  baked link flags still name `-lssl -lcrypto`, so `musl-static-cc` keeps nixpkgs'
+  `pkgsStatic.openssl` on the search path for the link to resolve them. The link takes no member
+  from either archive.
 - **What the build checks.** It links a second time with `-Wl,--trace,--trace`, requires the same
-  bytes, prints each archive the link took members from, and asserts that `libssl.a` and
-  `libcrypto.a` come only from `pkgsStatic.openssl` with no glibc archive linked. `nuke-refs` blanks the Nix store
-  paths compiled into the libraries as text (OpenSSL's configuration directory, the public suffix
-  list's source path, Lean's header path in assertion messages); none is read by the commands, and
-  Nix refuses the output if it still refers to any store path (`allowedReferences = [ ]`). Then
-  `scripts/check-one-openssl.sh --static` and `cyberkrill version` run on the installed binary.
-- **`scripts/check-one-openssl.sh --static <binary> [<version>]`** passes when `file` reports a
-  statically linked executable, `readelf -lW` shows no `INTERP` or `DYNAMIC` header, `ldd` refuses
-  it as "not a dynamic executable", `nm --defined-only` finds OpenSSL's symbols with
-  `OpenSSL_version`, `SSL_CTX_new`, `SSL_new`, `EVP_DigestInit_ex` and `CRYPTO_malloc` each defined
-  exactly once, and every `OpenSSL X.Y.Z` string in the file names the same version, the given one
-  when there is one. Without `--static` the script is the dynamic check that
-  `scripts/check-link-spike.sh` runs.
+  bytes, prints each archive the link took members from with the number of members, requires a
+  member of `liblck_http.a`, and refuses any member of `libssl.a`, `libcrypto.a`, `libcurl.a` or
+  an archive libcurl used to bring (`libidn2.a`, `libunistring.a`, `libnghttp2.a`, `libnghttp3.a`,
+  `libngtcp2*.a`, `libssh2.a`, `libpsl.a`, `libzstd.a`, `libbrotli*.a`, `libz.a`) and any glibc
+  path. `nuke-refs` blanks the Nix store paths compiled into the libraries as text (Lean's header
+  path in assertion messages, for one); none is read by the commands, and Nix refuses the output
+  if it still refers to any store path (`allowedReferences = [ ]`). Then
+  `scripts/check-native-deps.sh --static` and `cyberkrill version` run on the installed binary.
+- **`scripts/check-native-deps.sh [--static] <binary>`** passes when the Rust entry points and
+  their Lean shim are each defined once, no symbol of libcurl or OpenSSL (`curl_`, `Curl_`,
+  `SSL_`, `OPENSSL_`, `EVP_`, `CRYPTO_`) is defined, and no `OpenSSL X.Y.Z` or `libcurl/X.Y`
+  string is in the file. With `--static` it also requires `file` to report a statically linked
+  executable, no `INTERP` or `DYNAMIC` header, and `ldd` to refuse it as "not a dynamic
+  executable". Without it, `ldd` must resolve every library and the closure must hold none of
+  libcurl, libssl, libcrypto, libidn2, libunistring, libnghttp2, libnghttp3, libngtcp2, libssh2,
+  libpsl, libzstd, libbrotli or libz; `nix flake check` runs it on the app and on http-rust's
+  test driver.
 - **`scripts/check-static-empty-root.sh <binary>`** runs the binary in an empty root directory,
   under `unshare -rnm` and `chroot`, with no `/nix`, `/lib` or `/usr`. The root holds the binary, a
   throwaway test CA certificate, two input files, and `/dev/urandom` bound from the host, which
@@ -351,15 +360,15 @@ neither script runs in a check.
   `ln-encode-invoice` (with the BOLT #11 example key, decoded again), `fm-encode-invite`,
   `fm-decode-invite`, `onchain-decode-psbt` and `generate-mnemonic`, whose stdout and stderr it
   never prints, only the exit status, the word count, and the stderr byte count. Then `fm-fetch-config` exercises TLS
-  verification against `packages/http-curl/test/responder.py --tls` (`status-418`, standing for no
+  verification against `packages/http-rust/test/responder.py --tls` (`status-418`, standing for no
   Fedimint service) in the same loopback-only network namespace: with `SSL_CERT_FILE` naming the
   test CA, and with `SSL_CERT_FILE` and `NIX_SSL_CERT_FILE` unset and the test CA at
   `/etc/ssl/certs/ca-certificates.crt` (both complete TLS and fail with `fmAllGuardiansFailed:
   fmHttpStatus`); with no CA; and with a CA that did not sign the endpoint (both reject TLS with
   `fmAllGuardiansFailed: fmTls`). The script prints each command (except `generate-mnemonic` output),
   its exit status and the root's file listing.
-- **Differences from the default build.** The static libcurl has no GSS-API (Kerberos)
-  support, which the default build's libcurl has. No command uses it.
+- **Differences from the default build.** None in HTTP or TLS: both builds compile the same
+  crates from the same `Cargo.lock`, once for glibc and once for musl.
 
 The link takes members from these archives, all built by the pinned nixpkgs (musl, static) or,
 for Lean's, by `lean-musl`. [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) derives from this list.
@@ -369,19 +378,8 @@ for Lean's, by `lean-musl`. [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) d
 | `libInit.a`, `libStd.a`, `libLean.a`, `libleancpp.a`, `libleanrt.a` | Lean 4.35.0 |
 | `libgmp.a` | GMP 6.3.0 |
 | `libuv.a` | libuv 1.52.1 |
-| `libssl.a`, `libcrypto.a` | OpenSSL 3.5.8 |
 | `libsecp256k1.a` | libsecp256k1 0.8.0 |
-| `libcurl.a` | curl 8.22.0 |
-| `libnghttp2.a` | nghttp2 1.70.0 |
-| `libnghttp3.a` | nghttp3 1.17.0 |
-| `libngtcp2.a`, `libngtcp2_crypto_ossl.a` | ngtcp2 1.23.0 |
-| `libssh2.a` | libssh2 1.11.1 |
-| `libpsl.a` | libpsl 0.21.5, with the public suffix list built in |
-| `libidn2.a` | libidn2 2.3.8 |
-| `libunistring.a` | libunistring 1.4.2 |
-| `libzstd.a` | zstd 1.5.7 |
-| `libbrotlidec.a`, `libbrotlicommon.a` | brotli 1.2.0 |
-| `libz.a` | zlib 1.3.2 |
+| `liblck_http.a` | http-rust's Rust crate, built by Rust 1.98.1 with the crates in its `Cargo.lock` and Rust's standard library |
 | `libc.a` | musl 1.2.6 |
 | `libstdc++.a`, `libgcc.a`, `libgcc_eh.a` | GCC 16.2.0 |
 
@@ -428,8 +426,9 @@ between. There are no stand-in servers, no captured outputs and no committed rec
   gives for today between 100 and 10,000,000, with one purchase and a cache file written. It checks
   sanity, not exact output, sends no funds, never pays the invoice, and never blocks a change: a
   failed scheduled run opens one issue, and later failures comment on it.
-- The localhost endpoint in `packages/http-curl/test` exercises the C binding (timeouts, size limits,
-  TLS, certificate selection, interim response heads, bare line feeds, trailers). It stands for no
+- The localhost endpoint in `packages/http-rust/test` exercises the native binding (timeouts, size
+  limits, TLS, certificate selection, proxy variables, interim response heads, bare line feeds,
+  trailers, repeated and non-UTF-8 fields, bodies cut short). It stands for no
   service: it echoes the request, and a path can ask it to wait, to answer with a status or to
   redirect. The app's `lake test` uses those controls to show that each command's time limits hold
   and that a price lookup follows only the final response head.
@@ -493,7 +492,7 @@ The `ProofPin` module of each proved library (all except `secp256k1`, which has 
 | `bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A PSBT input has a value exactly when the PSBT justifies one: a witness output alone gives its declared amount (`inputValue?_witnessUtxo`), while a previous transaction counts only when it hashes to the identifier the input names, and a witness output beside it must agree with it (`inputValue?_nonWitnessUtxo`). A PSBT has a fee exactly when every input has a justified value and the inputs cover the outputs, and the fee plus the outputs is then the exact sum of those values, with no 64-bit wrap (`fee?_spec`). `noInputUtxos` holds exactly when the field-map count matches the inputs and every input omits both `witness_utxo` and `non_witness_utxo` (`noInputUtxos_spec`). `matchesRequest` holds exactly when the locktime is zero and the transaction follows the request. In exact mode this means final input sequences, the same outpoints in order and the same scripts and amounts as a multiset. For a funded request this means distinct input outpoints containing every requested outpoint and the requested outputs after setting aside any change output at its reported position, with the requested change script when specified (`matchesRequest_spec`). A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
 | `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
 | `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
-| `http-curl` | `HttpCurl.parseFinalHeaders` reads the header text libcurl hands over, which holds every response head of an exchange. A head ended by CRLF and the same head ended by bare line feeds give the same fields when no line holds a carriage return. Any number of 1xx interim heads before the final head (a 103 Early Hints with its own `Location`, for one) contribute nothing; 101 is final. Lines after the final head's blank line, such as trailers, are ignored. `HttpCurl.requestFinalHeaders` returns those fields. |
+| `http-rust` | `HttpRust.parseFinalHeaders` reads a header text that may hold every response head of an exchange. A head ended by CRLF and the same head ended by bare line feeds give the same fields when no line holds a carriage return. Any number of 1xx interim heads before the final head (a 103 Early Hints with its own `Location`, for one) contribute nothing; 101 is final. Lines after the final head's blank line, such as trailers, are ignored. `HttpRust.request` returns the fields `parseFinalHeaders` reads from the final head the native side hands over. |
 | `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. A PSBT the command hands on has locktime zero, spends exactly the chosen whole-satoshi inputs in order with final sequences and distinct outpoints, and its one output and the reported fee add up to exactly what those inputs are worth (`MoveUtxos.accept_conserves`). The check `ln-generate-invoice` runs on a service's invoice passes exactly when its amount is the amount asked for and its description hash is the SHA-256 of the service's metadata (`GenerateInvoice.verifyInvoice_spec`). Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient once, to the precision asked for: half up to a millisatoshi or to a satoshi, or down to a satoshi. The nearest millisatoshi and the result must fit in 64 bits, and nonzero fiat must produce a positive result. No function the app defines is `partial`. A frozenkrill export, an invoice file and an invite file pass only as one JSON value with no trailing data, no known field written twice and no lone surrogate where a string is read; an unsigned field passes only when written in digits. `Frozenkrill.parseValue` refuses an export under another wallet name, and `CoreRpc.decodeValue` returns the `result` field of a JSON object if and only if `result` is present and `error` is absent or null. An `error` that is present and not null is refused with the code and message it carries (`CoreRpc.decodeValue_rpc`). A change position counts only when written as an integer, never as `1.0`, `1e0` or `-0`. `CoreRpc.amount` reads a Core JSON amount exactly or refuses it, and `CoreRpc.amountJson` writes one that `CoreRpc.amount` reads back unchanged. Before a request is printed `CoreRpc.wireJson` canonicalizes zero `JsonNumber` values and preserves every nonzero `JsonNumber` value, string, boolean, and null. Only `changepos` is ever cleared in a funded-PSBT result. `TimeoutFlags.parseTimeoutMs` accepts a text if and only if it is digits followed by nothing, `s` or `ms` and comes to between 1 and 3,600,000 milliseconds; what it accepts is never zero and fits the HTTP client's 32-bit limit unchanged. In `onchain-dca-report` a price or an amount is exactly the JSON number read and lies strictly inside binary64's finite range; the profit is the value today less what was invested, and equals the sum of every coin's own gain; the average cost times the bitcoin with a known price is what was invested, and the percentage times what was invested is the profit times one hundred, each being zero instead of a division when its divisor is not positive. Through `JsonBounds.parse` (used for `onchain-dca-report` price-history replies and cache files), JSON reaches the parser only as at most one mebibyte of UTF-8 in which the reader is below 128 levels of nesting after every prefix and every number is within the limits on length, digits and exponent. `DcaReport.cachedPrice` accepts a cache entry only when its `date` and case-insensitive `currency` match the requested key, and `DcaReport.encodeCache` produces only buffers accepted back by `cachedPrice`. `DcaReport.scanResult` accepts a `scantxoutset` reply if and only if `success` is true with a `bestblock` string and an `unspents` array, and `DcaReport.mergeScans` never combines branches scanned at different `bestblock` tips. |
 
 Known limits:
@@ -537,9 +536,9 @@ Known limits:
 - **The Lean compiler and runtime.** Proofs are about definitions; the compiler translates them. Its
   substitutions are limited to the toolchain's own and the three `@[csimp]` theorems in
   `Bitcoin/Base58.lean`, each of which is a proved equation.
-- **The C code**: `packages/secp256k1` over libsecp256k1, `packages/http-curl` over libcurl and
-  OpenSSL, and the private-file writer. Lean sees their functions as opaque. They have tests, not
-  proofs.
+- **The native code**: `packages/secp256k1` over libsecp256k1 (C), `packages/http-rust` over ureq,
+  rustls and ring (Rust, with a C shim that only converts Lean objects), and the private-file
+  writer (Rust). Lean sees their functions as opaque. They have tests, not proofs.
 - **The specifications as transcribed**: `Sha256/Spec.lean` for FIPS 180-4, and the polynomial,
   alphabets and tables of the other codecs, which the Published vectors anchor.
 - **The operating system** for entropy, files and the network, and **the services** for their answers.
@@ -668,11 +667,13 @@ Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB
   of at most 1024, and nesting of at most 127 levels (fiat price-feed replies enforce nesting up
   to 127 levels, exact decimal bounds on selected quotes, and binary64 finite range on
   non-selected numbers). A URL or redirect target in `fm-fetch-config` may be at most 8192 bytes.
-- libcurl decides some malformed replies to `fm-fetch-config` before the port sees them: folded header
-  lines are joined, conflicting `Location` fields and a blank line before the status line are refused,
-  chunked bodies are decoded by its rules, and a trailer field of 4096 bytes or more ends the body. The
-  Reference's client may try a different request or guardian in those cases. Conforming servers send
-  none of them, except an oversized trailer.
+- ureq reads each reply to `fm-fetch-config` before the port sees it. It parses the response head
+  with httparse's default rules, as the Reference's client does, and decodes chunked bodies by its
+  own rules. ureq drops the trailer lines of a chunked body; http-rust keeps them and the port
+  checks them with the field grammar it applies to the head and the Reference client's limits, so
+  a trailer that is not a valid field, 100 trailer fields or a 16 KiB trailer section makes the
+  reply a failed read, as in the Reference. A field name repeated around other fields reaches the
+  port with its values together, in the order received. Conforming servers send none of these.
 
 ## HTTPS certificates
 
@@ -708,45 +709,43 @@ or provenance file beside them.
 
 ### Third-party notices and Phase 10b obligations
 
-[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) lists, for the static binary's 27 archives and
-for the third-party code and data compiled into the Lean packages and the app, each component's version, licence,
-copyright notice and licence files. Distributing the static binary carries these obligations. Phase
-10b's owner decides how a release meets them; nothing is published yet.
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) lists, for the static binary's 13 archives, the
+Rust crates inside `liblck_http.a`, and the third-party code and data compiled into the Lean packages and
+the app, each component's version, licence, copyright notice and licence files. Distributing the static
+binary carries these obligations. Phase 10b's owner decides how a release meets them; nothing is
+published yet. No Rust crate in `Cargo.lock` is under the LGPL or GPL.
 
-- **LGPL-3.0: relinking.** Three archives come under LGPL-3.0-or-later (or GPL-2.0-or-later):
-  `libgmp.a` (GMP 6.3.0, which Lean's runtime uses for big numbers), and `libidn2.a` (libidn2
-  2.3.8) and `libunistring.a` (libunistring 1.4.2), which libcurl and libpsl use for international
-  domain names. The GPL-2.0 option does not help: the binary also contains Apache-2.0 code (Lean,
-  OpenSSL), which GPL-2.0 cannot take. Conveying a binary that links them statically
-  (LGPL-3.0 §4) needs a prominent notice that the libraries are used and are under the LGPL, the
-  GPL-3.0 and LGPL-3.0 texts, the libraries' own source (nixpkgs applies no `patches` to the three
-  at the pinned revision), and one of these, for the owner to pick:
+- **LGPL-3.0: relinking.** One archive comes under LGPL-3.0-or-later (or GPL-2.0-or-later):
+  `libgmp.a` (GMP 6.3.0, which Lean's runtime uses for big numbers). The GPL-2.0 option does not
+  help: the binary also contains Apache-2.0 code (Lean, ring), which GPL-2.0 cannot take. Conveying a
+  binary that links it statically (LGPL-3.0 §4) needs a prominent notice that the library is used
+  and is under the LGPL, the GPL-3.0 and LGPL-3.0 texts, the library's own source (nixpkgs applies
+  no `patches` to it at the pinned revision), and one of these, for the owner to pick:
   - **Source to relink from** (§4(d)(0)): the application is free software, and its source at the
     release tag with `flake.lock` rebuilds the binary (`nix build .#cyberkrill-static`). A user
     relinks against a changed library by overriding that nixpkgs package. The release names the
-    tag and keeps the source and the three library tarballs available.
+    tag and keeps the source and the GMP tarball available.
   - **Relinkable objects** (§4(d)(0)): ship the Lean module objects, the C shims, every
     non-LGPL archive and the link line the build prints, so the binary relinks without Lean or
     Nix. A larger release, and the build must keep and package those files.
-  - **Dynamic linking** (§4(d)(1)): link the three as shared libraries. The binary would then
-    need a loader and those `.so` files, so it would no longer run without a shared library or
-    dynamic loader as described under "The static binary".
-  - **Remove them**: build Lean with `-DUSE_GMP=OFF` (Lean's built-in big numbers, which its CMake
-    describes as having "some performance cost"), and libcurl and libpsl without libidn2 (no
-    international domain names: LNURL, Lightning-address and guardian URLs already refuse
-    non-ASCII hosts, and the price feeds and CoinGecko have fixed ASCII URLs; `--rpc-url` was not
-    checked). Not tried; the static link table and the checks would change.
-- **Notices.** MIT (mimalloc, libuv, musl, libsecp256k1, nghttp2, nghttp3, ngtcp2, libpsl, brotli, lean4-cli,
-  the copied lean4-hash and lean-miniscript code, the BIP39 wordlist, Bitcoin Core's vectors),
-  BSD-2-Clause and BSD-3-Clause (libssh2, zstd, libuv's `tree.h`, the BIP173 and BIP350 vectors), ISC
-  (libuv's `inet.c`), curl and Unicode licences: the release carries each copyright notice and
-  licence text. Zlib asks for none in a binary; carrying it costs nothing.
-- **Apache-2.0** (Lean 4.35.0, OpenSSL 3.5.8): a copy of the licence. Neither ships a `NOTICE`
-  file. The one change to Lean's sources is the CMake link-flag rewrite, which changes no file
-  compiled into the binary.
-- **MPL-2.0** (the Public Suffix List built into `libpsl.a`): say where its source is (the
-  `publicsuffix/list` revision in `THIRD-PARTY-NOTICES.md`) and include the MPL-2.0 text. The list
-  is unmodified.
+  - **Dynamic linking** (§4(d)(1)): link GMP as a shared library. The binary would then need a
+    loader and that `.so` file, so it would no longer run without a shared library or dynamic
+    loader as described under "The static binary".
+  - **Remove it**: build Lean with `-DUSE_GMP=OFF` (Lean's built-in big numbers, which its CMake
+    describes as having "some performance cost"). Not tried; the static link table and the checks
+    would change.
+- **Notices.** MIT (mimalloc, libuv, musl, libsecp256k1, lean4-cli, bytes, the copied lean4-hash and
+  lean-miniscript code, the BIP39 wordlist, Bitcoin Core's vectors), the Rust crates taken under MIT
+  from a choice that includes it (Rust's standard library, ureq, ureq-proto, rustls, rustls-pki-types,
+  http, httparse and the others `THIRD-PARTY-NOTICES.md` lists), ISC (rustls-webpki, untrusted,
+  ring's own code and its BoringSSL-derived code, libuv's `inet.c`), BSD-2-Clause and BSD-3-Clause
+  (subtle, libuv's `tree.h`, the BIP173 and BIP350 vectors): the release carries each copyright
+  notice and licence text.
+- **Apache-2.0** (Lean 4.35.0, ring 0.17.14, and the compiler-rt parts of Rust's `compiler_builtins`
+  under Apache-2.0 WITH LLVM-exception): a copy of the licence. None ships a `NOTICE` file. The one
+  change to Lean's sources is the CMake link-flag rewrite, which changes no file compiled into the
+  binary; the LLVM exception waives the attribution requirement for object code compiled from
+  compiler-rt.
 - **CC-BY-4.0** (the BOLT #11 and BOLT #1 values compiled into the libraries): attribution to the
   lightning/bolts contributors, a link to the licence, and the note "extracted and reformatted".
 - **GCC runtime library exception** (`libstdc++.a`, `libgcc.a`, `libgcc_eh.a`): no condition on the

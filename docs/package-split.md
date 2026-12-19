@@ -5,11 +5,12 @@ This page gathers what that decision needs. Nothing here has been split, publish
 
 ## The table
 
-Line counts are of the tracked files at the commit that added this page (`wc -l`). "Library" counts
+Line counts are of the tracked files at the commit that added this page (`wc -l`); the
+`http-rust` and `cyberkrill` rows were counted again when libcurl was replaced. "Library" counts
 every library `.lean` module, the test-support library excepted. "Proof modules" (`*Proofs.lean`,
 `ProofPin.lean`) are part of "Library", and so are "Vector modules" (`*Vectors.lean`); many theorems
 sit in other modules, so "Theorems" counts every `theorem` declaration in the library. "Tests" counts
-the test drivers and scripts (Lean, Python, C); test data is counted apart.
+the test drivers and scripts (Lean, Python); test data is counted apart.
 
 | Package | Requires (in this repo) | Outside dependencies | Library: files / lines | Proof modules / Vector modules | Theorems | Tests: files / lines | Test data: files / lines | C shim lines | Reservoir readiness | Recommendation | Cost of splitting |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -18,8 +19,8 @@ the test drivers and scripts (Lean, Python, C); test data is counted apart.
 | `bitcoin` | `sha256` | none | 44 / 7,921 | 10 / 1,287; 5 / 389 | 225 | 7 / 1,287 | 7 / 219 | 0 | Pure Lean. Six third-party notices sit beside the copied code and vectors (`Bitcoin/LICENSE-*`), which a split must keep. | **Split out first, if the owner wants Reservoir listings.** It is the largest reusable part: codecs, PSBT, BIP39 and SLIP-132, with proofs and published vectors, and no C. | Medium: a git require of `sha256` (or of lean4-hash), its own proof-bar script and allow-list, and a release whenever `lightning`, `fedimint-invite` or the app needs a change in it. |
 | `lightning` | `bitcoin` | none | 13 / 1,995 | 4 / 639; 1 / 114 | 55 | 3 / 703 | 2 / 731 | 0 | Pure Lean; signatures come through a supplied capability, so no C. | **Split after `bitcoin`, or keep with it.** Useful on its own (BOLT #11, LNURL), but every change to `bitcoin` it relies on then needs two releases. | Medium: same as `bitcoin`, plus pinning a `bitcoin` release. |
 | `fedimint-invite` | `bitcoin` | none | 7 / 688 | 3 / 405; 1 / 61 | 25 | 2 / 160 | 2 / 64 | 0 | Pure Lean; small. | **Keep in the monorepo, or split with `lightning`.** Small and narrow; a repository of its own costs more than it saves. | Medium for its size: the same release coupling to `bitcoin`. |
-| `http-curl` | none | libcurl (OpenSSL backend) in the directory `CURL_LIB_DIR` names and, for a static link, libcurl's own dependencies; one C shim | 4 / 740 | 2 / 297; 0 / 0 | 13 | 5 / 487 | 0 / 0 | 158 | A consumer needs libcurl and `CURL_LIB_DIR` set. The plan expects Lean core's HTTP client to replace it later (`plan.md` §1, HTTPS). | **Keep in the monorepo.** Its interface is shaped by the app's needs and is meant to be replaceable. | Medium: a C build per platform, the static-link wiring in its lakefile, and the localhost TLS test endpoint. |
-| `cyberkrill` | all six | lean4-cli @ `c24fe60` (MIT), copied by the flake into `.lake/packages/Cli`; one C file | 34 / 8,017 | 9 / 2,889; 0 / 0 | 139 | 23 / 3,339 | 0 / 0 | 45 | Not a library to list. Its `require Cli from ".lake" / "packages" / "Cli"` only works where the flake has put lean4-cli there. | **Keep as the monorepo's application.** The static release, the Local and Live suites and `nix flake check` all build it from here. | High if moved: it would pin six packages by git revision and lose the single `nix flake check` over all of them. |
+| `http-rust` | none | Its own Rust crate (`rust/`, 582 lines), built from the committed `Cargo.lock` (ureq 3.6.0, rustls 0.23.49, ring 0.17.14 and 18 more crates) into `liblck_http.a`, in the directory `HTTP_RUST_LIB_DIR` names; one C shim that only converts Lean objects | 4 / 735 | 2 / 297; 0 / 0 | 13 | 4 / 504 | 0 / 0 | 86 | A consumer needs the Rust library built (`nix build .#lck-http`, or `cargo build --release` in `rust/`) and `HTTP_RUST_LIB_DIR` set. The plan expects Lean core's HTTP client to replace it later (`plan.md` §1, HTTPS). | **Keep in the monorepo.** Its interface is shaped by the app's needs and is meant to be replaceable, and its library also carries the app's private-file writer. | Medium: a Rust toolchain and crate fetch per platform, and the localhost TLS test endpoint. |
+| `cyberkrill` | all six | lean4-cli @ `c24fe60` (MIT), copied by the flake into `.lake/packages/Cli`; no native code of its own (its private-file writer is in `http-rust`) | 33 / 8,140 | 9 / 2,889; 0 / 0 | 139 | 23 / 3,339 | 0 / 0 | 0 | Not a library to list. Its `require Cli from ".lake" / "packages" / "Cli"` only works where the flake has put lean4-cli there. | **Keep as the monorepo's application.** The static release, the Local and Live suites and `nix flake check` all build it from here. | High if moved: it would pin six packages by git revision and lose the single `nix flake check` over all of them. |
 
 ## What every split shares
 
@@ -49,4 +50,4 @@ the test drivers and scripts (Lean, Python, C); test data is counted apart.
    repository's `sha256`.
 2. Split `bitcoin`, with `sha256` beside it if lean4-hash is not taken.
 3. Split `lightning` (and `fedimint-invite`, if wanted) against a tagged `bitcoin`.
-4. Keep `secp256k1`, `http-curl` and the app here.
+4. Keep `secp256k1`, `http-rust` and the app here.

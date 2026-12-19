@@ -12,8 +12,9 @@ each pinned source; a release ships them with the binary.
 
 ## 1. The static release binary
 
-`nix build .#cyberkrill-static` links members from the 27 archives in README's static link table.
-Each archive comes from one component below.
+`nix build .#cyberkrill-static` links members from the 13 archives in README's static link table.
+Each archive comes from one component below; the Rust crates inside `liblck_http.a` follow in their
+own table.
 
 | Archives | Component and version | Licence (SPDX) | Copyright notice | Licence files in the source |
 |---|---|---|---|---|
@@ -21,25 +22,46 @@ Each archive comes from one component below.
 | inside `libleanrt.a` | [mimalloc](https://github.com/microsoft/mimalloc) v3.4.5, compiled into Lean's runtime (`mimalloc.cpp.o`) | MIT | Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen | `LICENSE` |
 | `libgmp.a` | [GMP](https://gmplib.org) 6.3.0 | LGPL-3.0-or-later OR GPL-2.0-or-later | Per-file headers: Free Software Foundation, Inc. | `COPYING.LESSERv3`, `COPYINGv3`, `COPYINGv2` |
 | `libuv.a` | [libuv](https://github.com/libuv/libuv) 1.52.1 | MIT; `tree.h` BSD-2-Clause; `inet_pton`/`inet_ntop` ISC | Copyright (c) 2015-present libuv project contributors; Copyright Joyent, Inc. and other Node contributors; `tree.h` Niels Provos; `src/inet.c` Internet Systems Consortium, Inc. | `LICENSE`, `LICENSE-extra` |
-| `libssl.a`, `libcrypto.a` | [OpenSSL](https://www.openssl.org) 3.5.8 | Apache-2.0 | Copyright 1995-2026 The OpenSSL Project Authors | `LICENSE.txt` (no `NOTICE` file) |
 | `libsecp256k1.a` | [libsecp256k1](https://github.com/bitcoin-core/secp256k1) 0.8.0 | MIT | Copyright (c) 2013 Pieter Wuille | `COPYING` |
-| `libcurl.a` | [curl](https://curl.se) 8.22.0 | curl | Copyright (c) 1996 - 2026, Daniel Stenberg, and many contributors | `COPYING` |
-| `libnghttp2.a` | [nghttp2](https://github.com/nghttp2/nghttp2) 1.70.0 | MIT | Copyright (c) 2012, 2014, 2015, 2016 Tatsuhiro Tsujikawa; Copyright (c) 2012, 2014, 2015, 2016 nghttp2 contributors | `COPYING` |
-| `libnghttp3.a` | [nghttp3](https://github.com/ngtcp2/nghttp3) 1.17.0 | MIT | Copyright (c) 2019 nghttp3 contributors | `COPYING` |
-| `libngtcp2.a`, `libngtcp2_crypto_ossl.a` | [ngtcp2](https://github.com/ngtcp2/ngtcp2) 1.23.0 | MIT | Copyright (c) 2016 ngtcp2 contributors | `COPYING` |
-| `libssh2.a` | [libssh2](https://libssh2.org) 1.11.1 | BSD-3-Clause | Copyright (C) 2004-2007 Sara Golemon, and the other holders `COPYING` lists | `COPYING` |
-| `libpsl.a` | [libpsl](https://github.com/rockdaboot/libpsl) 0.21.5 | MIT | Copyright (C) 2014-2024 Tim Rühsen | `COPYING` |
-| inside `libpsl.a` | The [Public Suffix List](https://github.com/publicsuffix/list) at `0f1fa47ec45056a19c2fdcd32a08442de9715d12` (nixpkgs `publicsuffix-list` 0-unstable-2026-09-02), built in | MPL-2.0 | — | `LICENSE` |
-| `libidn2.a` | [libidn2](https://gitlab.com/libidn/libidn2) 2.3.8 | LGPL-3.0-or-later OR GPL-2.0-or-later; its Unicode data under the Unicode licence | Per-file headers: Simon Josefsson, Tim Rühsen; Unicode, Inc. | `COPYING.LESSERv3`, `COPYINGv2`, `COPYING.unicode` |
-| `libunistring.a` | [libunistring](https://www.gnu.org/software/libunistring/) 1.4.2 | LGPL-3.0-or-later OR GPL-2.0-or-later | Per-file headers: Free Software Foundation, Inc. | `COPYING.LIB`, `COPYING`; GPL-2.0 by reference in `README` |
-| `libzstd.a` | [zstd](https://github.com/facebook/zstd) 1.5.7 | BSD-3-Clause OR GPL-2.0-only, taken under BSD-3-Clause | Copyright (c) Meta Platforms, Inc. and affiliates | `LICENSE` |
-| `libbrotlidec.a`, `libbrotlicommon.a` | [brotli](https://github.com/google/brotli) 1.2.0 | MIT | Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors | `LICENSE` |
-| `libz.a` | [zlib](https://zlib.net) 1.3.2 | Zlib | (C) 1995-2026 Jean-loup Gailly and Mark Adler | `LICENSE` |
+| `liblck_http.a` | http-rust's crate `lck-http` 0.1.0 (`packages/http-rust/rust`), with the crates below and Rust 1.98.1's standard library (`std`, `core`, `alloc`, `compiler_builtins`), built by the pinned nixpkgs `pkgsStatic.rustPlatform` | Our crate: MIT OR Apache-2.0. Rust's standard library: MIT OR Apache-2.0, taken under MIT; `compiler_builtins`: MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0) | Our crate: lean-cyberkrill developers; Rust: The Rust Project Developers; compiler-rt: the LLVM Project | `LICENSE-MIT`, `LICENSE-APACHE` in Rust's source; `library/compiler-builtins` licence files |
 | `libc.a` | [musl](https://musl.libc.org) 1.2.6 | MIT | Copyright © 2005-2020 Rich Felker, et al. | `COPYRIGHT` |
 | `libstdc++.a`, `libgcc.a`, `libgcc_eh.a` | [GCC](https://gcc.gnu.org) 16.2.0 runtime libraries | GPL-3.0-or-later WITH GCC-exception-3.1 | Free Software Foundation, Inc. | `COPYING3`, `COPYING.RUNTIME` |
 
 Lean's sources carry one change in this build: `nix/musl/lean-musl.nix` rewrites three link-flag
 lines of `src/CMakeLists.txt`. No file compiled into the binary changes.
+
+### Rust crates in `liblck_http.a`
+
+`packages/http-rust/rust/Cargo.lock` pins every crate. These are the crates compiled into the
+library; `cc`, `shlex` and `find-msvc-tools` only build ring's C and assembly files and are not
+linked. None is under the LGPL or GPL. Crates offered under a choice that includes MIT are taken
+under MIT.
+
+| Crate and version | Licence (SPDX) | Copyright notice | Licence files in the crate |
+|---|---|---|---|
+| [ureq](https://github.com/algesten/ureq) 3.6.0 | MIT OR Apache-2.0 | Copyright (c) 2019 Martin Algesten | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [ureq-proto](https://github.com/algesten/ureq-proto) 0.7.2 | MIT OR Apache-2.0 | Copyright 2022 Martin Algesten | `LICENSE-MIT.txt`, `LICENSE-APACHE.txt` |
+| [utf8-zero](https://github.com/algesten/utf8-zero) 0.8.1 | MIT OR Apache-2.0 | Simon Sapin, Martin Algesten (crate authors; the licence file names none) | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [rustls](https://github.com/rustls/rustls) 0.23.49 | Apache-2.0 OR ISC OR MIT | Copyright (c) 2016 Joseph Birr-Pixton | `LICENSE-MIT`, `LICENSE-ISC`, `LICENSE-APACHE` |
+| [rustls-webpki](https://github.com/rustls/webpki) 0.103.17 | ISC | Copyright 2015 Brian Smith | `LICENSE` |
+| [rustls-pki-types](https://github.com/rustls/pki-types) 1.16.0 | MIT OR Apache-2.0 | Copyright (c) 2023 Dirkjan Ochtman | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [ring](https://github.com/briansmith/ring) 0.17.14 | Apache-2.0 AND ISC | Copyright 2015-2025 Brian Smith; BoringSSL and OpenSSL authors for the code `LICENSE-BoringSSL` covers; the other holders `LICENSE-other-bits` lists | `LICENSE`, `LICENSE-BoringSSL`, `LICENSE-other-bits` (no `NOTICE` file) |
+| [untrusted](https://github.com/briansmith/untrusted) 0.9.0 | ISC | Copyright 2015-2016 Brian Smith | `LICENSE.txt` |
+| [subtle](https://github.com/dalek-cryptography/subtle) 2.6.1 | BSD-3-Clause | Copyright (c) 2016-2024 Isis Agora Lovecruft; Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence | `LICENSE` |
+| [zeroize](https://github.com/RustCrypto/utils) 1.9.2 | Apache-2.0 OR MIT | Copyright (c) 2018-2026 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [getrandom](https://github.com/rust-random/getrandom) 0.2.17 | MIT OR Apache-2.0 | Copyright (c) 2018-2024 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [http](https://github.com/hyperium/http) 1.6.0 | MIT OR Apache-2.0 | Copyright (c) 2017 http-rs authors | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [httparse](https://github.com/seanmonstar/httparse) 1.10.1 | MIT OR Apache-2.0 | Copyright (c) 2015-2025 Sean McArthur | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [bytes](https://github.com/tokio-rs/bytes) 1.12.2 | MIT | Copyright (c) 2018 Carl Lerche | `LICENSE` |
+| [base64](https://github.com/marshallpierce/rust-base64) 0.23.1 | MIT OR Apache-2.0 | Copyright (c) 2025 Alice Maz, Marshall Pierce | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [percent-encoding](https://github.com/servo/rust-url) 2.3.2 | MIT OR Apache-2.0 | Copyright (c) 2013-2025 The rust-url developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [itoa](https://github.com/dtolnay/itoa) 1.0.19 | MIT OR Apache-2.0 | David Tolnay (crate author; the licence file names none) | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [log](https://github.com/rust-lang/log) 0.4.35 | MIT OR Apache-2.0 | Copyright (c) 2014 The Rust Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [once_cell](https://github.com/matklad/once_cell) 1.21.4 | MIT OR Apache-2.0 | Aleksey Kladov (crate author; the licence file names none) | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [libc](https://github.com/rust-lang/libc) 0.2.191 | MIT OR Apache-2.0 | Copyright (c) The Rust Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [cfg-if](https://github.com/rust-lang/cfg-if) 1.0.5 | MIT OR Apache-2.0 | Copyright (c) 2014 Alex Crichton | `LICENSE-MIT`, `LICENSE-APACHE` |
+
+The default `nix build` links the same crates, built for glibc from the same `Cargo.lock`.
 
 ## 2. Compiled into the Lean packages and the app
 

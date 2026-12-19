@@ -3,7 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.Fiat
-import HttpCurl
+import HttpRust
 import Lightning.Lnurl.Url
 import Cyberkrill.TimeoutFlags
 
@@ -271,14 +271,14 @@ def breadcrumb (p : Price) : String :=
   s!"[price-feed] median BTC/{p.currency} = {p.price.fixed 2} from {p.sources.size} feeds: " ++
     String.intercalate ", " (p.sources.toList.map (·.source)) ++ "\n"
 
-def response (feed : Feed) (currency : String) (r : HttpCurl.Response) : Except String (Option Exact) := do
+def response (feed : Feed) (currency : String) (r : HttpRust.Response) : Except String (Option Exact) := do
   if r.status == 404 && feed.missing404 then return none
   if r.status ≥ 400 then throw s!"{feed.label} returned an unsuccessful status: HTTP {r.status}"
   let body := Lightning.Lnurl.lossyUtf8 r.body
   parse feed.source currency body
 
 def fetchOne (feed : Feed) (currency : String) (base : String)
-    (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response))
+    (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response))
     (timeouts : TimeoutConfig := {}) : IO (Except String (Option Exact)) := do
   let result ← request {
     url := base ++ feed.path currency
@@ -296,7 +296,7 @@ structure Result where
 /-- Dedicated tasks are required because the transport blocks its calling
 thread. All tasks start before any wait; collection follows completion order. -/
 def fetch (currency : String) (bases : Array String := feeds.map (·.base))
-    (request := HttpCurl.request) (timeouts : TimeoutConfig := {}) : IO Result := do
+    (request := HttpRust.request) (timeouts : TimeoutConfig := {}) : IO Result := do
   if bases.size != feeds.size then return ⟨.error "Incomplete feed URLs", ""⟩
   let mut tasks := []
   for i in [:feeds.size] do

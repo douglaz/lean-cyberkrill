@@ -3,7 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.Amount
-import HttpCurl
+import HttpRust
 import Cyberkrill.JsonText
 import Cyberkrill.JsonBounds
 import Cyberkrill.RpcFlags
@@ -134,7 +134,7 @@ def resolveAuth (flags : RpcFlags) : IO (Option (String × String)) := do
     catch _ => pure ()
   return pairAuth flags.user flags.password
 
-/-- The URL is caller supplied; HttpCurl owns URL validation, limits and deadlines. -/
+/-- The URL is caller supplied; HttpRust owns URL validation, limits and deadlines. -/
 structure Client where
   url : String
   auth : Option (String × String) := none
@@ -142,7 +142,7 @@ structure Client where
   maxResponseBytes : USize := 1048576
   /-- Deadline for connecting, in milliseconds: the HTTP client's own default. -/
   connectTimeoutMs : UInt32 := 5000
-  /-- Whole-transfer deadline in milliseconds; zero follows HttpCurl's unlimited setting. -/
+  /-- Whole-transfer deadline in milliseconds; zero follows HttpRust's unlimited setting. -/
   totalTimeoutMs : UInt32 := 30000
 
 /-- The client with the limits chosen on the command line; one left out keeps its default. -/
@@ -162,7 +162,7 @@ def decodeValue (value : Json) : Except Error Json := do
       throw (.rpc (error.getObjValAs? Int "code").toOption (error.getObjValAs? String "message").toOption)
   value.getObjVal? "result" |>.mapError (fun _ => Error.missingResult)
 
-def decodeResponse (response : HttpCurl.Response) : Except Error Json := do
+def decodeResponse (response : HttpRust.Response) : Except Error Json := do
   unless response.status >= 200 && response.status < 300 do throw (.http response.status)
   let some body := String.fromUTF8? response.body | throw .malformed
   decodeValue (← (JsonBounds.parseText body).mapError (fun _ => Error.malformed))
@@ -194,7 +194,7 @@ def Client.call (client : Client) (method : String) (params : Array Json)
     (mapResult : String → Json → Json := fun _ value => value) : IO (Except Error Json) := do
   let body := Json.mkObj [("jsonrpc", .str "2.0"), ("id", .str "cyberkrill"),
     ("method", .str method), ("params", .arr params)]
-  match ← HttpCurl.request {
+  match ← HttpRust.request {
       method := .post, url := client.url, basicAuth := client.auth,
       maxResponseBytes := client.maxResponseBytes,
       connectTimeoutMs := client.connectTimeoutMs,

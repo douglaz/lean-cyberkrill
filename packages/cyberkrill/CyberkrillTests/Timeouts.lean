@@ -3,7 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import CyberkrillTests.Support
-import HttpCurlTestSupport
+import HttpRustTestSupport
 import Std.Async.System
 
 /-! The time limits of every command that makes a request: what each request is given when the
@@ -11,11 +11,11 @@ flags are left out and when they are set, that a bad limit is refused before any
 that a real transfer to the loopback endpoint ends below its limit and is cut off above it. -/
 
 namespace CyberkrillTests
-open Cyberkrill Lean HttpCurlTestSupport
+open Cyberkrill Lean HttpRustTestSupport
 
 private abbrev Seen := IO.Ref (Array (String × UInt32 × UInt32))
 
-private def refusedConnection {α : Type} : Except HttpCurl.Error α := .error (.connect 7 "refused")
+private def refusedConnection {α : Type} : Except HttpRust.Error α := .error (.connect 7 "refused")
 
 /-- Services that make no request: each records the limits it was given and fails. -/
 private def recording (seen : Seen) : Services :=
@@ -80,9 +80,9 @@ delays and echoes the request, and its test certificate is used inside the super
 private def callbackTransfers : IO Unit := withEndpoint true fun endpoint => do
   Std.Async.System.setEnvVar "SSL_CERT_FILE" endpoint.caCert.toString
   let seen ← IO.mkRef #[]
-  let request := fun (req : HttpCurl.Request) => do
+  let request := fun (req : HttpRust.Request) => do
     seen.modify (·.push (req.connectTimeoutMs, req.totalTimeoutMs))
-    HttpCurl.request req
+    HttpRust.request req
   let callback := fun (delay : String) (timeouts : TimeoutConfig) =>
     let pay : Lightning.LnurlPayRequest :=
       ⟨endpoint.url ++ delay, ⟨10000⟩, ⟨1000⟩, "", "payRequest", none⟩
@@ -90,7 +90,7 @@ private def callbackTransfers : IO Unit := withEndpoint true fun endpoint => do
   let result ← callback "/delay-50" { connectMs := some 2000, totalMs := some 5000 }
   check "LNURL callback below its limit" (failedWith "malformedResponse: JSON" result)
   let result ← callback "/delay-1500" { connectMs := some 2000, totalMs := some 300 }
-  check "LNURL callback above its limit" (failedWith "lnurlTransport: HttpCurl.Error.timeout" result)
+  check "LNURL callback above its limit" (failedWith "lnurlTransport: HttpRust.Error.timeout" result)
   check "LNURL callback keeps both limits" ((← seen.get) == #[(2000, 5000), (2000, 300)])
 
 /-- Left out, a limit is the command's default; set, it is the value. The durations themselves
@@ -224,10 +224,10 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
     (status == 1 && (err.splitOn "timeout").length == 1 && elapsed < 5000)
   let (status, _, err, _) ← timed (feeds slow) (["convert-amount", "5usd"] ++ short)
   check s!"price feeds above their limit: {err}"
-    (status == 1 && (err.splitOn "HttpCurl.Error.timeout").length == 10)
+    (status == 1 && (err.splitOn "HttpRust.Error.timeout").length == 10)
   -- LNURL: the address's user is the endpoint's wait, asked over plain HTTP.
-  let plain := fun (req : HttpCurl.Request) =>
-    HttpCurl.request { req with url := req.url.replace "https://" "http://" }
+  let plain := fun (req : HttpRust.Request) =>
+    HttpRust.request { req with url := req.url.replace "https://" "http://" }
   let lnurl := { productionServices with lnurlRequest := plain }
   let (status, _, err, elapsed) ← timed lnurl
     (["ln-generate-invoice", s!"delay-50@{authority}", "5sats"] ++ generous)
@@ -236,7 +236,7 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
   let (status, _, err, _) ← timed lnurl
     (["ln-generate-invoice", s!"delay-1500@{authority}", "5sats"] ++ short)
   check s!"LNURL above its limit: {err}"
-    (status == 1 && err.startsWith "lnurlTransport: HttpCurl.Error.timeout")
+    (status == 1 && err.startsWith "lnurlTransport: HttpRust.Error.timeout")
   -- A guardian: asked for its configuration three ways, each under the limit of its own.
   let quickInvite ← inviteFor ("ws://" ++ authority ++ "/delay-50")
   let slowInvite ← inviteFor ("ws://" ++ authority ++ "/delay-1500")
@@ -250,7 +250,7 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
   -- GET and POST each time out, with the same two limits.
   let attempts ← IO.mkRef #[]
   let observed := { productionServices with configRequest := fun req => do
-    let res ← HttpCurl.requestDetailed req
+    let res ← HttpRust.requestDetailed req
     let timedOut := match res with
       | .error (.timeout _ _) => true
       | _ => false
@@ -263,7 +263,7 @@ def timeoutTransfers : IO Unit := withEndpoint false fun endpoint => do
   let invite ← inviteFor ("ws://" ++ authority ++ first) ["ws://" ++ authority ++ second]
   let (status, _, err, _) ← timed observed
     ["fm-fetch-config", invite, "--connect-timeout", "2s", "--timeout", "300ms"]
-  let expected : Array (HttpCurl.Method × String × Bool) := #[
+  let expected : Array (HttpRust.Method × String × Bool) := #[
     (.get, first ++ "/config", false), (.get, final ++ "/config", false),
     (.post, first ++ "/config", false), (.get, final ++ "/config", false),
     (.post, first, false), (.get, final, false),

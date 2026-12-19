@@ -3,14 +3,14 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import CyberkrillTests.Support
-import HttpCurlTestSupport
+import HttpRustTestSupport
 
 /-! `onchain-dca-report` without Bitcoin Core and without the internet: its figures, its cache
 files, its price lookups against the loopback endpoint's transport controls, and what it does
 when a price is missing. Nothing here reaches port 8332 or a home directory. -/
 
 namespace CyberkrillTests
-open Cyberkrill Lean HttpCurlTestSupport DcaReport
+open Cyberkrill Lean HttpRustTestSupport DcaReport
 
 private def failedWith {α : Type} (start : String) : Except Error α → Bool
   | .error e => e.message.startsWith start
@@ -287,7 +287,7 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
     request := fun req => do
       urls.modify (·.push ((req.url.splitOn endpoint.url).getD 1 req.url))
       agents.modify (· ++ (req.headers.filter (·.1 == "User-Agent")).map (·.2))
-      HttpCurl.requestFinalHeaders req
+      HttpRust.request req
     sleep := fun ms => sleeps.modify (·.push ms)
     today := pure "2024-01-02" } : Context)
   let lookup := fun (path date : String) => do

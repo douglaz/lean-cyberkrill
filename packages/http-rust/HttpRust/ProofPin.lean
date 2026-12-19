@@ -2,7 +2,7 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
-import HttpCurl.FinalHeadersProofs
+import HttpRust.FinalHeadersProofs
 
 /-! # Statement pins
 
@@ -10,7 +10,7 @@ Each `rfl` fixes the exact elaborated statement of a headline theorem, so an edi
 strengthens or redirects it fails the build. The definitions the statements rest on are pinned
 too. -/
 
-namespace HttpCurl
+namespace HttpRust
 open FinalHeaders
 
 example : @parseFinalHeaders = fun headerText =>
@@ -53,4 +53,4 @@ example : type_of% @parseFinalHeaders_trailers = (∀ {eol : List Char}, LineEnd
       parseFinalHeaders (String.ofList (head eol (status :: fs) ++ trailers)) =
         parseFinalHeaders (String.ofList (head eol (status :: fs)))) := rfl
 
-end HttpCurl
+end HttpRust

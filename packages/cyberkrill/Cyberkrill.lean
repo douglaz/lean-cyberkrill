@@ -7,7 +7,7 @@ import Secp256k1
 import Bitcoin
 import Lightning
 import FedimintInvite
-import HttpCurl
+import HttpRust
 import Cyberkrill.Capabilities
 import Cyberkrill.App
 import Cyberkrill.CoreRpc

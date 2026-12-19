@@ -147,8 +147,8 @@ be at most 1 MiB.
   that exists is used. With none of them an HTTPS request fails before connecting. On a system that
   keeps its bundle elsewhere, set `SSL_CERT_FILE`.
 - Proxy environment variables are ignored.
-- The static binary (`nix build .#cyberkrill-static`) has a libcurl without GSS-API (Kerberos)
-  support; no command uses it.
+- HTTP and TLS are Rust (ureq with rustls and ring) in both the default and the static binary.
+  Requests use HTTP/1.1 only.
 
 ### `onchain-dca-report`
 

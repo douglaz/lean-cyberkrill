@@ -4,7 +4,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.Lightning
 import Lightning.Lnurl.Models
-import HttpCurl
+import HttpRust
 import Cyberkrill.TimeoutFlags
 
 namespace Cyberkrill.GenerateInvoice
@@ -16,10 +16,10 @@ private def lnurlError (e : Lightning.LnurlError) : Error :=
 /-- reqwest 0.12.28's default policy follows at most ten redirects. Every
 hop uses the supplied capability, retaining its guard, TLS checks and bounds, and has the
 limits to itself: one second to connect and two in all unless the command line chose others. -/
-private def getResponse (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response))
+private def getResponse (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response))
     (timeouts : TimeoutConfig) (url : String) (remaining : Nat) :
-    IO (Except Error HttpCurl.Response) := do
-  let req : HttpCurl.Request := {
+    IO (Except Error HttpRust.Response) := do
+  let req : HttpRust.Request := {
     url := url
     connectTimeoutMs := timeouts.connect 1000
     totalTimeoutMs := timeouts.total 2000
@@ -80,7 +80,7 @@ private def jsonBounded (body : String) : Bool := Id.run do
   return true
 
 /-- HTTP status is intentionally not a JSON success condition. -/
-private def getJson (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response))
+private def getJson (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response))
     (timeouts : TimeoutConfig) (url : String) : IO (Except Error Json) := do
   match ← getResponse request timeouts url 10 with
   | .error e => return .error e
@@ -110,7 +110,7 @@ def accepted (address : String) (amount : Bitcoin.Amount) (comment : Option Stri
 /-- Request an invoice after discovery, enforcing the provider's limits before callback IO. -/
 def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option String)
     (pay : Lightning.LnurlPayRequest)
-    (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response))
+    (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response))
     (timeouts : TimeoutConfig) : IO (Except Error Json) := do
   if amount.msat < pay.minSendable.msat || amount.msat > pay.maxSendable.msat then
     return .error (.lightning s!"Amount {amount.msat} msats is outside allowed range: {pay.minSendable.msat} - {pay.maxSendable.msat} msats")
@@ -126,7 +126,7 @@ def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option
 
 /-- Discover the provider's payment parameters and request an invoice with the same limits. -/
 def fetch (address : String) (amount : Bitcoin.Amount) (comment : Option String)
-    (request := HttpCurl.request) (timeouts : TimeoutConfig := {}) : IO (Except Error Json) := do
+    (request := HttpRust.request) (timeouts : TimeoutConfig := {}) : IO (Except Error Json) := do
   let url ← match Lightning.lightningAddressUrl address >>= Lightning.Lnurl.normalizeUrl with
     | .error e => return .error (lnurlError e)
     | .ok url => pure url
