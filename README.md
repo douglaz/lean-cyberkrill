@@ -668,10 +668,12 @@ Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB
   to 127 levels, exact decimal bounds on selected quotes, and binary64 finite range on
   non-selected numbers). A URL or redirect target in `fm-fetch-config` may be at most 8192 bytes.
 - ureq reads each reply to `fm-fetch-config` before the port sees it. It parses the response head
-  with httparse's default rules, as the Reference's client does, decodes chunked bodies by its own
-  rules, and skips trailer fields unread, so trailers the Reference's client refuses (100 fields, or
-  16 KiB) are accepted. A field name repeated around other fields reaches the port with its values
-  together, in the order received. Conforming servers send none of these.
+  with httparse's default rules, as the Reference's client does, and decodes chunked bodies by its
+  own rules. ureq drops the trailer lines of a chunked body; http-rust keeps them and the port
+  checks them with the field grammar it applies to the head and the Reference client's limits, so
+  a trailer that is not a valid field, 100 trailer fields or a 16 KiB trailer section makes the
+  reply a failed read, as in the Reference. A field name repeated around other fields reaches the
+  port with its values together, in the order received. Conforming servers send none of these.
 
 ## HTTPS certificates
 

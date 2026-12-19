@@ -69,9 +69,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/short-body":
             # Ten bytes announced, four sent, then the connection closes.
             return self.raw(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabcd")
-        if self.path == "/trailers":
-            return self.raw(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-After\r\n\r\n"
-                            b"2\r\nok\r\n0\r\nX-After: body\r\nLocation: /trailer\r\n\r\n")
+        chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-After\r\n\r\n2\r\nok\r\n0\r\n"
+        trailers = {
+            "/trailers": b"X-After: body\r\nLocation: /trailer\r\n",
+            # A value byte that is not UTF-8 is still a valid field value.
+            "/trailers-raw": b"X-After: caf\xe9\r\n",
+            "/trailers-malformed": b"X-Bad Name: value\r\n",
+            "/trailers-many": b"".join(b"X-T%d: v\r\n" % i for i in range(100)),
+            # One field past 16 KiB but inside the native side's cap, and one past the cap.
+            "/trailers-large": b"X-Big: " + b"v" * 16400 + b"\r\n",
+            "/trailers-overflow": b"X-Big: " + b"v" * 20000 + b"\r\n",
+        }
+        if self.path in trailers:
+            return self.raw(chunked + trailers[self.path] + b"\r\n")
+        if self.path == "/head-then-stall":
+            # The final head and two of ten body bytes at once, then nothing until the deadline.
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nab")
+            self.wfile.flush()
+            time.sleep(4)
+            self.close_connection = True
+            return
         if options.get("redirect", 0) > 0:
             target = "/".join(f"redirect-{options['redirect'] - 1}" if s.startswith("redirect-") else s
                               for s in segments)

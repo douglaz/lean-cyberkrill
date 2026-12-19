@@ -22,12 +22,20 @@ private def isTls : Except Error Response → Bool
 
 private def is2xx (r : Response) : Bool := r.status >= 200 && r.status < 300
 
+private def isTimeout {α : Type} : Except Error α → Bool
+  | .error (.timeout 28 _) => true
+  | _ => false
+
+private def isInvalidInput {α : Type} : Except Error α → Bool
+  | .error (.transport 43 "Invalid request input") => true
+  | _ => false
+
 private def caseNames : Array String :=
   #["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9",
-    "T10", "T11", "T12", "T13",
-    "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9",
-    "F1", "F2", "F3", "F4", "F5", "F6", "F7",
-    "E1", "E2", "V1", "P1", "B1"]
+    "T10", "T11", "T12", "T13", "T14",
+    "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8",
+    "E1", "E2", "V1", "P1", "B1", "B2"]
 
 private def runCase (name http tls closed ca : String) : IO Unit := do
   let base : Request := { url := http ++ "/echo", totalTimeoutMs := 3000 }
@@ -104,6 +112,15 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
     check "T13 one byte over limit" (match ← request { base with
         url := http ++ "/one-over", maxResponseBytes := 64 } with
       | .error (.tooLarge n) => n == 64 | _ => false)
+  | "T14" =>
+    -- Basic credentials beside a caller Authorization header would send two; both are refused.
+    for header in ["Authorization", "authorization", "AuThOrIzAtIoN"] do
+      let req := { base with
+        url := http ++ "/auth"
+        headers := #[(header, "Bearer synthetic-token")]
+        basicAuth := some ("synthetic-user", "synthetic-password") }
+      check s!"T14 request refuses {header} with basicAuth" (isInvalidInput (← request req))
+      check s!"T14 requestDetailed refuses {header} with basicAuth" (isInvalidInput (← requestDetailed req))
   | "F1" | "F2" =>
     -- 103 Early Hints carries fields of its own before the final 302.
     let url := http ++ (if name == "F1" then "/early-hints" else "/early-hints-bare-lf")
@@ -126,10 +143,29 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
     check "F3 status and body" (r.status == 200 && r.body == "ok".toUTF8)
     check "F3 fields" (r.headers == #[("x-line-ending", "bare"), ("content-length", "2")])
   | "F4" =>
-    let r ← success "F4 trailers" (← request { base with url := http ++ "/trailers" })
-    check "F4 status and body" (r.status == 200 && r.body == "ok".toUTF8)
-    check "F4 trailer lines are not headers"
-      (r.headers == #[("transfer-encoding", "chunked"), ("trailer", "X-After")])
+    -- Valid trailers, one with a value byte that is not UTF-8: the trailer lines are not headers.
+    for path in ["/trailers", "/trailers-raw"] do
+      let r ← success s!"F4 {path} request" (← request { base with url := http ++ path })
+      check s!"F4 {path} request ignores the trailers" (r.status == 200 && r.body == "ok".toUTF8 &&
+        r.headers == #[("transfer-encoding", "chunked"), ("trailer", "X-After")])
+      let .ok detailed ← requestDetailed { base with url := http ++ path }
+        | throw <| IO.userError s!"assertion failed: F4 {path} detailed request"
+      check s!"F4 {path} valid trailers pass the detailed request" (detailed.bodyError.isNone &&
+        detailed.body == "ok".toUTF8 && detailed.headers == r.headers)
+  | "F8" =>
+    -- A malformed trailer field, 100 fields, a 16 KiB section and one past the native cap, over
+    -- HTTP, and a malformed field over TLS: each completes with an invalid-trailer body error.
+    let cases : List (String × Request) :=
+      ["/trailers-malformed", "/trailers-many", "/trailers-large", "/trailers-overflow"].map
+        (fun path => (path, { base with url := http ++ path })) ++
+      [("TLS /trailers-malformed", { tlsReq with url := tls ++ "/trailers-malformed", caFallback := some ca })]
+    for (label, req) in cases do
+      let .ok detailed ← requestDetailed req
+        | throw <| IO.userError s!"assertion failed: F8 {label} detailed request"
+      check s!"F8 {label} invalid trailer" (detailed.status == 200 && detailed.body == "ok".toUTF8 &&
+        match detailed.bodyError with
+        | some (.transport 8 "Invalid response trailer") => true
+        | _ => false)
   | "F5" =>
     -- Values keep their bytes and a repeated name keeps both values, in order.
     let url := http ++ "/fields"
@@ -165,6 +201,26 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
   | "C6" => check "C6 missing hook" (isTls (← request { tlsReq with caFallback := some (ca ++ ".missing") }))
   | "C7" => check "C7 plain HTTP without CA" (is2xx (← success "C7 plain HTTP without CA" (← request base)))
   | "C8" => check "C8 environment precedence" (isTls (← request { tlsReq with caFallback := some ca }))
+  | "C10" =>
+    -- A CA bundle that never opens (a FIFO with no writer) is bounded by the connect limit.
+    let dir ← IO.FS.createTempDir
+    let fifo := dir / "stalled-ca.pem"
+    try
+      let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo.toString] }
+      check s!"C10 mkfifo exit {made.exitCode}" (made.exitCode == 0)
+      let stalled := { tlsReq with caFallback := some fifo, connectTimeoutMs := 100 }
+      let start ← IO.monoMsNow
+      check "C10 stalled CA bundle times out" (isTimeout (← request stalled))
+      check "C10 timeout bound" ((← IO.monoMsNow) - start <= 600)
+      -- Seven more stalled reads fill the eight helper threads; the next request is refused at
+      -- once, as no usable CA bundle, instead of starting a ninth.
+      for _ in [0:7] do
+        check "C10 stalled again" (isTimeout (← request stalled))
+      check "C10 helper threads bounded" (match ← request stalled with
+        | .error (.tls 77 _) => true | _ => false)
+    finally
+      if ← fifo.pathExists then IO.FS.removeFile fifo
+      IO.FS.removeDir dir
   | "C9" =>
     check "C9 initial missing CA" (isTls (← request tlsReq))
     Std.Async.System.setEnvVar "SSL_CERT_FILE" ca
@@ -188,6 +244,12 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
     check "B1 detailed request keeps the head and the bytes read" (detailed.status == 200 &&
       detailed.body == "abcd".toUTF8 && detailed.headers == #[("content-length", "10")] &&
       match detailed.bodyError with | some (.transport 18 _) => true | _ => false)
+  | "B2" =>
+    -- The final head arrives at once and the body stalls: the deadline stays a transport error.
+    let start ← IO.monoMsNow
+    let result ← requestDetailed { base with url := http ++ "/head-then-stall", totalTimeoutMs := 300 }
+    check "B2 detailed body timeout" (isTimeout result)
+    check "B2 timeout bound" ((← IO.monoMsNow) - start <= 1500)
   | _ => throw <| IO.userError s!"unknown case: {name}"
 
 /-- The endpoint launcher cleans up after itself, so a failed case leaves nothing running. -/
@@ -234,8 +296,8 @@ private def runTests (only : Option String) : IO Unit := do
           check s!"{name} child exit {result.exitCode}" (result.exitCode == 0)
           IO.println s!"{name}: PASS"
           count := count + 1
-        check "pinned case count" (count == if only.isSome then 1 else 34)
-        IO.println s!"http-rust cases: {count}/{if only.isSome then 1 else 34}"
+        check "pinned case count" (count == if only.isSome then 1 else 38)
+        IO.println s!"http-rust cases: {count}/{if only.isSome then 1 else 38}"
 
 def main (args : List String) : IO Unit := do
   match args with

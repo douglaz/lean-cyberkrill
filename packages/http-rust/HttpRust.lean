@@ -36,7 +36,8 @@ structure Request where
   headers : Array (String × String) := #[]
   /-- POST body bytes. `some` is rejected for GET, even if empty. -/
   body : Option ByteArray := none
-  /-- Optional HTTP basic-auth username and password. -/
+  /-- Optional HTTP basic-auth username and password. Refused beside a caller
+  `Authorization` header (any case), so the request never carries two. -/
   basicAuth : Option (String × String) := none
   /-- Inclusive body-byte limit, representable in the platform's address size. -/
   maxResponseBytes : USize := 1048576
@@ -96,7 +97,9 @@ private structure RawResponse where
 
 /-- `headers` holds each name, a NUL byte, the value and a NUL byte. The native side returns
 the final response head as a status line and one line per field, each ending in CRLF, then a
-blank line, so the parsers below read the head that was received. -/
+blank line, so the parsers below read the head that was received. After a complete chunked body
+the trailer lines follow that blank line as received, cut past 16 KiB with a line that is not a
+field. -/
 @[extern "lck_http_request"]
 private opaque perform (post : Bool) (url : @& String) (headers : @& String)
     (body : @& ByteArray) (auth : Bool) (user password : @& String)
@@ -266,9 +269,18 @@ private def parseDetailedHeaders (bytes : ByteArray) : ParsedHeaders := Id.run d
       | some field => result := { result with headers := result.headers.push field }
   return result
 
+/-- The native head up to its blank line, without the trailer lines after it: `request` reads
+no trailer, so their bytes never decide whether the head decodes as UTF-8. -/
+private def finalHead (bytes : ByteArray) : ByteArray := Id.run do
+  for i in [3:bytes.size] do
+    if bytes[i - 3]! == 13 && bytes[i - 2]! == 10 && bytes[i - 1]! == 13 && bytes[i]! == 10 then
+      return bytes.extract 0 (i + 1)
+  return bytes
+
 /-- Send a GET or POST with no redirects or environment proxies. Only HTTP(S) URLs
 without embedded credentials are accepted. NUL in C-string inputs, invalid header
-names, CR/LF in values, and GET bodies return a structured error before connecting.
+names, CR/LF in values, GET bodies, and basic credentials beside an `Authorization`
+header return a structured error before connecting.
 HTTPS selects SSL_CERT_FILE per request, then the test hook, then system probes. -/
 private def requestImpl (req : Request) (detailed : Bool) :
     IO (Except Error AcquiredResponse) := do
@@ -284,6 +296,7 @@ private def requestImpl (req : Request) (detailed : Bool) :
   let (user, password) := req.basicAuth.getD ("", "")
   let fallback := req.caFallback.map (·.toString) |>.getD ""
   if hasNul user || user.contains ':' || hasNul password || hasNul fallback then return invalid
+  if req.basicAuth.isSome && req.headers.any (·.1.toLower == "authorization") then return invalid
   let raw ← perform (req.method == .post) req.url
     (String.join (req.headers.toList.map fun (name, value) => name ++ "\x00" ++ value ++ "\x00"))
     (req.body.getD ByteArray.empty)
@@ -314,7 +327,7 @@ private def requestImpl (req : Request) (detailed : Bool) :
     headers := parsed.headers.map fun (name, value) => (name, (String.fromUTF8? value).getD "")
     headerBytes := some parsed.headers
   else
-    let some headerText := String.fromUTF8? raw.headers
+    let some headerText := String.fromUTF8? (finalHead raw.headers)
       | return .error (.transport 8 "Invalid response header encoding")
     headers := parseFinalHeaders headerText
   return .ok {

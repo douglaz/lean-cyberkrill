@@ -10,7 +10,9 @@ library comes from the build environment.
 
 - `rust/`: a Rust crate built as the static library `liblck_http.a` from the committed `Cargo.lock`
   (ureq 3.6.0, rustls 0.23.49, ring 0.17.14 and the crates they use; no OpenSSL, no compiled-in CA
-  roots). Every network, TLS, CA-file, deadline and size decision is made here. The library also
+  roots). Every network, TLS, CA-file, deadline and size decision is made here. The CA bundle read
+  and the name lookup count against the connect limit and run on at most eight helper threads at
+  once; a request that finds them all held by stalled calls fails at once. The library also
   holds the private-file writer the `cyberkrill` app calls (`rust/src/private_file.rs`), because an
   executable links one Rust static library at most.
 - `lean_ffi.c`: the shim between Lean objects and the Rust functions. It converts strings and byte
@@ -39,14 +41,15 @@ All in `HttpRust`:
 | Name | What it does |
 |---|---|
 | `request : Request → IO (Except Error Response)` | The final status, the fields of the final response head (read by `parseFinalHeaders`) and the body; an incomplete body is an error |
-| `requestDetailed` | The same request, with field values also available as bytes and body read failures reported separately (`bodyError`) beside the status, fields and bytes received |
+| `requestDetailed` | The same request, with field values also available as bytes. A failure after the final head (receive failure, early close, short body, or an invalid trailer: a malformed field, 100 fields or a 16 KiB section) is reported in `bodyError` beside the status, fields and bytes received; the byte limit (`tooLarge`) and the deadlines (`timeout`) stay errors |
 | `validResponseHeaders` | Whether a response head and trailers pass the detailed operation's grammar |
 | `parseFinalHeaders` | The fields of the final response head in a header text |
 | `version` | The linked ureq, rustls and ring versions |
 
 `Request` sets the method, URL, headers, body, basic authentication, `maxResponseBytes` (default
 1 MiB), `connectTimeoutMs` (default 5 s, covering name resolution, TCP and the TLS handshake) and
-`totalTimeoutMs` (default 30 s, up to the last body byte). An HTTP error status is an ordinary
+`totalTimeoutMs` (default 30 s, up to the last body byte). Basic authentication beside an
+`Authorization` header, in any case, is refused as invalid input. An HTTP error status is an ordinary
 `Response`. `Error` covers connection, time limit, TLS, size and other transport failures, each
 with a fixed code and message that never contain request data. A 1xx interim response never
 reaches the caller. Fields come in the order ureq keeps them: by first appearance of each name,
