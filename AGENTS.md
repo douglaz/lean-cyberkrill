@@ -40,10 +40,13 @@ vector) and avoid the ones it lists.
   run the test offline inside `unshare -rn sh -c 'ip link set lo up && …'` with `HOME` set to a temp
   dir. What it prints answers a question; it is not a Published vector and is never committed.
 - **Package boundaries.** Pure packages never import `secp256k1` or `http-rust`. Curve operations reach
-  pure code as a supplied structure of functions. The only native code is the secp256k1 binding (C)
-  and http-rust's Rust library (`packages/http-rust/rust`: HTTP, TLS and the app's private-file
-  writer) with its C shim, which only converts Lean objects. Rust crates come from the committed
-  `Cargo.lock`. Proofs that need Mathlib go in a separate `<pkg>-proofs` package.
+  pure code as a supplied structure of functions. The only native code is Rust, in one Cargo
+  workspace (`rust/`): secp256k1's curve operations over k256 (`rust/secp`) and http-rust's HTTP,
+  TLS and the app's private-file writer (`rust/http`), each with a C shim in its package that only
+  converts Lean objects. No third-party C library is linked. An executable links one Rust static
+  library at most: the secp256k1 and http-rust lakefiles take the combined `liblck_native.a`
+  whenever the Lake workspace holds both. Rust crates come from the committed `rust/Cargo.lock`.
+  Proofs that need Mathlib go in a separate `<pkg>-proofs` package.
 - **How behaviour is checked.** By a Proof, or by an End-to-end test against a Real service. Offline
   commands rest on library proofs and Published vectors. No Stubs: nothing plays back recorded or
   synthetic service responses. The localhost endpoint in `packages/http-rust/test` stands for no

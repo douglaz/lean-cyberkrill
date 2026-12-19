@@ -8,25 +8,37 @@ library comes from the build environment.
 
 ## Native code and environment
 
-- `rust/`: a Rust crate built as the static library `liblck_http.a` from the committed `Cargo.lock`
-  (ureq 3.6.0, rustls 0.23.49, ring 0.17.14 and the crates they use; no OpenSSL, no compiled-in CA
-  roots). Every network, TLS, CA-file, deadline and size decision is made here. The CA bundle read
-  and the name lookup count against the connect limit and run on at most eight helper threads at
-  once; a request waits for a free slot within its connect and total limits. The library also
-  holds the private-file writer the `cyberkrill` app calls (`rust/src/private_file.rs`), because an
-  executable links one Rust static library at most.
+- [`rust/http`](../../rust/http) (at the repository root): the Rust crate `lck-http-core`, built
+  from the workspace's committed `rust/Cargo.lock` (ureq 3.6.0, rustls 0.23.49, ring 0.17.14 and
+  the crates they use; no OpenSSL, no compiled-in CA roots). Every network, TLS, CA-file, deadline
+  and size decision is made here. The CA bundle read and the name lookup count against the connect
+  limit and run on at most eight helper threads at once; a request waits for a free slot within
+  its connect and total limits. The crate also holds the private-file writer the `cyberkrill` app
+  calls (`rust/http/src/private_file.rs`).
 - `lean_ffi.c`: the shim between Lean objects and the Rust functions. It converts strings and byte
   arrays to pointer and length pairs and back, and holds no other logic.
 
-`lakefile.lean` reads one environment variable:
+An executable links one Rust static library at most: two would each carry Rust's standard library
+and collide on its symbols (`rust_eh_personality` and the rest). The crate is therefore a library
+crate in one Cargo workspace with the `secp256k1` package's crate (`rust/Cargo.toml`), and the
+workspace packages it into two static libraries this package can link:
+
+| Archive | Holds | Linked when |
+|---|---|---|
+| `liblck_http.a` | this crate | the Lake workspace does not hold `secp256k1` (this package built alone) |
+| `liblck_native.a` | this crate and `secp256k1`'s | the Lake workspace holds `secp256k1` too, as the `cyberkrill` app's does |
+
+`secp256k1`'s lakefile makes the same choice, so a build with both packages links
+`liblck_native.a` once and no other Rust static library. `lakefile.lean` reads one environment
+variable:
 
 | Variable | Meaning |
 |---|---|
-| `HTTP_RUST_LIB_DIR` | Required. Directory holding `liblck_http.a`. The build stops with an error when it is unset or the file is missing. |
+| `LCK_NATIVE_LIB_DIR` | Required. Directory holding the workspace's static libraries. The build stops with an error when it is unset or the archive it needs is missing. |
 
-`nix develop` sets it to the library the flake builds (`nix build .#lck-http`; `.#lck-http-static`
-is the musl build the static release links). Outside Nix, `cargo build --release` in `rust/` writes
-the library to `rust/target/release`.
+`nix develop` sets it to the libraries the flake builds (`nix build .#lck-native`;
+`.#lck-native-static` is the musl build the static release links). Outside Nix, `cargo build
+--release` in `rust/` writes them to `rust/target/release`.
 
 At run time the library reads `SSL_CERT_FILE`: HTTPS trusts the PEM bundle it names, and only that
 one, even when it cannot be read. When it is unset or empty, the first of
