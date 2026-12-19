@@ -24,8 +24,8 @@
 
       # The official Lean v4.35.0 release, patched the way nixpkgs' elan patches toolchains:
       # set the ELF interpreter, and route lake/leanc through nix's cc so linking honours NIX_LDFLAGS.
-      # Prepend -L${pkgs.openssl.out}/lib so -lssl -lcrypto resolve to curl's shared nix OpenSSL
-      # ahead of the toolchain's static archives (decision B).
+      # The toolchain's link flags still name -lssl -lcrypto; they resolve to its own static
+      # archives, from which nothing here takes a member (scripts/check-native-deps.sh).
       lean = pkgs.stdenv.mkDerivation {
         pname = "lean4-bin";
         version = "4.35.0";
@@ -52,7 +52,7 @@
           mv leanc leanc.orig
           cat > cc <<EOF
           #!${pkgs.runtimeShell}
-          exec ${cc}/bin/cc -L${pkgs.openssl.out}/lib "\$@" -L$out/lib
+          exec ${cc}/bin/cc "\$@" -L$out/lib
           EOF
           cat > lake <<EOF
           #!${pkgs.runtimeShell}
@@ -60,7 +60,7 @@
           EOF
           cat > leanc <<EOF
           #!${pkgs.runtimeShell}
-          LEAN_CC="\''${LEAN_CC:-$out/bin/cc}" exec -a "\$0" $out/bin/leanc.orig -L${pkgs.openssl.out}/lib "\$@" -L$out/lib
+          LEAN_CC="\''${LEAN_CC:-$out/bin/cc}" exec -a "\$0" $out/bin/leanc.orig "\$@" -L$out/lib
           EOF
           chmod +x cc lake leanc
           ln -sf ${cc}/bin/ar llvm-ar
@@ -68,7 +68,35 @@
       };
 
       # Every package, in dependency order; the app comes last.
-      lakePackages = [ "sha256" "secp256k1" "bitcoin" "lightning" "fedimint-invite" "http-curl" "cyberkrill" ];
+      lakePackages = [ "sha256" "secp256k1" "bitcoin" "lightning" "fedimint-invite" "http-rust" "cyberkrill" ];
+
+      # The native half of http-rust (packages/http-rust/rust): HTTP(S) over ureq and rustls with
+      # ring, and the app's private-file writer, as the static library liblck_http.a. Cargo.lock
+      # pins every crate; each is a fixed-output fetch, so the build itself is offline. One build
+      # for glibc (the default package and the dev shell), one for musl (the static release).
+      httpRustLib = rustPlatform: rustPlatform.buildRustPackage {
+        pname = "lck-http";
+        version = "0.1.0";
+        src = pkgs.lib.fileset.toSource {
+          root = ./packages/http-rust/rust;
+          fileset = pkgs.lib.fileset.unions (map (f: ./packages/http-rust/rust + "/${f}")
+            [ "Cargo.toml" "Cargo.lock" "build.rs" "src" ]);
+        };
+        cargoLock.lockFile = ./packages/http-rust/rust/Cargo.lock;
+        # Behaviour is tested from Lean: packages/http-rust/HttpRustTests.lean.
+        doCheck = false;
+        installPhase = ''
+          runHook preInstall
+          lib=$(find target -path '*/release/liblck_http.a')
+          [ "$(echo "$lib" | wc -l)" = 1 ] || { echo "expected one liblck_http.a: $lib" >&2; exit 1; }
+          install -Dm644 "$lib" $out/lib/liblck_http.a
+          runHook postInstall
+        '';
+        # An archive: no store path inside, not even a crate source path in a panic message.
+        allowedReferences = [ ];
+      };
+      lckHttp = httpRustLib pkgs.rustPlatform;
+      lckHttpStatic = httpRustLib pkgs.pkgsStatic.rustPlatform;
 
       wycheproofJson = "${wycheproof}/testvectors_v1/ecdsa_secp256k1_sha256_p1363_test.json";
       wycheproofDigests = pkgs.runCommand "secp256k1-verify-digests" {
@@ -92,9 +120,7 @@
         WYCHEPROOF_DER_JSON = "${wycheproof}/testvectors_v1/ecdsa_secp256k1_sha256_test.json";
         WYCHEPROOF_DIGESTS = "${wycheproofDigests}";
         SECP256K1_LIB_DIR = "${pkgs.secp256k1}/lib";
-        CURL_LIB_DIR = "${pkgs.curl.out}/lib";
-        OPENSSL_LIB_DIR = "${pkgs.openssl.out}/lib";
-        OPENSSL_VERSION = pkgs.openssl.version;
+        HTTP_RUST_LIB_DIR = "${lckHttp}/lib";
       };
 
       # The app's sources, for the default build and the static one.
@@ -109,7 +135,7 @@
         src = appSource;
         # lake check refuses to start unless `which` finds git, though every dependency here is a path.
         nativeBuildInputs = [ lean pkgs.glibc.bin pkgs.binutils pkgs.python3 pkgs.openssl pkgs.gitMinimal pkgs.which ];
-        buildInputs = [ pkgs.secp256k1 pkgs.curl pkgs.openssl ];
+        buildInputs = [ pkgs.secp256k1 ];
         buildPhase = ''
           export HOME=$TMPDIR
           mkdir -p packages/cyberkrill/.lake/packages
@@ -118,7 +144,8 @@
           for p in ${pkgs.lib.concatStringsSep " " lakePackages}; do
             (cd packages/$p && lake build --wfail && lake test)
           done
-          bash scripts/check-link-spike.sh
+          bash scripts/check-native-deps.sh packages/cyberkrill/.lake/build/bin/cyberkrill
+          bash scripts/check-native-deps.sh packages/http-rust/.lake/build/bin/HttpRustTests
           bash scripts/check-proof-bar.sh
         '';
         # The app alone goes to $out. The two suite executables get an output of their own, so
@@ -187,6 +214,7 @@
       # lean-musl: no check depends on it. See nix/musl/cyberkrill-static.nix.
       cyberkrillStatic = import ./nix/musl/cyberkrill-static.nix {
         inherit pkgs leanMusl lean4-cli;
+        lckHttp = lckHttpStatic;
         src = appSource;
         inherit (cyberkrill) version;
       };
@@ -196,6 +224,8 @@
         default = cyberkrill;
         live-suite = liveSuite;
         inherit lean;
+        lck-http = lckHttp;
+        lck-http-static = lckHttpStatic;
         lean-musl = leanMusl;
         cyberkrill-static = cyberkrillStatic;
       };
@@ -238,7 +268,7 @@
             lean pkgs.glibc.bin pkgs.binutils pkgs.python3 pkgs.openssl pkgs.util-linux pkgs.iproute2
             pkgs.gitMinimal pkgs.which
           ];
-          buildInputs = [ pkgs.secp256k1 pkgs.curl pkgs.openssl ];
+          buildInputs = [ pkgs.secp256k1 ];
         });
         # The shell of the musl toolchain probe, nix/musl/build-lean-musl.sh. The sandboxed build
         # is `nix build .#lean-musl`.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 # Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
-"""Loopback endpoint for the C binding's transport tests. It echoes requests and stands for no service.
+"""Loopback endpoint for the native binding's transport tests. It echoes requests and stands for no service.
 
 Path segments ask for transport behaviour, in any combination: `delay-<ms>` waits before replying,
 `status-<code>` replies with that status, and `redirect-<n>` answers 302 to the same path with
@@ -62,6 +62,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.raw(b"HTTP/1.1 103 Early Hints\r\nLocation: /stall\r\n\r\n" + final)
         if self.path == "/bare-lf":
             return self.raw(b"HTTP/1.1 200 OK\nX-Line-Ending: bare\nContent-Length: 2\n\nok")
+        if self.path == "/fields":
+            # A repeated name around another, and a value that is not UTF-8.
+            return self.raw(b"HTTP/1.1 200 OK\r\nX-Dup: one\r\nX-Other: other\r\nX-Dup: two\r\n"
+                            b"X-Raw: caf\xe9\r\nContent-Length: 2\r\n\r\nok")
+        if self.path == "/short-body":
+            # Ten bytes announced, four sent, then the connection closes.
+            return self.raw(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabcd")
         if self.path == "/trailers":
             return self.raw(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-After\r\n\r\n"
                             b"2\r\nok\r\n0\r\nX-After: body\r\nLocation: /trailer\r\n\r\n")

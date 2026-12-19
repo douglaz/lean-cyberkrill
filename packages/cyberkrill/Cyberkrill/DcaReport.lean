@@ -179,8 +179,8 @@ def historyUrl : String := "https://api.coingecko.com/api/v3/coins/bitcoin/histo
 variable of the released command. -/
 structure Context where
   history : String := historyUrl
-  request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response) :=
-    HttpCurl.requestFinalHeaders
+  request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response) :=
+    HttpRust.request
   client : RpcFlags → IO CoreRpc.Client := CoreRpc.Client.ofFlags
   call : CoreRpc.Client → String → Array Json → IO (Except CoreRpc.Error Json) :=
     fun client method params => client.call method params
@@ -291,18 +291,18 @@ def historyQuery (base date : String) : Option String :=
   | [year, month, day] => some s!"{base}?date={day}-{month}-{year}"
   | _ => none
 
-private def transportError : HttpCurl.Error → Error
+private def transportError : HttpRust.Error → Error
   | .timeout .. => failure "dcaHistoryTimeout: The price history did not answer within the time limit"
   | .tooLarge _ => failure "dcaHistoryJson: bytes"
   | .connect .. => failure "dcaHistoryTransport: connect"
   | .tls .. => failure "dcaHistoryTransport: TLS"
-  | .curl .. => failure "dcaHistoryTransport: transfer"
+  | .transport .. => failure "dcaHistoryTransport: transfer"
 
 /-- One history lookup: the answer after at most ten redirects (301, 302, 303, 307, 308), all
 inside one time limit. Each request gets what is left of it. Only the final response head's
 `Location` is followed. -/
 def historyResponse (context : Context) (timeouts : TimeoutConfig) (url : String) :
-    IO (Except Error HttpCurl.Response) := do
+    IO (Except Error HttpRust.Response) := do
   let limit := (timeouts.total 30000).toNat
   let started ← context.now
   let mut url := url

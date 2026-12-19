@@ -2,17 +2,18 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
-import HttpCurl.FinalHeaders
-import HttpCurl.ProofPin
+import HttpRust.FinalHeaders
+import HttpRust.ProofPin
 
-/-! # HttpCurl
+/-! # HttpRust
 
-A bounded HTTP(S) client over libcurl. Requests are synchronous IO actions. -/
+A bounded HTTP/1.1 client over Rust's ureq, with TLS by rustls and its ring provider. Requests
+are synchronous IO actions. -/
 
-namespace HttpCurl
+namespace HttpRust
 
-/-- Report the linked libcurl and TLS backend versions; performs no network I/O. -/
-@[extern "lck_curl_version"]
+/-- Report the linked ureq, rustls and ring versions; performs no network I/O. -/
+@[extern "lck_http_version"]
 opaque version : IO String
 
 /-- Supported HTTP methods. GET requests cannot carry a body. -/
@@ -23,9 +24,9 @@ inductive Method where
   | post
   deriving BEq, Repr
 
-/-- Request settings. Timeouts are milliseconds (zero uses curl's defaults: connect
-300 seconds, total unlimited). The limit counts body bytes, inclusive. `caFallback`
-is a test-only replacement for the system bundle probe list. -/
+/-- Request settings. Timeouts are milliseconds (zero means: connect 300 seconds, total
+unlimited). The limit counts body bytes, inclusive. `caFallback` is a test-only
+replacement for the system bundle probe list. -/
 structure Request where
   /-- HTTP verb; defaults to GET. -/
   method : Method := .get
@@ -39,7 +40,8 @@ structure Request where
   basicAuth : Option (String × String) := none
   /-- Inclusive body-byte limit, representable in the platform's address size. -/
   maxResponseBytes : USize := 1048576
-  /-- Connect timeout in milliseconds; zero means curl's 300-second default. -/
+  /-- Limit for name resolution, TCP connect and TLS handshake together, in milliseconds;
+  zero means 300 seconds. -/
   connectTimeoutMs : UInt32 := 5000
   /-- Whole-transfer timeout in milliseconds; zero disables this timeout. -/
   totalTimeoutMs : UInt32 := 30000
@@ -51,14 +53,19 @@ HTTP error statuses such as 401 are ordinary responses. -/
 structure Response where
   /-- Final HTTP status code. -/
   status : UInt32
-  /-- Lowercase names and trimmed UTF-8 values, including duplicate headers. -/
+  /-- The fields of the final response head: lowercase names and trimmed UTF-8 values,
+  duplicates kept. -/
   headers : Array (String × String)
   /-- Unmodified response body bytes. -/
   body : ByteArray
 
-/-- Transport failures. Messages contain fixed descriptions or libcurl's static error
-text, never request data.
-`tooLarge` carries the requested body-byte limit; other variants carry a CURLcode. -/
+/-- Transport failures. Messages are fixed descriptions, never request data.
+`tooLarge` carries the requested body-byte limit; the other variants carry a result code:
+6 name not resolved, 7 no connection, 8 invalid or incomplete response head, 18 body shorter
+than announced or cut off, 23 response head over 64 KiB, 28 deadline expired, 35 TLS handshake
+or certificate verification failed, 43 invalid request input, 52 connection closed before a
+complete response head, 55 request not sent, 56 receive failure, 77 no usable CA bundle, and
+2 an internal failure. A code changes only with a version bump. -/
 inductive Error where
   /-- Host resolution or connection establishment failed. -/
   | connect (code : UInt32) (message : String)
@@ -68,8 +75,8 @@ inductive Error where
   | tls (code : UInt32) (message : String)
   /-- The response body exceeded the inclusive requested limit. -/
   | tooLarge (limit : USize)
-  /-- Another curl failure, or invalid input detected by the wrapper. -/
-  | curl (code : UInt32) (message : String)
+  /-- Another transport failure, or invalid input detected before connecting. -/
+  | transport (code : UInt32) (message : String)
   deriving Repr
 
 /-- A final acquired response may have a failed body/trailer read. Receive,
@@ -87,17 +94,29 @@ private structure RawResponse where
   code : UInt32
   status : UInt32
 
-@[extern "lck_curl_request"]
-private opaque perform (post : Bool) (url : @& String) (headers : @& Array String)
+/-- `headers` holds each name, a NUL byte, the value and a NUL byte. The native side returns
+the final response head as a status line and one line per field, each ending in CRLF, then a
+blank line, so the parsers below read the head that was received. -/
+@[extern "lck_http_request"]
+private opaque perform (post : Bool) (url : @& String) (headers : @& String)
     (body : @& ByteArray) (auth : Bool) (user password : @& String)
     (limit : USize) (connectMs totalMs : UInt32) (hasFallback : Bool)
-    (fallback : @& String) (http1 : Bool) : IO RawResponse
+    (fallback : @& String) : IO RawResponse
 
-@[extern "lck_curl_error_message"]
-private opaque errorMessage (code : UInt32) : IO String
+/-- The fixed description of a native result code. -/
+private def describe : UInt32 → String
+  | 2 => "Internal transport failure"
+  | 8 => "Invalid or incomplete response headers"
+  | 18 => "Incomplete response body"
+  | 23 => "Response headers too large"
+  | 43 => "Invalid request input"
+  | 52 => "Connection closed before a complete response head"
+  | 55 => "Failed sending the request"
+  | 56 => "Failure receiving data from the peer"
+  | _ => "Transport failure"
 
 private def invalid : Except Error AcquiredResponse :=
-  .error (.curl 43 "Invalid request input")
+  .error (.transport 43 (describe 43))
 
 private def hasNul (s : String) : Bool := s.contains '\x00'
 
@@ -105,8 +124,7 @@ private def headerName (s : String) : Bool :=
   !s.isEmpty && s.toList.all (fun c => c.toNat < 128 &&
     (c.isAlphanum || "!#$%&'*+-.^_`|~".contains c))
 
-/-- Remember the final header terminator even when curl subsequently supplies
-trailer lines. Scan bounded raw bytes so error precedence does not require UTF-8. -/
+/-- Remember the final header terminator even when trailer lines follow it. Scan bounded raw bytes so error precedence does not require UTF-8. -/
 private def finalHeadersComplete (bytes : ByteArray) : Bool := Id.run do
   let mut complete := false
   let mut interim := false
@@ -200,8 +218,8 @@ private structure ParsedHeaders where
 
 /-- Byte grammar from httparse 1.10.1, applied separately to each response head
 and to trailers. hyper refuses a completed set of 100 trailers; its byte limit includes
-the final CRLF and rejects on reaching 16 KiB. libcurl omits that final CRLF
-from its trailer callbacks, so account for it explicitly when trailers exist. -/
+the final CRLF and rejects on reaching 16 KiB; trailer text here omits that final CRLF,
+so account for it explicitly when trailers exist. -/
 private def parseDetailedHeaders (bytes : ByteArray) : ParsedHeaders := Id.run do
   let mut result : ParsedHeaders := {}
   let mut start := 0
@@ -252,7 +270,7 @@ private def parseDetailedHeaders (bytes : ByteArray) : ParsedHeaders := Id.run d
 without embedded credentials are accepted. NUL in C-string inputs, invalid header
 names, CR/LF in values, and GET bodies return a structured error before connecting.
 HTTPS selects SSL_CERT_FILE per request, then the test hook, then system probes. -/
-private def requestImpl (req : Request) (detailed : Bool) (finalHead : Bool := false) :
+private def requestImpl (req : Request) (detailed : Bool) :
     IO (Except Error AcquiredResponse) := do
   if hasNul req.url || !(req.url.startsWith "http://" || req.url.startsWith "https://") then
     return invalid
@@ -267,52 +285,38 @@ private def requestImpl (req : Request) (detailed : Bool) (finalHead : Bool := f
   let fallback := req.caFallback.map (·.toString) |>.getD ""
   if hasNul user || user.contains ':' || hasNul password || hasNul fallback then return invalid
   let raw ← perform (req.method == .post) req.url
-    (req.headers.map fun (k, v) =>
-      if v.toList.all (fun c => c == ' ' || c == '\t') then k ++ ";" else k ++ ": " ++ v)
+    (String.join (req.headers.toList.map fun (name, value) => name ++ "\x00" ++ value ++ "\x00"))
     (req.body.getD ByteArray.empty)
     req.basicAuth.isSome user password req.maxResponseBytes req.connectTimeoutMs
-    req.totalTimeoutMs req.caFallback.isSome fallback detailed
+    req.totalTimeoutMs req.caFallback.isSome fallback
   let code := raw.code
-  if code == 1000 || code == 63 then return .error (.tooLarge req.maxResponseBytes)
+  if code == 1000 then return .error (.tooLarge req.maxResponseBytes)
   if code == 6 || code == 7 then return .error (.connect code "Connection failed")
   if code == 28 then return .error (.timeout code "Request timed out")
-  -- The header callback's fixed 65,536-byte cap reports a write error. Body
-  -- overflow has its distinct code above; neither becomes a body-read error.
-  if code == 23 then
-    let description ← errorMessage code
-    return .error (.curl code description)
-  if [35, 51, 53, 54, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91, 98].contains code then
-    return .error (.tls code "TLS or certificate failure")
-  -- A status alone does not prove final headers were acquired (e.g. interim
-  -- 100 or an interrupted header). Require a completed final header block.
+  if code == 35 || code == 77 then return .error (.tls code "TLS or certificate failure")
+  -- A status alone does not prove final headers were acquired. Require a completed final
+  -- header block; the native side returns none for a failure before it.
   let parsed := if detailed then parseDetailedHeaders raw.headers else {}
   let acquired := parsed.acquired && finalHeadersComplete raw.headers && !parsed.invalidHead
   let incomplete := acquired && code != 0
-  if code != 0 && (!detailed || !incomplete) then return .error (.curl code (← errorMessage code))
+  if code != 0 && (!detailed || !incomplete) then return .error (.transport code (describe code))
   let mut headers : Array (String × String) := #[]
   let mut headerBytes : Option (Array (String × ByteArray)) := none
   let mut bodyError : Option Error := none
   if detailed then
-    if !acquired then return .error (.curl 8 "Invalid or incomplete response headers")
-    let description ← if incomplete then errorMessage code else pure ""
+    if !acquired then return .error (.transport 8 (describe 8))
     let invalidTrailer := parsed.invalidTrailer
-    bodyError := if invalidTrailer then some (.curl 8 "Invalid response trailer")
-      else if incomplete then some (.curl code description)
+    bodyError := if invalidTrailer then some (.transport 8 "Invalid response trailer")
+      else if incomplete then some (.transport code (describe code))
       else if shortContentLength raw.status parsed.headers raw.body.size then
-        some (.curl 18 "Incomplete response body")
+        some (.transport 18 (describe 18))
       else none
     headers := parsed.headers.map fun (name, value) => (name, (String.fromUTF8? value).getD "")
     headerBytes := some parsed.headers
   else
     let some headerText := String.fromUTF8? raw.headers
-      | return .error (.curl 8 "Invalid response header encoding")
-    if finalHead then headers := parseFinalHeaders headerText
-    else
-      for line in headerText.splitOn "\r\n" do
-        match line.splitOn ":" with
-        | name :: value :: rest =>
-          headers := headers.push (name.toLower, (String.intercalate ":" (value :: rest)).trimAscii.toString)
-        | _ => pure ()
+      | return .error (.transport 8 "Invalid response header encoding")
+    headers := parseFinalHeaders headerText
   return .ok {
     status := raw.status
     headers := headers
@@ -332,8 +336,9 @@ def validResponseHeaders (bytes : ByteArray) : Bool :=
     let parsed := parseDetailedHeaders bytes
     parsed.acquired && !parsed.invalidHead && !parsed.invalidTrailer
 
-/-- Legacy whole-transfer operation: incomplete bodies remain transport errors.
-The opt-in requestDetailed shares every input guard and resource bound. -/
+/-- Whole-transfer operation: the final status, the fields of the final response head read by
+`parseFinalHeaders`, and the body. An incomplete body is a transport error; requestDetailed
+shares every input guard and resource bound. -/
 def request (req : Request) : IO (Except Error Response) := do
   let result ← requestImpl req false
   return do
@@ -342,15 +347,4 @@ def request (req : Request) : IO (Except Error Response) := do
     | some error => throw error
     | none => return acquired.toResponse
 
-/-- `request`, with the headers of the final response only: `parseFinalHeaders` leaves out the
-head of an interim response such as 103 Early Hints and any trailer, and reads lines that end
-in a bare line feed. A caller that follows a redirect reads `Location` from this. -/
-def requestFinalHeaders (req : Request) : IO (Except Error Response) := do
-  let result ← requestImpl req false true
-  return do
-    let acquired ← result
-    match acquired.bodyError with
-    | some error => throw error
-    | none => return acquired.toResponse
-
-end HttpCurl
+end HttpRust

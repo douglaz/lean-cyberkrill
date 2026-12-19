@@ -2,7 +2,7 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
-import HttpCurl.FinalHeaders
+import HttpRust.FinalHeaders
 
 /-! # What `parseFinalHeaders` keeps
 
@@ -11,7 +11,7 @@ that field from anywhere else: not from an interim response such as 103 Early Hi
 not from a trailer (RFC 9112, section 7.1.2), and not differently when a server ends its lines
 with a bare line feed (RFC 9112, section 2.2). -/
 
-namespace HttpCurl
+namespace HttpRust
 namespace FinalHeaders
 
 /-- A text with every line feed written as carriage return, line feed. -/
@@ -238,4 +238,4 @@ example : parseFinalHeaders "HTTP/1.1 101 Switching Protocols\r\nUpgrade: exampl
 example : parseFinalHeaders "Location: /nowhere\r\n\r\n" = #[] ∧ parseFinalHeaders "" = #[] := by
   decide
 
-end HttpCurl
+end HttpRust

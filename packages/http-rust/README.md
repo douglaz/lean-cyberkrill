@@ -1,0 +1,68 @@
+# http-rust
+
+A bounded HTTP(S) client for Lean over Rust's [ureq](https://github.com/algesten/ureq), with TLS by
+[rustls](https://github.com/rustls/rustls) and its [ring](https://github.com/briansmith/ring)
+provider: GET and POST, headers, basic authentication, a response size limit, connect and total time
+limits, and structured errors. HTTP/1.1 only. The only Lean dependency is the toolchain; the native
+library comes from the build environment.
+
+## Native code and environment
+
+- `rust/`: a Rust crate built as the static library `liblck_http.a` from the committed `Cargo.lock`
+  (ureq 3.6.0, rustls 0.23.49, ring 0.17.14 and the crates they use; no OpenSSL, no compiled-in CA
+  roots). Every network, TLS, CA-file, deadline and size decision is made here. The library also
+  holds the private-file writer the `cyberkrill` app calls (`rust/src/private_file.rs`), because an
+  executable links one Rust static library at most.
+- `lean_ffi.c`: the shim between Lean objects and the Rust functions. It converts strings and byte
+  arrays to pointer and length pairs and back, and holds no other logic.
+
+`lakefile.lean` reads one environment variable:
+
+| Variable | Meaning |
+|---|---|
+| `HTTP_RUST_LIB_DIR` | Required. Directory holding `liblck_http.a`. The build stops with an error when it is unset or the file is missing. |
+
+`nix develop` sets it to the library the flake builds (`nix build .#lck-http`; `.#lck-http-static`
+is the musl build the static release links). Outside Nix, `cargo build --release` in `rust/` writes
+the library to `rust/target/release`.
+
+At run time the library reads `SSL_CERT_FILE`: HTTPS trusts the PEM bundle it names, and only that
+one, even when it cannot be read. When it is unset or empty, the first of
+`/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt` and `/etc/ssl/cert.pem` that
+exists is used. With none of them an HTTPS request fails before connecting. Proxy variables are
+ignored and redirects are not followed.
+
+## Entry points
+
+All in `HttpRust`:
+
+| Name | What it does |
+|---|---|
+| `request : Request → IO (Except Error Response)` | The final status, the fields of the final response head (read by `parseFinalHeaders`) and the body; an incomplete body is an error |
+| `requestDetailed` | The same request, with field values also available as bytes and body read failures reported separately (`bodyError`) beside the status, fields and bytes received |
+| `validResponseHeaders` | Whether a response head and trailers pass the detailed operation's grammar |
+| `parseFinalHeaders` | The fields of the final response head in a header text |
+| `version` | The linked ureq, rustls and ring versions |
+
+`Request` sets the method, URL, headers, body, basic authentication, `maxResponseBytes` (default
+1 MiB), `connectTimeoutMs` (default 5 s, covering name resolution, TCP and the TLS handshake) and
+`totalTimeoutMs` (default 30 s, up to the last body byte). An HTTP error status is an ordinary
+`Response`. `Error` covers connection, time limit, TLS, size and other transport failures, each
+with a fixed code and message that never contain request data. A 1xx interim response never
+reaches the caller. Fields come in the order ureq keeps them: by first appearance of each name,
+with a repeated name's values together, in the order received.
+
+## What is proved and assumed
+
+[`HttpRust/ProofPin.lean`](HttpRust/ProofPin.lean) pins the statements about `parseFinalHeaders`:
+the same fields for CRLF and bare LF line endings, nothing from 1xx interim heads, nothing from
+trailers. Everything else is an `@[extern]` call into the shim, listed in
+`scripts/proof-bar-allowlist.txt`, and rests on ureq, rustls and ring. `lake test` exercises the
+binding against a localhost endpoint only (`test/responder.py`, plain HTTP and TLS with a
+throwaway certificate); it stands for no real service.
+
+## Stability
+
+`ProofPin` is the stability contract for `parseFinalHeaders`: once released, a pinned statement does
+not change without a version bump, and the request API above changes only with a version bump too.
+Current pre-release version: `0.1.0`.

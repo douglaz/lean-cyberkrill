@@ -11,7 +11,7 @@ set -euo pipefail
 export LC_ALL=C
 cd -P "$(dirname "$0")/.."
 
-packages=(sha256 secp256k1 bitcoin lightning fedimint-invite http-curl cyberkrill)
+packages=(sha256 secp256k1 bitcoin lightning fedimint-invite http-rust cyberkrill)
 allowlist=scripts/proof-bar-allowlist.txt
 mode=${1:-all}
 [[ $# -le 1 && ( $mode == all || $mode == source ) ]] || {
@@ -25,7 +25,7 @@ find packages -name .lake -prune -o -name '*.lean' -print | sort > "$work/files"
 [[ -s $work/files ]] || { echo 'no Lean sources found' >&2; exit 2; }
 
 # Only these test targets may use native evaluation.
-tests='^packages/[^/]+/((Bitcoin|Cyberkrill|FedimintInvite|HttpCurl|Lightning|Secp256k1|Sha256)Tests(/[A-Za-z0-9_/]+)?|HttpCurlTestSupport|LinkSpike)[.]lean$'
+tests='^packages/[^/]+/((Bitcoin|Cyberkrill|FedimintInvite|HttpRust|Lightning|Secp256k1|Sha256)Tests(/[A-Za-z0-9_/]+)?|HttpRustTestSupport)[.]lean$'
 
 echo '== forbidden constructs against the allow-list'
 mapfile -t files < "$work/files"

@@ -5,12 +5,13 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 
 /-! # The final response head
 
-libcurl hands over every header line it receives: the head of each interim response, the head
-of the final response, and any trailer lines after the body. `parseFinalHeaders` keeps the fields
-of the final head only, whether its lines end in carriage return and line feed or in a bare line
+A header text may hold the head of each interim response, the head of the final response, and
+any trailer lines after the body. `request` passes it the final head as the native side returns
+it, a status line and one line per field. `parseFinalHeaders` keeps the fields of the final head
+only, whether its lines end in carriage return and line feed or in a bare line
 feed (RFC 9112, section 2.2). Every function here is total and runs in constant stack. -/
 
-namespace HttpCurl
+namespace HttpRust
 namespace FinalHeaders
 
 /-- A finished line from its characters, last first: one carriage return before the line feed
@@ -76,7 +77,7 @@ def fields (text : List Char) : List (List Char × List Char) :=
 
 end FinalHeaders
 
-/-- The fields of the final response head in the header text libcurl delivers: names in lower
+/-- The fields of the final response head in a header text: names in lower
 case, values trimmed, duplicates kept, in order. The head of an interim response (1xx other than
 101) before it and the trailer lines after its blank line are left out. Lines may end in carriage
 return and line feed or in a bare line feed. -/
@@ -84,4 +85,4 @@ def parseFinalHeaders (headerText : String) : Array (String × String) :=
   ((FinalHeaders.fields headerText.toList).map fun (name, value) =>
     (String.ofList name, String.ofList value)).toArray
 
-end HttpCurl
+end HttpRust

@@ -12,7 +12,7 @@ import time
 def main():
     directory = Path(sys.argv[1])  # Private TLS artifacts owned by withEndpoint.
     child = subprocess.Popen(
-        ["python3", "-I", "../http-curl/test/responder.py", "--tls",
+        ["python3", "-I", "../http-rust/test/responder.py", "--tls",
          "--cert", str(directory / "ca.crt"), "--key", str(directory / "server.key")],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE)  # Inherit stderr.
     try:

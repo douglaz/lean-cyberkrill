@@ -3,8 +3,8 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 
-/-! Test-only launcher for the loopback endpoint that exercises the C binding. -/
-namespace HttpCurlTestSupport
+/-! Test-only launcher for the loopback endpoint that exercises the native binding. -/
+namespace HttpRustTestSupport
 
 /-- Resources owned by `withEndpoint`; paths remain valid throughout its callback. -/
 structure Endpoint where
@@ -30,13 +30,16 @@ def withEndpoint {α : Type} (tls : Bool) (action : Endpoint → IO α) : IO α 
       let generated ← IO.Process.output {
         cmd := "openssl", args := #["req", "-x509", "-newkey", "ec",
           "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=localhost",
-          "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost", "-keyout", key.toString,
+          "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
+          -- A server certificate trusted directly: rustls refuses a CA certificate (OpenSSL's
+          -- default for `req -x509`) as the server's own.
+          "-addext", "basicConstraints=critical,CA:FALSE", "-keyout", key.toString,
           "-out", cert.toString] }
       unless generated.exitCode == 0 do
         throw <| IO.userError s!"openssl certificate generation: {generated.stderr}"
     let child ← IO.Process.spawn {
       cmd := "python3"
-      args := #["-I", "../http-curl/test/responder.py"] ++
+      args := #["-I", "../http-rust/test/responder.py"] ++
         (if tls then #["--tls", "--cert", cert.toString, "--key", key.toString] else #[])
       stdin := .piped, stdout := .piped, stderr := .inherit }
     let reaped ← IO.mkRef false
@@ -67,4 +70,4 @@ def withEndpoint {α : Type} (tls : Bool) (action : Endpoint → IO α) : IO α 
       if ← path.pathExists then IO.FS.removeFile path
     IO.FS.removeDir dir
 
-end HttpCurlTestSupport
+end HttpRustTestSupport

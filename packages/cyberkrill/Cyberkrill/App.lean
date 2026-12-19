@@ -516,8 +516,8 @@ structure Services where
   writeOrdinaryFile : String → String → IO Unit := fun path text => IO.FS.writeFile path text
   price : TimeoutConfig → String → IO PriceFeed.Result :=
     fun timeouts currency => PriceFeed.fetch currency (timeouts := timeouts)
-  lnurlRequest : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.Response) := HttpCurl.request
-  configRequest : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.AcquiredResponse) := HttpCurl.requestDetailed
+  lnurlRequest : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response) := HttpRust.request
+  configRequest : HttpRust.Request → IO (Except HttpRust.Error HttpRust.AcquiredResponse) := HttpRust.requestDetailed
   dca : DcaReport.Context := {}
 
 def productionServices : Services where

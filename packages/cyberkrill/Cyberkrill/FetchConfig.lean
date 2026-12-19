@@ -5,7 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Cyberkrill.Invite
 import FedimintInvite.FederationId
 import Lightning.Lnurl.Url
-import HttpCurl
+import HttpRust
 import Cyberkrill.TimeoutFlags
 
 namespace Cyberkrill.FetchConfig
@@ -127,18 +127,18 @@ private def urlError (e : Lightning.LnurlError) : FetchError :=
     | .unsupportedUrlForm _ => "unsupportedUrlForm"
     | _ => "fmInvalidUrl")
 
-private def transportError : HttpCurl.Error → FetchError
+private def transportError : HttpRust.Error → FetchError
   | .tooLarge _ => .transport "fmResponseTooLarge"
   | .timeout _ _ => .transport "fmTimeout"
   | .connect _ _ => .transport "fmConnect"
   | .tls _ _ => .transport "fmTls"
-  | .curl _ _ => .transport "fmTransport"
+  | .transport _ _ => .transport "fmTransport"
 
 /-- Each hop reaches the supplied capability, so tests guard every destination.
 POST switches to GET on 301/302/303, dropping its body and content headers;
 307/308 retain them, as in tower-http 0.6.8. -/
-private def response (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.AcquiredResponse))
-    (req : HttpCurl.Request) (remaining : Nat) : IO (Except FetchError HttpCurl.AcquiredResponse) := do
+private def response (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.AcquiredResponse))
+    (req : HttpRust.Request) (remaining : Nat) : IO (Except FetchError HttpRust.AcquiredResponse) := do
   if req.url.utf8ByteSize > 8192 then return .error (.transport "fmUrlLimit")
   let result ← request req
   let r ← match result with
@@ -171,7 +171,7 @@ private def response (request : HttpCurl.Request → IO (Except HttpCurl.Error H
         | n + 1 => return ← response request { req with url := next } n
   return .ok r
 
-private def successful (r : HttpCurl.AcquiredResponse) : Bool := 200 ≤ r.status.toNat && r.status.toNat < 300
+private def successful (r : HttpRust.AcquiredResponse) : Bool := 200 ≤ r.status.toNat && r.status.toNat < 300
 
 /-- Limits per actual request: ten seconds to connect and sixty in all, unless the command
 line chose others. -/
@@ -184,7 +184,7 @@ def Limits.withTimeouts (limits : Limits) (timeouts : TimeoutConfig) : Limits wh
   connectTimeoutMs := timeouts.connect limits.connectTimeoutMs
   totalTimeoutMs := timeouts.total limits.totalTimeoutMs
 
-private def decodeBody (r : HttpCurl.AcquiredResponse) : Except FetchError Json := do
+private def decodeBody (r : HttpRust.AcquiredResponse) : Except FetchError Json := do
   unless successful r do throw (.transport "fmHttpStatus")
   if r.bodyError.isSome then throw (.decode "fmBodyRead")
   let some text := String.fromUTF8? r.body | throw (.decode "fmUtf8Decode")
@@ -208,14 +208,14 @@ def rpcConfig (reply : Json) : Except FetchError Json := do
     ((result.getObjVal? "federation_id").toOption.map fun id => ("federation_id", id)).toList
 
 /-- A guardian's configuration, and whether it came as a reply to `client_config`. -/
-private def fromGuardian (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.AcquiredResponse))
+private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.AcquiredResponse))
     (limits : Limits) (guardian : String) : IO (Except FetchError (Json × Bool)) := do
   let normalized := fun (url : String) =>
     (Lightning.Lnurl.normalizeUrl url).map fun url => (url.splitOn "#").headD ""
   let url ← match normalized (configUrl guardian) with
     | .error e => return .error (urlError e)
     | .ok url => pure url
-  let req : HttpCurl.Request := {
+  let req : HttpRust.Request := {
     url := url
     connectTimeoutMs := limits.connectTimeoutMs
     totalTimeoutMs := limits.totalTimeoutMs
@@ -332,7 +332,7 @@ private def parseConfig (config : Json) (id : String) : Except Error Json := do
     ("modules", (field config "modules").getD (Json.mkObj [])),
     ("meta", Json.mkObj (metadata.map fun (k, v) => (k, .str v)))]
 
-def fetch (input : String) (request := HttpCurl.requestDetailed)
+def fetch (input : String) (request := HttpRust.requestDetailed)
     (warn : String → IO Unit := fun _ => pure ()) (limits : Limits := {}) : IO (Except Error Json) := do
   let invite ← match InviteCli.decode input with
     | .error e => return .error e | .ok invite => pure invite

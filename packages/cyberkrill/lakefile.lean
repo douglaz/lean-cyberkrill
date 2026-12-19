@@ -18,23 +18,16 @@ require secp256k1 from ".." / "secp256k1"
 require bitcoin from ".." / "bitcoin"
 require lightning from ".." / "lightning"
 require «fedimint-invite» from ".." / "fedimint-invite"
-require «http-curl» from ".." / "http-curl"
+require «http-rust» from ".." / "http-rust"
 require Cli from ".lake" / "packages" / "Cli"
 
-target privateOutputShim (pkg) : System.FilePath := do
-  let src ← inputFile (pkg.dir / "private_output.c") true
-  buildO (pkg.buildDir / "c" / "private_output.o") src
-    #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-Wall", "-Wextra", "-Werror"] (← getLeanCc)
-
-lean_lib Cyberkrill where
-  moreLinkObjs := #[privateOutputShim]
+/-- The private-file writer `Cyberkrill.PrivateOutput` calls is in http-rust's native library:
+an executable links one Rust static library at most. -/
+lean_lib Cyberkrill
 
 @[default_target]
 lean_exe cyberkrill where
   root := `Main
-
-lean_exe linkspike where
-  root := `LinkSpike
 
 lean_lib CyberkrillTestSupport where
   globs := #[.submodules `CyberkrillTests]
