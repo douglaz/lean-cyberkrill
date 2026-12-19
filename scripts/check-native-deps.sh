@@ -10,7 +10,11 @@
 #
 # Both modes check that:
 #   (n1) the Rust entry points and their Lean shim are defined exactly once;
-#   (n2) no symbol of libcurl or OpenSSL is defined (curl_, Curl_, SSL_, OPENSSL_, EVP_, CRYPTO_);
+#   (n2) no symbol of libcurl, OpenSSL or a former libcurl dependency is defined, in the symbol
+#        table or (dynamic mode) the dynamic one: libcurl (curl_, Curl_), OpenSSL (SSL_,
+#        OPENSSL_, EVP_, CRYPTO_), libidn2 (idn2_), libunistring (unistring_, u8_normalize,
+#        u32_normalize), libnghttp2 (nghttp2_), libnghttp3 (nghttp3_), libngtcp2 (ngtcp2_),
+#        libssh2 (libssh2_), libpsl (psl_), libzstd (ZSTD_) and libbrotli (BrotliDecoder);
 #   (n3) no libcurl or OpenSSL version string is present.
 # The dynamic mode also checks that:
 #   (d1) ldd resolves every library, and the closure holds none of libcurl, libssl, libcrypto,
@@ -46,15 +50,16 @@ for entry in lck_rs_http_perform lck_rs_http_response_free lck_rs_http_version \
     [[ $found == 1 ]] || fail "(n1) $entry is defined $found times, not once"
 done
 
-forbidden=$(awk '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ /^(curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_)/ {print}' <<<"$symbols")
+denied_symbols='^(curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|idn2_|unistring_|u8_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|BrotliDecoder)'
+forbidden=$(awk -v re="$denied_symbols" '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ re {print}' <<<"$symbols")
 if [[ $static == 0 ]]; then
     dynamic=$(nm -D --defined-only -- "$exe" 2>&1) || usage_error "nm -D failed for $exe: $dynamic"
-    forbidden+=$(awk '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ /^(curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_)/ {print}' <<<"$dynamic")
+    forbidden+=$(awk -v re="$denied_symbols" '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ re {print}' <<<"$dynamic")
 fi
 count=$(awk 'NF {n++} END {print n+0}' <<<"$forbidden")
-printf 'defined libcurl or OpenSSL symbols: %s\n' "$count"
+printf 'defined libcurl, OpenSSL or former libcurl dependency symbols: %s\n' "$count"
 if [[ $count != 0 ]]; then
-    fail "(n2) libcurl or OpenSSL symbols are defined:"
+    fail "(n2) libcurl, OpenSSL or former libcurl dependency symbols are defined:"
     awk 'NR <= 8' <<<"$forbidden" >&2
 fi
 
