@@ -22,13 +22,14 @@ require bitcoin from ".." / ".." / "packages" / "bitcoin"
 | `Bitcoin.Address` | `Address.decode`, `Address.decodeScript`, `Address.fromScript` for P2PKH, P2SH, P2WPKH, P2WSH and P2TR on each network |
 | `Bitcoin.Amount`, `Bitcoin.AmountText`, `Bitcoin.AmountCli` | `Amount` (exact millisatoshis), `parseBtc`, `parseSats`, `printBtc`, `printSats`, `parseInput` (an amount with an optional `btc`, `sats` or `msats` unit) |
 | `Bitcoin.Deserialization`, `Bitcoin.Transaction` | `parseTransaction`, `serializeTransaction`, `serializeWitnessTransaction` |
-| `Bitcoin.Psbt` | `Psbt.parse`, `Psbt.parseBase64` (versions 0 and 2), `Psbt.serialize` |
+| `Bitcoin.Psbt.Fields` | `Psbt.parse`, `Psbt.parseBase64` (versions 0 and 2) |
+| `Bitcoin.Psbt.Codec` | `Psbt.serialize` |
 | `Bitcoin.Bip39` | `entropyToMnemonic`, `mnemonicToEntropy` (English) |
 | `Bitcoin.Slip132` | `Slip132.decode`, `Slip132.convert` between `xpub`, `ypub`, `zpub` and their testnet forms |
 | `Bitcoin.Ripemd160` | `ripemd160`, `hash160` |
 | `Bitcoin.Fee` | `estimateWeight`, `vbytes`, `estimateFee`, `aboveCeiling` |
 
-`Bitcoin` imports all of them.
+`Bitcoin` re-exports all of them, including both PSBT modules.
 
 The PSBT parser checks public keys and signatures through a `Psbt.PubkeyCapability`, and
 hashes preimages through a `Psbt.PreimageHashes`, both structures of functions the caller

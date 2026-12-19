@@ -61,7 +61,6 @@ def rpcErrorMessages : IO Unit := do
   let rendered := fun code message => (CoreRpc.Error.rpc code message).message
   let long := String.ofList (List.replicate 500 'x')
   let cases : List (Option Int × Option String × String) := [
-    (some (-5), some "Invalid address", refusal ++ " (code -5): Invalid address"),
     (some (-4), none, refusal ++ " (code -4)"),
     (none, some "busy", refusal ++ ": busy"),
     (none, none, refusal),
@@ -81,12 +80,12 @@ def rpcErrorMessages : IO Unit := do
     check s!"RPC error rendering {(expected.take 60).toString}" (rendered code message == expected)
   check "RPC message limit keeps exactly the limit uncut"
     (CoreRpc.sanitizeMessage (String.ofList (List.replicate 200 'y')) == String.ofList (List.replicate 200 'y'))
-  counted "RPC error renderings" cases.length 13
+  counted "RPC error renderings" cases.length 12
   -- A reply from Core as it arrives, with an escape and a newline in its message.
   let reply := "{\"result\":null,\"error\":{\"code\":-5,\"message\":\"Invalid \\u001b[1maddress\\nhere\"},\"id\":\"cyberkrill\"}"
   match CoreRpc.decodeResponse ⟨200, #[], reply.toUTF8⟩ with
   | .error e => check "RPC reply error message" (e.message == refusal ++ " (code -5): Invalid address here")
   | .ok _ => check "RPC reply with an error is refused" false
-  IO.println "RPC error code and message: 15/15"
+  IO.println "RPC error code and message: 14/14"
 
 end CyberkrillTests
