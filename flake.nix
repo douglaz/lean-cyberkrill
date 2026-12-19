@@ -133,6 +133,30 @@
         '';
       });
 
+      # The four pure libraries as another Lean project uses them: examples/consumer requires
+      # them by path, then builds and runs. Only the toolchain is here, with no C library and
+      # none of ffiEnvironment.
+      consumer = pkgs.stdenv.mkDerivation {
+        pname = "lean-cyberkrill-consumer";
+        version = "0.1.0";
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./lean-toolchain ./examples/consumer ./packages/sha256 ./packages/bitcoin
+            ./packages/lightning ./packages/fedimint-invite
+          ];
+        };
+        nativeBuildInputs = [ lean ];
+        dontConfigure = true;
+        buildPhase = ''
+          export HOME=$TMPDIR
+          cd examples/consumer
+          lake build
+          lake exe consumer
+        '';
+        installPhase = "touch $out";
+      };
+
       # The Local suite: the built binary against a throwaway regtest Bitcoin Core node. The
       # build sandbox gives it loopback and no other network.
       localSuite =
@@ -185,6 +209,7 @@
       checks.${system} = {
         default = cyberkrill;
         local = localSuite;
+        inherit consumer;
       };
 
       devShells.${system} = {
