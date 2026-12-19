@@ -12,6 +12,7 @@ inductive Error where
   | invalidArguments | invalidUnit | invalidWordCount
   | entropyFailure | shortEntropy | outputFailure | outputPathExists
   | inputFailure | invalidInvoiceJson | badPublicKey | badPrivateKey
+  | privateKeyConflict | stdinConflict | keyReadFailure
   | lightning (code : String)
   | offline (code : String)
   | onchain (code : String)
@@ -38,6 +39,9 @@ def Error.message : Error → String
   | .invalidInvoiceJson => "invalidInvoiceJson: Invalid invoice description"
   | .badPublicKey => "badPublicKey: Invalid public key"
   | .badPrivateKey => "badPrivateKey: Invalid signing key"
+  | .privateKeyConflict => "privateKeyConflict: Use either --private-key or --private-key-file"
+  | .stdinConflict => "stdinConflict: The invoice JSON and the signing key cannot both come from stdin"
+  | .keyReadFailure => "keyReadFailure: Cannot read the signing key file"
   | .lightning code => code ++ ": Invalid Lightning input"
   | .offline code => code ++ ": Invalid offline input"
   | .onchain code => code

@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.Invite
+import FedimintInvite.FederationId
 import Lightning.Lnurl.Url
 import HttpCurl
 import Cyberkrill.TimeoutFlags
@@ -206,8 +207,9 @@ def rpcConfig (reply : Json) : Except FetchError Json := do
     ("modules", (result.getObjVal? "modules").toOption.getD (Json.mkObj []))] ++
     ((result.getObjVal? "federation_id").toOption.map fun id => ("federation_id", id)).toList
 
+/-- A guardian's configuration, and whether it came as a reply to `client_config`. -/
 private def fromGuardian (request : HttpCurl.Request → IO (Except HttpCurl.Error HttpCurl.AcquiredResponse))
-    (limits : Limits) (guardian : String) : IO (Except FetchError Json) := do
+    (limits : Limits) (guardian : String) : IO (Except FetchError (Json × Bool)) := do
   let normalized := fun (url : String) =>
     (Lightning.Lnurl.normalizeUrl url).map fun url => (url.splitOn "#").headD ""
   let url ← match normalized (configUrl guardian) with
@@ -234,14 +236,14 @@ private def fromGuardian (request : HttpCurl.Request → IO (Except HttpCurl.Err
     | .ok _, .ok value => isRpcReply value
     | .ok r, .error _ => !successful r
     | .error _, _ => get.toOption.any (!successful ·)
-  unless asked do return config
+  unless asked do return config.map (·, false)
   let api ← match normalized (apiUrl guardian) with
     | .error e => return .error (urlError e)
     | .ok api => pure api
   let reply ← response request { req with
     url := api, method := .post, body := some clientConfigRequest.toUTF8
     headers := #[("Content-Type", "application/json")] } 10
-  return reply >>= decodeBody >>= rpcConfig
+  return (reply >>= decodeBody >>= rpcConfig).map (·, true)
 
 private def field (j : Json) (key : String) : Option Json := (j.getObjVal? key).toOption
 private def string (j : Json) (key : String) : Option String := (field j key).bind (·.getStr?.toOption)
@@ -254,16 +256,44 @@ private def peer? (text : String) : Option Nat := do
       let n := (String.ofList significant).toNat?.getD 0
       if n ≤ 65535 then some n else none
 
-/-- Match the reference's weak existence/id validation before semantic parsing. -/
-private def validate (config : Json) (id : String) : Except Error Bool := do
-  unless ((field config "global").bind (field · "api_endpoints")).isSome do
+/-- The entries of `api_endpoints` in fedimintd's layout: under each peer id, an object with the
+guardian's URL and name. Operates on the parsed JSON object (identical raw object member names
+collapse during `Lean.Json.parse` before both hashing and command output, while distinct keys
+naming the same peer id, such as `"1"` and `"01"`, are rejected by `federationIdOf`). -/
+def peerUrls (endpoints : Json) : Except Error (List FedimintInvite.PeerUrl) := do
+  let .ok members := endpoints.getObj? | throw (failure "fmInvalidApiEndpoints")
+  members.toList.mapM fun (key, value) => do
+    let some peer := peer? key | throw (failure "fmInvalidPeerId")
+    let some url := string value "url" | throw (failure "fmInvalidApiEndpoints")
+    let some name := string value "name" | throw (failure "fmInvalidApiEndpoints")
+    return ⟨UInt16.ofNat peer, url, name⟩
+
+/-- Whether the configuration's endpoints imply its federation ID: always for a reply to
+`client_config`, and for a `/config` whose endpoints hold objects. A `/config` whose endpoints
+are URLs alone, as the Reference reads them, names no guardian and implies nothing. -/
+def derivesId (rpc : Bool) (endpoints : Json) : Bool :=
+  rpc || endpoints.getObj?.toOption.any (·.toList.any fun (_, value) => value.getObj?.isOk)
+
+/-- Check the configuration against the invite's federation ID `id`. A `federation_id` the
+configuration states must be `id`, as in the Reference. When the endpoints imply an ID
+(`derivesId`), it is the SHA-256 of their consensus encoding, and it must be `id` too, binding the
+returned `api_endpoints` to `id` (other fields of the configuration, such as `modules`, are not
+covered by that hash). `true` when nothing tied the configuration to `id`: neither a stated nor an
+implied ID. -/
+def validate (config : Json) (id : String) (rpc : Bool) : Except Error Bool := do
+  let some endpoints := (field config "global").bind (field · "api_endpoints") |
     throw (failure "fmMissingApiEndpoints")
-  match field config "federation_id" with
-  | none => return true
-  | some value =>
-    let .ok value := value.getStr? | throw (failure "fmFederationIdType")
-    unless value == id do throw (failure "fmFederationIdMismatch")
-    return false
+  let stated ← match field config "federation_id" with
+    | none => pure false
+    | some value =>
+      let .ok value := value.getStr? | throw (failure "fmFederationIdType")
+      unless value == id do throw (failure "fmFederationIdMismatch")
+      pure true
+  unless derivesId rpc endpoints do return !stated
+  let some implied := FedimintInvite.federationIdOf (← peerUrls endpoints) |
+    throw (failure "fmInvalidPeerId")
+  unless implied == id do throw (failure "fmFederationIdMismatch")
+  return false
 
 /-- The version as text, or fedimintd's `major` and `minor` joined by a dot. -/
 private def consensusVersion (global : Json) : String :=
@@ -310,8 +340,8 @@ def fetch (input : String) (request := HttpCurl.requestDetailed)
   for guardian in invite.guardians do
     match ← fromGuardian request limits guardian.url with
     | .error e => last := e.message
-    | .ok config =>
-      match validate config invite.federationId with
+    | .ok (config, rpc) =>
+      match validate config invite.federationId rpc with
       | .error e => return .error e
       | .ok missing =>
         if missing then warn "Could not verify federation ID from config\n"

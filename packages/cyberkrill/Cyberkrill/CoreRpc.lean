@@ -12,23 +12,91 @@ import Cyberkrill.TimeoutFlags
 namespace Cyberkrill.CoreRpc
 open Lean Bitcoin JsonText
 
-/-- Failure data deliberately excludes request/response bodies, credentials and IO exceptions. -/
+/-- Failure data deliberately excludes request/response bodies, credentials and IO exceptions.
+The one exception is the code and message of Core's own `error` object, which say why Core
+refused the request. -/
 inductive Error where
   | transport
   | timeout
   | http (status : UInt32)
-  | rpc (code : Option Int)
+  | rpc (code : Option Int) (message : Option String)
   | malformed
   | missingResult
   | invalidResult
   | invalidAmount
   deriving BEq, Repr
 
+/-- Where a scan of Core's message stands: in text, after an escape character, inside a control
+sequence (CSI: `ESC [` or `0x9B`), inside an operating-system command (OSC: `ESC ]` or `0x9D`,
+ended by BEL, `0x9C`, or `ESC \`), or inside a DCS/SOS/PM/APC control string (`ESC P`/`X`/`^`/`_`
+or `0x90`/`0x98`/`0x9E`/`0x9F`, ended by `0x9C` or `ESC \`). -/
+inductive Scan where
+  | text | escape | escInter | csi | osc | oscEsc | str | strEsc
+
+/-- A character a terminal acts on instead of showing: C0 and C1 controls, DEL, the Unicode line
+and paragraph separators, and the bidirectional marks, embeddings, overrides and isolates. -/
+def controlChar (c : Char) : Bool :=
+  let n := c.toNat
+  n < 0x20 || (0x7F ≤ n && n ≤ 0x9F) || n == 0x061C || n == 0x200E || n == 0x200F ||
+    (0x2028 ≤ n && n ≤ 0x202E) || (0x2066 ≤ n && n ≤ 0x2069)
+
+/-- One character of the scan, with the kept characters in reverse: CSI, OSC, DCS, SOS, PM, APC,
+and two-byte escape sequences are dropped whole and every other control character becomes a space. -/
+def scanStep : Scan × List Char → Char → Scan × List Char
+  | (.text, kept), c =>
+    let n := c.toNat
+    if n == 0x1B then (.escape, kept)
+    else if n == 0x9B then (.csi, kept)
+    else if n == 0x9D then (.osc, kept)
+    else if n == 0x90 || n == 0x98 || n == 0x9E || n == 0x9F then (.str, kept)
+    else (.text, (if controlChar c then ' ' else c) :: kept)
+  | (.escape, kept), c =>
+    if c == '[' then (.csi, kept)
+    else if c == ']' then (.osc, kept)
+    else if c == 'P' || c == 'X' || c == '^' || c == '_' then (.str, kept)
+    -- Intermediate bytes, as in `ESC ( B` or `ESC ( P`, precede one final byte.
+    else if 0x20 ≤ c.toNat && c.toNat ≤ 0x2F then (.escInter, kept)
+    else (.text, kept)
+  | (.escInter, kept), c =>
+    if 0x20 ≤ c.toNat && c.toNat ≤ 0x2F then (.escInter, kept)
+    else (.text, kept)
+  | (.csi, kept), c => if 0x40 ≤ c.toNat && c.toNat ≤ 0x7E then (.text, kept) else (.csi, kept)
+  | (.osc, kept), c =>
+    if c.toNat == 0x07 || c.toNat == 0x9C then (.text, kept)
+    else if c.toNat == 0x1B then (.oscEsc, kept)
+    else (.osc, kept)
+  | (.oscEsc, kept), c =>
+    if c == '\\' || c.toNat == 0x07 || c.toNat == 0x9C then (.text, kept)
+    else if c.toNat == 0x1B then (.oscEsc, kept)
+    else (.osc, kept)
+  | (.str, kept), c =>
+    if c.toNat == 0x9C then (.text, kept)
+    else if c.toNat == 0x1B then (.strEsc, kept)
+    else (.str, kept)
+  | (.strEsc, kept), c =>
+    if c == '\\' || c.toNat == 0x9C then (.text, kept)
+    else if c.toNat == 0x1B then (.strEsc, kept)
+    else (.str, kept)
+
+/-- The most characters of Core's message an error shows. -/
+def messageLimit : Nat := 200
+
+/-- Core's message on one line a terminal shows as written: escape sequences removed, other
+control characters and runs of spaces turned into one space, and cut at `messageLimit`
+characters, with `...` marking the cut. -/
+def sanitizeMessage (message : String) : String :=
+  let kept := String.ofList (message.toList.foldl scanStep (.text, [])).2.reverse
+  let text := " ".intercalate ((kept.splitOn " ").filter (!·.isEmpty))
+  if text.length ≤ messageLimit then text else (text.take messageLimit).toString ++ "..."
+
 def Error.message : Error → String
   | .transport => "rpcTransport: HTTP transport failed"
   | .timeout => "rpcTimeout: Core did not answer within the time limit"
   | .http status => s!"rpcHttp: HTTP {status}"
-  | .rpc _ => "rpcError: Core rejected the request"
+  | .rpc code message =>
+    let detail := (message.map sanitizeMessage).filter (!·.isEmpty)
+    "rpcError: Core rejected the request" ++ (code.map (s!" (code {·})")).getD "" ++
+      (detail.map (": " ++ ·)).getD ""
   | .malformed => "rpcMalformed: invalid JSON response"
   | .missingResult => "rpcMissingResult: response has no result"
   | .invalidResult => "rpcInvalidResult: unexpected result shape"
@@ -90,7 +158,8 @@ def Client.ofFlags (flags : RpcFlags) : IO Client := do
 def decodeValue (value : Json) : Except Error Json := do
   let _ ← value.getObj?.mapError (fun _ => Error.malformed)
   if let .ok error := value.getObjVal? "error" then
-    unless error.isNull do throw (.rpc (error.getObjValAs? Int "code").toOption)
+    unless error.isNull do
+      throw (.rpc (error.getObjValAs? Int "code").toOption (error.getObjValAs? String "message").toOption)
   value.getObjVal? "result" |>.mapError (fun _ => Error.missingResult)
 
 def decodeResponse (response : HttpCurl.Response) : Except Error Json := do

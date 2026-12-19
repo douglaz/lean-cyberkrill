@@ -130,8 +130,9 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   them. This too is the Reference's bug: when a guardian answers with an error status or with a
   JSON-RPC reply, the port asks it for `client_config` by JSON-RPC over HTTP(S) and reads the reply's
   endpoints (URL and name) and consensus version (`major.minor`). Every other reply is handled as
-  before. The federation ID is not recomputed from the reply; that check is `lck-avd`.
-  README lists it.
+  before. The federation ID is recomputed from the reply's `api_endpoints`, the SHA-256 of their
+  consensus encoding as Fedimint derives it, and a mismatch with the invite is refused
+  (`lck-avd`); the Live suite checks it against two public federations. README lists it.
 - **Local weight and fee estimation.** `onchain-create-psbt` and `onchain-move-utxos` compute fees
   locally. The estimate assumes every input is `P2WPKH_MAX` and every output script is 22 bytes
   (`bitcoin_rpc.rs:982-993`), rounded up to vbytes as in `calculate_fee_with_feerate` (`:997`). Port it

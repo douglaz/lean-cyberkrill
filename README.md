@@ -19,7 +19,7 @@ binary.
 | `packages/secp256k1` | `Secp256k1` | Bindings to libsecp256k1: public-key parsing, ECDSA verify, recover and sign |
 | `packages/bitcoin` | `Bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, addresses, exact amounts, transactions, PSBT, BIP39, SLIP-132, RIPEMD-160, fee estimation |
 | `packages/lightning` | `Lightning` | BOLT #11 invoices, LNURL, Lightning addresses, LNURL-pay messages |
-| `packages/fedimint-invite` | `FedimintInvite` | Fedimint invite codes |
+| `packages/fedimint-invite` | `FedimintInvite` | Fedimint invite codes, and the federation ID a configuration's endpoints imply |
 | `packages/http-curl` | `HttpCurl` | An HTTP(S) client over libcurl |
 | `packages/cyberkrill` | `Cyberkrill`, `Main` | The command-line tool |
 
@@ -34,6 +34,21 @@ Pure packages never import the two C bindings. Curve operations that pure code n
 invoice recovery, verification and signing) arrive as a structure of functions, which the app fills
 from `secp256k1`. The only other C is `packages/cyberkrill/private_output.c`, which creates a
 mode-`0600` file atomically.
+
+Each library package has a README with its entry points, what its `ProofPin` module states (for the
+five libraries that have one; `secp256k1` has no `ProofPin`), what it assumes, and the C libraries
+and environment variables of the two bindings. For those library packages, `ProofPin` is the
+stability contract: once released, a library's pinned statement does not change without a version
+bump (the app package `packages/cyberkrill` keeps its own internal `ProofPin`, and no package is
+released yet at `0.1.0`).
+
+The four pure libraries need no C library and no environment variable.
+[`examples/consumer`](examples/consumer) is a Lake project outside `packages/` that requires them by
+path, calls each and checks the answers:
+
+```bash
+cd examples/consumer && lake build && lake exe consumer
+```
 
 ## Commands
 
@@ -63,6 +78,11 @@ directory), or `--rpc-user` with `--rpc-password`. To use one wallet of a node t
 loaded, end the URL with `/wallet/<name>`. The Local suite runs these five against Bitcoin Core;
 the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice`, `fm-fetch-config`
 and `onchain-dca-report` against public services.
+
+When Core refuses a call, the command fails with Core's error code and message, for example
+`rpcError: Core rejected the request (code -5): Invalid address`. The message is shown on one line:
+escape sequences are removed, other control characters and runs of spaces become one space, and
+it is cut at 200 characters, with `...` marking the cut.
 
 ### `onchain-dca-report`
 
@@ -132,8 +152,12 @@ A request that runs out of time fails by name: `rpcTimeout`, `fmTimeout`, `dcaHi
 
 The on-chain commands hold no keys. They build an unsigned PSBT through Bitcoin Core and decode
 PSBTs; signing happens elsewhere, on the device or in the wallet that holds the keys. The only
-private key the program ever reads is the one given to `ln-encode-invoice -k`, which signs a
-Lightning invoice and never a transaction.
+private key the program ever reads is the one `ln-encode-invoice` signs a Lightning invoice with,
+never a transaction. It comes from `-k <hex>`, or from `--private-key-file <path>`, `-` for stdin,
+which keeps it out of the process arguments: surrounding whitespace is trimmed, `-k` and
+`--private-key-file` together are refused with `privateKeyConflict`, the key and the invoice JSON
+both from stdin with `stdinConflict`, and a file that cannot be read with `keyReadFailure`. No error
+message repeats the key.
 
 A hand-off to a signer goes like this:
 
@@ -208,17 +232,20 @@ nix build -L --no-link .#checks.x86_64-linux.local      # the Local suite alone
 nix run .#live-suite                                    # the Live suite, over the internet
 ```
 
-`nix flake check` runs two checks. `checks.x86_64-linux.default` builds every package without
+`nix flake check` runs three checks. `checks.x86_64-linux.default` builds every package without
 warnings, runs every `lake test`, checks that the binary links exactly one OpenSSL
 (`scripts/check-link-spike.sh`), and runs the proof bar. `checks.x86_64-linux.local` runs the Local
 suite: the binary that check built, against a regtest Bitcoin Core 31.1 node that lives for the run
 in a temporary directory. The Nix sandbox gives it the loopback interface and no other network.
+`checks.x86_64-linux.consumer` builds and runs `examples/consumer` with the Lean toolchain alone,
+no C library and none of the binding packages' environment variables.
 
 `nix run .#live-suite` runs the Live suite with that same binary, the CA bundle from nixpkgs and
 Bitcoin Core 31.1 for the regtest node its DCA report reads. It needs the internet, so no check
 runs it; `.github/workflows/live-suite.yml` runs it every day and on
-demand. `CYBERKRILL_LIVE_LN_ADDRESS` and `CYBERKRILL_LIVE_FEDIMINT_INVITE` replace the Lightning
-address and the federation invite it asks.
+demand. It fetches the configuration of two public federations, Bitcoin Principles and Fedi
+Testnet on signet. `CYBERKRILL_LIVE_LN_ADDRESS` replaces the Lightning address it asks, and
+`CYBERKRILL_LIVE_FEDIMINT_INVITE` replaces both federations with one invite.
 
 `nix develop .#recordings` is a shell with Bitcoin Core for regtest work.
 
@@ -449,7 +476,7 @@ Seven checks are mechanical and block a change:
 | No unlisted `partial`, `unsafe`, `extern`, `csimp`, `native_decide`, `sorry` and the like | `scripts/check-proof-bar.sh` against `scripts/proof-bar-allowlist.txt` |
 | Witnesses that conditional theorems apply, and that refusals refuse | `Vectors` module of each library (`ProofPin` in `sha256`); beside the theorems in the app |
 | Published vectors in the kernel | `Vectors` module of each library (`ProofPin` in `sha256`) |
-| Exact statements of headline theorems | `ProofPin` module of each library and of the app |
+| Exact statements of headline theorems | `ProofPin` module of each proved library (all except `secp256k1`) and of the app |
 | Core lints | `lake lint --builtin-lint`, with `linter.extra` on |
 
 `lake check` runs without its own sandbox, because that sandbox hides the neighbouring packages a
@@ -458,7 +485,7 @@ has a sandbox around the whole check.
 
 ## What is proved
 
-The `ProofPin` module of each library and of the app states its headline theorems in full.
+The `ProofPin` module of each proved library (all except `secp256k1`, which has none) and of the app states its headline theorems in full.
 
 | Library | Headline theorems |
 |---|---|
@@ -467,7 +494,7 @@ The `ProofPin` module of each library and of the app states its headline theorem
 | `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
 | `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
 | `http-curl` | `HttpCurl.parseFinalHeaders` reads the header text libcurl hands over, which holds every response head of an exchange. A head ended by CRLF and the same head ended by bare line feeds give the same fields when no line holds a carriage return. Any number of 1xx interim heads before the final head (a 103 Early Hints with its own `Location`, for one) contribute nothing; 101 is final. Lines after the final head's blank line, such as trailers, are ignored. `HttpCurl.requestFinalHeaders` returns those fields. |
-| `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. A PSBT the command hands on has locktime zero, spends exactly the chosen whole-satoshi inputs in order with final sequences and distinct outpoints, and its one output and the reported fee add up to exactly what those inputs are worth (`MoveUtxos.accept_conserves`). The check `ln-generate-invoice` runs on a service's invoice passes exactly when its amount is the amount asked for and its description hash is the SHA-256 of the service's metadata (`GenerateInvoice.verifyInvoice_spec`). Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient once, to the precision asked for: half up to a millisatoshi or to a satoshi, or down to a satoshi. The nearest millisatoshi and the result must fit in 64 bits, and nonzero fiat must produce a positive result. No function the app defines is `partial`. A frozenkrill export, an invoice file and an invite file pass only as one JSON value with no trailing data, no known field written twice and no lone surrogate where a string is read; an unsigned field passes only when written in digits. `Frozenkrill.parseValue` refuses an export under another wallet name, and `CoreRpc.decodeValue` returns the `result` field of a JSON object if and only if `result` is present and `error` is absent or null. A change position counts only when written as an integer, never as `1.0`, `1e0` or `-0`. `CoreRpc.amount` reads a Core JSON amount exactly or refuses it, and `CoreRpc.amountJson` writes one that `CoreRpc.amount` reads back unchanged. Before a request is printed `CoreRpc.wireJson` canonicalizes zero `JsonNumber` values and preserves every nonzero `JsonNumber` value, string, boolean, and null. Only `changepos` is ever cleared in a funded-PSBT result. `TimeoutFlags.parseTimeoutMs` accepts a text if and only if it is digits followed by nothing, `s` or `ms` and comes to between 1 and 3,600,000 milliseconds; what it accepts is never zero and fits the HTTP client's 32-bit limit unchanged. In `onchain-dca-report` a price or an amount is exactly the JSON number read and lies strictly inside binary64's finite range; the profit is the value today less what was invested, and equals the sum of every coin's own gain; the average cost times the bitcoin with a known price is what was invested, and the percentage times what was invested is the profit times one hundred, each being zero instead of a division when its divisor is not positive. Through `JsonBounds.parse` (used for `onchain-dca-report` price-history replies and cache files), JSON reaches the parser only as at most one mebibyte of UTF-8 in which the reader is below 128 levels of nesting after every prefix and every number is within the limits on length, digits and exponent. `DcaReport.cachedPrice` accepts a cache entry only when its `date` and case-insensitive `currency` match the requested key, and `DcaReport.encodeCache` produces only buffers accepted back by `cachedPrice`. `DcaReport.scanResult` accepts a `scantxoutset` reply if and only if `success` is true with a `bestblock` string and an `unspents` array, and `DcaReport.mergeScans` never combines branches scanned at different `bestblock` tips. |
+| `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. A PSBT the command hands on has locktime zero, spends exactly the chosen whole-satoshi inputs in order with final sequences and distinct outpoints, and its one output and the reported fee add up to exactly what those inputs are worth (`MoveUtxos.accept_conserves`). The check `ln-generate-invoice` runs on a service's invoice passes exactly when its amount is the amount asked for and its description hash is the SHA-256 of the service's metadata (`GenerateInvoice.verifyInvoice_spec`). Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient once, to the precision asked for: half up to a millisatoshi or to a satoshi, or down to a satoshi. The nearest millisatoshi and the result must fit in 64 bits, and nonzero fiat must produce a positive result. No function the app defines is `partial`. A frozenkrill export, an invoice file and an invite file pass only as one JSON value with no trailing data, no known field written twice and no lone surrogate where a string is read; an unsigned field passes only when written in digits. `Frozenkrill.parseValue` refuses an export under another wallet name, and `CoreRpc.decodeValue` returns the `result` field of a JSON object if and only if `result` is present and `error` is absent or null. An `error` that is present and not null is refused with the code and message it carries (`CoreRpc.decodeValue_rpc`). A change position counts only when written as an integer, never as `1.0`, `1e0` or `-0`. `CoreRpc.amount` reads a Core JSON amount exactly or refuses it, and `CoreRpc.amountJson` writes one that `CoreRpc.amount` reads back unchanged. Before a request is printed `CoreRpc.wireJson` canonicalizes zero `JsonNumber` values and preserves every nonzero `JsonNumber` value, string, boolean, and null. Only `changepos` is ever cleared in a funded-PSBT result. `TimeoutFlags.parseTimeoutMs` accepts a text if and only if it is digits followed by nothing, `s` or `ms` and comes to between 1 and 3,600,000 milliseconds; what it accepts is never zero and fits the HTTP client's 32-bit limit unchanged. In `onchain-dca-report` a price or an amount is exactly the JSON number read and lies strictly inside binary64's finite range; the profit is the value today less what was invested, and equals the sum of every coin's own gain; the average cost times the bitcoin with a known price is what was invested, and the percentage times what was invested is the profit times one hundred, each being zero instead of a division when its divisor is not positive. Through `JsonBounds.parse` (used for `onchain-dca-report` price-history replies and cache files), JSON reaches the parser only as at most one mebibyte of UTF-8 in which the reader is below 128 levels of nesting after every prefix and every number is within the limits on length, digits and exponent. `DcaReport.cachedPrice` accepts a cache entry only when its `date` and case-insensitive `currency` match the requested key, and `DcaReport.encodeCache` produces only buffers accepted back by `cachedPrice`. `DcaReport.scanResult` accepts a `scantxoutset` reply if and only if `success` is true with a `bestblock` string and an `unspents` array, and `DcaReport.mergeScans` never combines branches scanned at different `bestblock` tips. |
 
 Known limits:
 
@@ -597,8 +624,15 @@ reason is one of these.
   guardians the Live suite reaches have no such page: they answer `GET` with status 405 and `POST`
   as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
   or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTP(S) and reads
-  guardian names and the consensus version from that reply. If the reply omits the federation ID,
-  the port uses the invite's ID and warns on stderr.
+  guardian names and the consensus version from that reply.
+- `fm-fetch-config` checks the configuration against the invite's federation ID. Fedimint derives
+  that ID from `api_endpoints`: the SHA-256 of their consensus encoding (peer id, URL and name of
+  each guardian, in peer order). A `client_config` reply states no ID, so the port recomputes it and
+  refuses a mismatch with `fmFederationIdMismatch`, malformed endpoints with `fmInvalidApiEndpoints`
+  or `fmInvalidPeerId`. A `/config` reply is checked the same way when its endpoints hold URL and
+  name; a stated `federation_id` must match too. The Reference compares only a stated
+  `federation_id` and otherwise trusts the invite with a warning, which the port still prints for a
+  `/config` reply that holds URLs alone and states no ID.
 
 **`onchain-dca-report`**
 - Only Bitcoin Core is read. `--electrum` and `--esplora` are refused with `unsupportedBackend`.
@@ -660,8 +694,9 @@ or provenance file beside them.
   (`curl -fsS https://api.github.com/repos/douglaz/lean-cyberkrill`).
 - `nix develop -c lake reservoir-config`, run in each of the seven packages, reports
   `"license": "MIT OR Apache-2.0"` and `licenseFiles` naming the root `LICENSE-MIT` and
-  `LICENSE-APACHE` (through `../../`). Every package also reports `"readmeFile": null`, as none has
-  its own `README.md`, and an empty `homepage`.
+  `LICENSE-APACHE` (through `../../`). The six library packages report `"readmeFile": "README.md"`,
+  their own README; the app reports `"readmeFile": null`. Every package reports an empty
+  `homepage`.
 - The docstring of `license` in Lake v4.35.0 (`Lake/Config/PackageConfig.lean`) still says
   Reservoir "currently only supports single identifier SPDX expressions". Reservoir's indexer
   ([leanprover/reservoir](https://github.com/leanprover/reservoir) @ `5c4ddb0`,

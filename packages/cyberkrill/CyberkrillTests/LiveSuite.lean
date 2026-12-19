@@ -17,10 +17,15 @@ open Lean CyberkrillTests.Suite
 replaces it. -/
 def defaultAddress : String := "hello@getalby.com"
 
-/-- The public invite of the Bitcoin Principles federation, whose guardian is named by a
-`wss://` URL. `CYBERKRILL_LIVE_FEDIMINT_INVITE` replaces it. -/
-def defaultInvite : String :=
-  "fed11qgqzxgthwden5te0v9cxjtnzd96xxmmfdckhqunfde3kjurvv4ejucm0d5hsqqfqkggx3jz0tvfv5n7lj0e7gs7nh47z06ry95x4963wfh8xlka7a80su3952t"
+/-- Two public federations whose guardians are named by `wss://` URLs, each with its invite:
+Bitcoin Principles, whose invite the Reference's tests publish, and Fedi Testnet on signet, whose
+invite fedimint-sdk documents (https://github.com/fedimint/fedimint-sdk,
+`docs/react-native/join.md`). `CYBERKRILL_LIVE_FEDIMINT_INVITE` replaces both with one. -/
+def defaultInvites : List (String × String) := [
+  ("Bitcoin Principles",
+    "fed11qgqzxgthwden5te0v9cxjtnzd96xxmmfdckhqunfde3kjurvv4ejucm0d5hsqqfqkggx3jz0tvfv5n7lj0e7gs7nh47z06ry95x4963wfh8xlka7a80su3952t"),
+  ("Fedi Testnet",
+    "fed11qgqrgvnhwden5te0v9k8q6rp9ekh2arfdeukuet595cr2ttpd3jhq6rzve6zuer9wchxvetyd938gcewvdhk6tcqqysptkuvknc7erjgf4em3zfh90kffqf9srujn6q53d6r056e4apze5cw27h75")]
 
 /-- A BTC price in any of the currencies asked about lies between 100 and 10,000,000. The
 range is wide so that a market move never fails the suite and a broken feed or median does. -/
@@ -59,7 +64,9 @@ def lnurlPay (ctx : Context) (address : String) : IO Unit := do
     s!"{clip r.stdout}\n{decoded.compress}"
 
 /-- `fm-fetch-config`: a guardian named by a `wss://` URL in the invite answers over `https://`
-with the federation's configuration. `-o` writes it to a file. -/
+with the federation's configuration. `-o` writes it to a file. fedimintd's `client_config` reply
+states no federation ID, so the command accepts it, with nothing on stderr, only when the
+SHA-256 of the encoded `api_endpoints` is the invite's federation ID. -/
 def fedimintConfig (ctx : Context) (invite : String) : IO Unit := IO.FS.withTempDir fun dir => do
   let offline ← ctx.succeeds "fm-decode-invite of the invite" #["fm-decode-invite", invite]
   let mut urls := #[]
@@ -69,7 +76,8 @@ def fedimintConfig (ctx : Context) (invite : String) : IO Unit := IO.FS.withTemp
     (!urls.isEmpty && urls.all (·.startsWith "wss://")) offline.compress
   let path := dir / "config.json"
   let r ← ctx.cyberkrill #["fm-fetch-config", invite, "-o", path.toString]
-  ctx.expect "fm-fetch-config: exit 0, nothing on stdout" (r.exitCode == 0 && r.stdout.isEmpty) r.describe
+  ctx.expect "fm-fetch-config: exit 0, nothing on stdout, and the federation ID checked"
+    (r.exitCode == 0 && r.stdout.isEmpty && r.stderr.isEmpty) r.describe
   let config ← json "fm-fetch-config output file" (← IO.FS.readFile path)
   let guardians ← items config "guardians"
   let mut named := true
@@ -136,19 +144,23 @@ def main : IO UInt32 := do
   try
     let ctx ← Context.new
     let address := (← IO.getEnv "CYBERKRILL_LIVE_LN_ADDRESS").getD defaultAddress
-    let invite := (← IO.getEnv "CYBERKRILL_LIVE_FEDIMINT_INVITE").getD defaultInvite
+    let invites := match ← IO.getEnv "CYBERKRILL_LIVE_FEDIMINT_INVITE" with
+      | some invite => [("CYBERKRILL_LIVE_FEDIMINT_INVITE", invite)]
+      | none => defaultInvites
+    let groups := [
+        ("price feeds (convert-amount)", priceFeeds ctx),
+        ("LNURL-pay (ln-generate-invoice, ln-decode-invoice)", lnurlPay ctx address)] ++
+      invites.map (fun (federation, invite) =>
+        (s!"Fedimint guardian of {federation} (fm-fetch-config)", fedimintConfig ctx invite)) ++
+      [("DCA report (onchain-dca-report)", dcaReport ctx)]
     -- Every group runs, so one service being down does not hide the state of the others.
     let mut failed := #[]
-    for (name, checks) in [
-        ("price feeds (convert-amount)", priceFeeds ctx),
-        ("LNURL-pay (ln-generate-invoice, ln-decode-invoice)", lnurlPay ctx address),
-        ("Fedimint guardian (fm-fetch-config)", fedimintConfig ctx invite),
-        ("DCA report (onchain-dca-report)", dcaReport ctx)] do
+    for (name, checks) in groups do
       unless ← group name checks do failed := failed.push name
     if failed.isEmpty then
-      IO.println "live suite: 4 of 4 groups passed"
+      IO.println s!"live suite: {groups.length} of {groups.length} groups passed"
       return 0
-    IO.println s!"live suite: {failed.size} of 4 groups failed: {String.intercalate "; " failed.toList}"
+    IO.println s!"live suite: {failed.size} of {groups.length} groups failed: {String.intercalate "; " failed.toList}"
     return 1
   catch e =>
     IO.eprintln e.toString

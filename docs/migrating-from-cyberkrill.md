@@ -15,11 +15,11 @@ below. [README.md](../README.md#differences-from-the-reference) gives the reason
 | `convert-amount` | Exact amounts. Fiat goes through nine price feeds with a quorum of three, as in the Reference. Takes `--timeout` and `--connect-timeout`. |
 | `generate-mnemonic` | Same JSON (`mnemonic`, `words`, `entropy_bits`). `-o` creates a new owner-only file. |
 | `ln-decode-invoice` | Stricter BOLT #11 checks. |
-| `ln-encode-invoice` | Signs the invoice JSON with `-k`, as the Reference does. |
+| `ln-encode-invoice` | Signs the invoice JSON with `-k`, as the Reference does, or with a key read from `--private-key-file` (a path, or `-` for stdin). |
 | `ln-generate-invoice` | Checks the invoice the service returns. Takes the time-limit flags. |
 | `ln-decode-lnurl` | Stricter URL checks. Never fetches the URL. |
 | `fm-decode-invite`, `fm-encode-invite` | Same as the Reference, `--skip-api-secret` included. |
-| `fm-fetch-config` | Falls back to JSON-RPC for guardians that do not serve `/config`. Takes the time-limit flags. |
+| `fm-fetch-config` | Falls back to JSON-RPC for guardians that do not serve `/config`, and checks the federation ID against the guardians' `api_endpoints`. Takes the time-limit flags. |
 | `onchain-decode-psbt` | Also decodes version 2 PSBTs; shows only values the PSBT justifies. |
 | `onchain-list-utxos` | Bitcoin Core only; `--wallet-file` works. |
 | `onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos` | Check Core's PSBT against the request before printing it; fee units are required; high fees are refused. |
@@ -50,6 +50,9 @@ below. [README.md](../README.md#differences-from-the-reference) gives the reason
   or failure, not for a particular message or non-zero status.
 - A flag given twice is refused, except `--inputs` on `onchain-create-psbt`,
   `onchain-create-funded-psbt` and `onchain-move-utxos`, which may be repeated.
+- When Bitcoin Core refuses a call, the error names Core's code and message:
+  `rpcError: Core rejected the request (code -5): Invalid address`. The message is put on one line,
+  without escape sequences or other control characters, and cut at 200 characters.
 
 ### Amounts and fees
 
@@ -117,6 +120,11 @@ below. [README.md](../README.md#differences-from-the-reference) gives the reason
 - `ln-generate-invoice` verifies the service's invoice: its amount must be the one asked for and
   its description hash the SHA-256 of the service's metadata (LUD-06). Otherwise it fails with
   `lnurlInvoiceMismatch`. The Reference does not check.
+- `ln-encode-invoice` also reads the signing key from a file, `--private-key-file <path>`, or from
+  stdin, `--private-key-file -`, so it stays out of the process arguments; surrounding whitespace
+  is trimmed. `-k` keeps working. Both together are refused (`privateKeyConflict`), as is reading
+  the key and the invoice JSON both from stdin (`stdinConflict`); an unreadable key file fails with
+  `keyReadFailure`. No error repeats the key.
 
 ### Time limits
 
@@ -170,3 +178,20 @@ be at most 1 MiB.
 - `fm-fetch-config` asks each guardian for `/config`, as the Reference does, and when a guardian
   answers with an error status or as a JSON-RPC server, asks for `client_config` by JSON-RPC. The
   Reference fails on such guardians.
+- `fm-fetch-config` recomputes the federation ID from the configuration's `api_endpoints`, as
+  Fedimint derives it, and refuses a configuration whose ID is not the invite's
+  (`fmFederationIdMismatch`) or whose endpoints are malformed (`fmInvalidApiEndpoints`,
+  `fmInvalidPeerId`). This binds the returned `api_endpoints` to the invite's federation ID, so a
+  guardian cannot substitute another federation's endpoint set (other fields in the reply, such as
+  `modules`, are not covered by that hash).
+  The Reference checks only a `federation_id` the reply states, and warns
+  `Could not verify federation ID from config` when there is none; the port still does for a
+  `/config` reply whose endpoints are URLs alone.
+
+## Using the libraries
+
+The Reference is one Rust program. Here the Bitcoin, Lightning and Fedimint code is also four pure
+Lean libraries (`sha256`, `bitcoin`, `lightning`, `fedimint-invite`) that another Lake project can
+require by path, without C libraries or environment variables; each package's README lists its
+entry points and what its `ProofPin` module guarantees. [`examples/consumer`](../examples/consumer)
+is such a project.

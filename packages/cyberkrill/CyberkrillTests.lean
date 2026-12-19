@@ -17,6 +17,7 @@ import CyberkrillTests.Signer
 import CyberkrillTests.PriceFeed
 import CyberkrillTests.GenerateInvoice
 import CyberkrillTests.FetchConfig
+import CyberkrillTests.KeySource
 import CyberkrillTests.Timeouts
 import CyberkrillTests.DcaReport
 
@@ -48,6 +49,7 @@ def main (args : List String) : IO UInt32 := do
       jsonTextAgreement
       frozenkrillExport
       rpcPure
+      rpcErrorMessages
       listBoundaries
       psbtBoundaries
       moveBoundaries
@@ -58,6 +60,8 @@ def main (args : List String) : IO UInt32 := do
       generateInvoiceOrdering
       generateInvoiceVerified
       fetchConfigOrdering
+      fetchConfigFederationId
+      encodeInvoiceKeySources
       timeoutDefaults
       timeoutPropagation
       supervisedTimeoutTransfers

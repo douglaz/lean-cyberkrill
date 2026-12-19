@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import FedimintInvite.Codec
+import FedimintInvite.FederationId
 import Lean.Data.Json
 
 namespace FedimintInviteTests
@@ -144,9 +145,29 @@ private def largeConsensus (descending : Bool) : IO Unit := do
   IO.println s!"{label}: {count} guardians; {encoded.size} bytes; {elapsed} ms"
   check (label ++ " processing budget") (elapsed < 5000)
 
+/-- Endpoints in any order come out in ascending peer order, as `List.mergeSort` orders them,
+and in `n log n` steps: a guardian's reply of a mebibyte holds some tens of thousands. -/
+private def endpointOrder : IO Unit := do
+  let count := 40000
+  let entry := fun (peer : Nat) => (⟨UInt16.ofNat peer, "wss://g/", "n"⟩ : PeerUrl)
+  let ordered := (List.range count).map entry
+  -- A fixed permutation: peers in the order of 7919 * i modulo the count.
+  let scattered := (List.range count).map fun i => entry (7919 * i % count)
+  for (label, entries) in [("descending", ordered.reverse), ("scattered", scattered)] do
+    let start ← IO.monoMsNow
+    let sorted := canonicalEndpoints entries
+    check s!"endpoints {label} sorted" (sorted == some ordered &&
+      sorted == some (entries.mergeSort (fun a b => a.peerId.toNat ≤ b.peerId.toNat)))
+    let elapsed := (← IO.monoMsNow) - start
+    check s!"endpoints {label} processing budget" (elapsed < 5000)
+    IO.println s!"endpoints/{label}: {count} entries; {elapsed} ms"
+  check "endpoints repeated peer" (canonicalEndpoints (ordered ++ [entry 5]) == none)
+  check "endpoints empty" (canonicalEndpoints [] == some [])
+
 def run : IO Unit := do
   primary; consensus; encoding; wrapper; boundary
   largeConsensus false
   largeConsensus true
+  endpointOrder
 
 end FedimintInviteTests
