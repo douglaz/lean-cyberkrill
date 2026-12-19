@@ -31,7 +31,7 @@ sequence (CSI: `ESC [` or `0x9B`), inside an operating-system command (OSC: `ESC
 ended by BEL, `0x9C`, or `ESC \`), or inside a DCS/SOS/PM/APC control string (`ESC P`/`X`/`^`/`_`
 or `0x90`/`0x98`/`0x9E`/`0x9F`, ended by `0x9C` or `ESC \`). -/
 inductive Scan where
-  | text | escape | csi | osc | oscEsc | str | strEsc
+  | text | escape | escInter | csi | osc | oscEsc | str | strEsc
 
 /-- A character a terminal acts on instead of showing: C0 and C1 controls, DEL, the Unicode line
 and paragraph separators, and the bidirectional marks, embeddings, overrides and isolates. -/
@@ -54,8 +54,11 @@ def scanStep : Scan × List Char → Char → Scan × List Char
     if c == '[' then (.csi, kept)
     else if c == ']' then (.osc, kept)
     else if c == 'P' || c == 'X' || c == '^' || c == '_' then (.str, kept)
-    -- Intermediate bytes, as in `ESC ( B`, precede the one final byte.
-    else if 0x20 ≤ c.toNat && c.toNat ≤ 0x2F then (.escape, kept)
+    -- Intermediate bytes, as in `ESC ( B` or `ESC ( P`, precede one final byte.
+    else if 0x20 ≤ c.toNat && c.toNat ≤ 0x2F then (.escInter, kept)
+    else (.text, kept)
+  | (.escInter, kept), c =>
+    if 0x20 ≤ c.toNat && c.toNat ≤ 0x2F then (.escInter, kept)
     else (.text, kept)
   | (.csi, kept), c => if 0x40 ≤ c.toNat && c.toNat ≤ 0x7E then (.text, kept) else (.csi, kept)
   | (.osc, kept), c =>

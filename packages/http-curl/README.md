@@ -50,6 +50,6 @@ throwaway certificate); it stands for no real service.
 
 ## Stability
 
-`ProofPin` is the stability contract for `parseFinalHeaders`: a pinned statement does not change
-without a version bump. The request API above changes only with a version bump too. Version:
-`0.1.0`.
+`ProofPin` is the stability contract for `parseFinalHeaders`: once released, a pinned statement does
+not change without a version bump, and the request API above changes only with a version bump too.
+Current pre-release version: `0.1.0`.

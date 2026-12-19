@@ -47,5 +47,5 @@ ECDSA verification and DER vectors.
 
 ## Stability
 
-The package has no `ProofPin`. Function names and argument conventions above are what this
-version offers; any change to them comes with a version bump. Version: `0.1.0`.
+The package has no `ProofPin`. Once released, any change to the function names and argument
+conventions above comes with a version bump. Current pre-release version: `0.1.0`.

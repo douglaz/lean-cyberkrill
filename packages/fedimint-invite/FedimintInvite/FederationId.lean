@@ -9,8 +9,8 @@ import Sha256
 
 Fedimint derives a federation's ID from its configuration: the SHA-256 of the consensus encoding
 of `api_endpoints`, a `BTreeMap<PeerId, PeerUrl>` where `PeerUrl` holds a guardian's API URL and
-name. An invite carries that ID, so recomputing it from a configuration ties the configuration
-to the invite. -/
+name. An invite carries that ID, so recomputing it binds the returned `api_endpoints` to the
+invite (other configuration fields, such as `modules`, are not covered by that hash). -/
 
 namespace FedimintInvite
 
