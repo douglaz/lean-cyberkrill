@@ -39,13 +39,15 @@ vector) and avoid the ones it lists.
   that opens a connection. Fetch its dependencies first (network allowed for that step only), then
   run the test offline inside `unshare -rn sh -c 'ip link set lo up && …'` with `HOME` set to a temp
   dir. What it prints answers a question; it is not a Published vector and is never committed.
-- **Package boundaries.** Pure packages never import `secp256k1` or `http-curl`. Curve operations reach
-  pure code as a supplied structure of functions. The two bindings and the app's private-file
-  writer are the only C code. Proofs that need Mathlib go in a separate `<pkg>-proofs` package.
+- **Package boundaries.** Pure packages never import `secp256k1` or `http-rust`. Curve operations reach
+  pure code as a supplied structure of functions. The only native code is the secp256k1 binding (C)
+  and http-rust's Rust library (`packages/http-rust/rust`: HTTP, TLS and the app's private-file
+  writer) with its C shim, which only converts Lean objects. Rust crates come from the committed
+  `Cargo.lock`. Proofs that need Mathlib go in a separate `<pkg>-proofs` package.
 - **How behaviour is checked.** By a Proof, or by an End-to-end test against a Real service. Offline
   commands rest on library proofs and Published vectors. No Stubs: nothing plays back recorded or
-  synthetic service responses. The localhost endpoint in `packages/http-curl/test` stands for no
-  service; it only exercises the C binding's transport.
+  synthetic service responses. The localhost endpoint in `packages/http-rust/test` stands for no
+  service; it only exercises the native binding's transport.
 - **No evidence records.** Never commit a log, transcript or record that a check once ran: no mutation
   records, red/green logs, captures of the Reference or timings. The gate runs the checks again
   instead. A one-off experiment is reported in one line of the pull request and discarded.
@@ -89,7 +91,7 @@ vector) and avoid the ones it lists.
   it never sends funds. Nothing committed contains private keys, seeds, xprvs, tprvs or WIF keys, or
   real addresses, xpubs or device dumps, apart from that BOLT #11 example key. No hardware wallets,
   no signing outside test vectors, no broadcast, no mainnet funds.
-- **Licence.** New Lean, C and script files we write start with (third-party and copied files follow
+- **Licence.** New Lean, C, Rust and script files we write start with (third-party and copied files follow
   the rule below; JSON and other formats without comments need none):
   ```
   /-
