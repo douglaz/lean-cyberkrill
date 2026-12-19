@@ -58,6 +58,7 @@ def main (args : List String) : IO UInt32 := do
       generateInvoiceOrdering
       generateInvoiceVerified
       fetchConfigOrdering
+      fetchConfigFederationId
       timeoutDefaults
       timeoutPropagation
       supervisedTimeoutTransfers
