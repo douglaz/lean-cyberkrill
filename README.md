@@ -843,10 +843,14 @@ from the requested repository and, when pinned, the requested tag. The installer
 `${CYBERKRILL_INSTALL_DIR:-$HOME/.local/bin}/cyberkrill` for the binary. Name the wrapper
 `cyberkrill.sh` or set `CYBERKRILL_INSTALL_DIR` to a different directory.
 
-When run from a file beside a checkout's `.git` entry, the wrapper uses the first executable file
-among `result/bin/cyberkrill` and `packages/cyberkrill/.lake/build/bin/cyberkrill`, relative to that
-checkout. The shortcut applies when `CYBERKRILL_REPO` and `CYBERKRILL_RELEASE_TAG` are unset or
-empty and `--check-update` is absent.
+When the wrapper is run as a file whose resolved path sits beside a checkout's `.git` entry, it
+runs the first executable local build it finds at `result/bin/cyberkrill` or
+`packages/cyberkrill/.lake/build/bin/cyberkrill` in that checkout. A leading `--check-update` wrapper
+flag or a nonempty `CYBERKRILL_RELEASE_TAG` or `CYBERKRILL_REPO` disables this shortcut. After `--`
+or a subcommand, `--check-update` is forwarded to the binary and the shortcut still applies.
+
+On systems without `/proc`, the wrapper holds a shared `flock` on the install directory across
+`exec`. Concurrent updates wait until the command exits.
 
 ### Release material
 

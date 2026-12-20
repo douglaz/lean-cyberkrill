@@ -183,31 +183,58 @@ reject 'first install fails at the timestamp rename' \
 [[ -z $(ls -A -- first-bin) ]] || fail 'first-install rollback removed every new target'
 pass 'first-install rollback removes all new files and the stage'
 
-(
-    trap - EXIT HUP INT TERM
-    wrapper_pid=$BASHPID
-    expected_binary="$name/cyberkrill"
-    mv() {
-        command mv "$@" || return 1
-        if [[ ${@: -2:1} == "$install_dir"/.cyberkrill-stage.*/cyberkrill ]]; then
-            cmp -- "$expected_binary" "$binary" || return 1
-            cmp -- previous-install/.cyberkrill.version "$install_dir/.cyberkrill.version" || return 1
-            kill -TERM "$wrapper_pid"
-        fi
-    }
-    install_test_archive "$install_dir" "$tmp/rollback-term" "$tmp/replacement.tar.gz" \
-        another/repo "$tag" pinned "$platform"
-) &
-pid=$!
+next_tag=v1.0.0-rc2
+next_name="cyberkrill-$next_tag-$platform"
+mkdir -- term-release term-workspaces
+cp -a -- "$name" "$next_name"
+tar -czf "term-release/$next_name.tar.gz" "$next_name"
+(cd term-release && sha256sum "$next_name.tar.gz" > SHA256SUMS)
+TMPDIR="$tmp/term-workspaces" CYBERKRILL_INSTALL_DIR="$install_dir" \
+    CYBERKRILL_REPO="$release_repo" CYBERKRILL_RELEASE_TAG="$next_tag" \
+    bash -es -- "$wrapper" "$next_name" > term.out 2> term.err <<'BASH' &
+source "$1"
+next_name=$2
+wrapper_pid=$BASHPID
+release_url="https://github.com/$CYBERKRILL_REPO/releases/download/$CYBERKRILL_RELEASE_TAG"
+fetch_https() {
+    [[ $# == 3 && $1 == --output ]] || return 1
+    case $3 in
+        "$release_url/SHA256SUMS"|"$release_url/$next_name.tar.gz")
+            cp -- "term-release/${3##*/}" "$2" ;;
+        *) return 1 ;;
+    esac
+}
+mv() {
+    local dir=$CYBERKRILL_INSTALL_DIR
+    if [[ ${@: -2:1} == "$dir"/.cyberkrill-stage.*/.cyberkrill.last_check ]]; then
+        [[ $BASHPID == "$wrapper_pid" ]] &&
+            cmp -- "$next_name/cyberkrill" "$dir/cyberkrill" &&
+            cmp -- "$next_name/RELEASE-NOTICES.txt" "$dir/.cyberkrill-notices/RELEASE-NOTICES.txt" &&
+            printf '%s\t%s\tpinned\n' "$CYBERKRILL_REPO" "$CYBERKRILL_RELEASE_TAG" | cmp - "$dir/.cyberkrill.version" &&
+            cmp -- previous-install/.cyberkrill.last_check "$dir/.cyberkrill.last_check" || return 1
+        printf 'new binary, notices and version published before timestamp\n' >&2
+        kill -TERM "$wrapper_pid"
+        return 1
+    fi
+    command mv "$@"
+}
+main --check-update
+BASH
+wrapper_pid=$!
 status=0
-wait "$pid" || status=$?
-equal 'SIGTERM to the wrapper during publication exits 143' 143 "$status"
+wait "$wrapper_pid" || status=$?
+if (( status != 143 )); then
+    cat -- term.err >&2
+fi
+equal 'SIGTERM to main during publication exits 143' 143 "$status"
+equal 'SIGTERM follows the version rename in the main process' \
+    'new binary, notices and version published before timestamp' "$(< term.err)"
 if compgen -G "$install_dir/.cyberkrill-stage.*" > /dev/null; then
     fail 'SIGTERM removes the publication stage'
 fi
 diff -r -- previous-install "$install_dir" || fail 'SIGTERM restores all four targets'
-[[ ! -e $tmp/rollback-term ]] || fail 'SIGTERM removes the workspace'
-flock -n "$install_dir" true || fail 'SIGTERM releases the installation lock'
+[[ -z $(ls -A -- term-workspaces) ]] || fail 'SIGTERM removes the workspace'
+flock -n -x "$install_dir" true || fail 'SIGTERM releases the installation lock'
 pass 'SIGTERM restores all four targets, removes temporary files and releases the lock'
 cp -- "$binary" "$name/cyberkrill"
 
@@ -224,8 +251,46 @@ reject 'missing binary rejected' install_test_archive "$install_dir" "$tmp/missi
 cmp -- saved-binary "$binary"
 pass 'invalid archives preserve the installed binary'
 
-equal 'execute by path without procfs and forward arguments verbatim' $'4\n--flag\na b\n\nline\nbreak' \
-    "$(exec_target "$tmp/no-proc/self/fd/8" "$binary" --flag 'a b' '' $'line\nbreak')"
+fallback_dir="$tmp/fallback-bin"
+mkdir -- "$fallback_dir"
+mkfifo -- fallback-ready fallback-stop
+{
+    printf '#!%s\n' "$(command -v bash)"
+    printf 'printf "%%s\\n" "$#" "$@"\nprintf "ready\\n" >&7\nIFS= read -r -t 10 stop <&6\n'
+} > "$fallback_dir/cyberkrill"
+chmod 0755 -- "$fallback_dir/cyberkrill"
+missing_fd_path="$tmp/no-proc/self/fd/8"
+(
+    exec 7<> fallback-ready 6<> fallback-stop
+    (
+        flock -x 9
+        exec_target "$missing_fd_path" "$fallback_dir/cyberkrill" --flag 'a b' '' $'line\nbreak'
+    ) 9< "$fallback_dir" > fallback.out &
+    fallback_pid=$!
+    IFS= read -r -t 5 ready <&7 && [[ $ready == ready ]] || fail 'fallback binary reached the lock check'
+    reject 'running fallback binary blocks an exclusive lock' flock -n -x "$fallback_dir" true
+    flock -n -s "$fallback_dir" true || fail 'running fallback binary allows a shared lock'
+    pass 'running fallback binary allows a shared lock'
+    printf 'stop\n' >&6
+    wait "$fallback_pid"
+    flock -n -x "$fallback_dir" true || fail 'fallback exit releases the shared lock'
+    pass 'fallback exit releases the shared lock'
+)
+equal 'execute by path without procfs and forward arguments verbatim' $'4\n--flag\na b\n\nline\nbreak' "$(< fallback.out)"
+
+cp -p -- "$binary" "$fallback_dir/replacement"
+replace_during_downgrade() (
+    flock() {
+        if [[ $1 == -s ]]; then
+            command flock -u 9 &&
+                command flock -x "$fallback_dir" mv -fT -- "$fallback_dir/replacement" "$fallback_dir/cyberkrill" || return 1
+        fi
+        command flock "$@"
+    }
+    flock -x 9 && exec_target "$missing_fd_path" "$fallback_dir/cyberkrill" version
+) 9< "$fallback_dir"
+reject 'fallback refuses a binary replaced during lock conversion' replace_during_downgrade
+[[ ! -s $tmp/rejected.out && $(< "$tmp/rejected.err") == *'Installed binary changed'* ]] || fail 'fallback replacement refusal'
 
 should_check_update "$tmp/uninstalled" || fail 'check when binary absent'
 pass 'check when binary absent'
@@ -237,13 +302,15 @@ pass 'check when stamp is stale'
 export CYBERKRILL_INSTALL_DIR="$install_dir" CYBERKRILL_NO_UPDATE=0 CYBERKRILL_REPO="$release_repo"
 unset CYBERKRILL_RELEASE_TAG
 mkdir -- "$tmp/wrapper-path"
-for tool in bash uname realpath mkdir flock jq mktemp date mv rm; do
+for tool in bash uname realpath mkdir flock jq mktemp date mv rm stat timeout; do
     ln -s -- "$(command -v "$tool")" "$tmp/wrapper-path/$tool"
 done
 saved_path=$PATH
 PATH="$tmp/wrapper-path"
 equal 'forward args after wrapper separator' $'2\n--flag\na b' "$(bash "$wrapper" --no-update -- --flag 'a b')"
 equal 'forward version subcommand' $'1\nversion' "$(bash "$wrapper" --no-update version)"
+equal 'cached invocation can run alongside another reader' $'1\nversion' \
+    "$(flock -s "$install_dir" timeout 5 bash "$wrapper" --no-update version)"
 equal 'forward flags after the first command argument' $'3\nversion\n--check-update\n--no-update' \
     "$(bash "$wrapper" --no-update version --check-update --no-update)"
 equal 'execute wrapper from stdin' $'1\nversion' "$(bash -s -- --no-update version < "$wrapper")"

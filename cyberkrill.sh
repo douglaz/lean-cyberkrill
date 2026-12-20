@@ -290,45 +290,65 @@ check_release() {
 }
 
 exec_target() {
-    local fd_path=$1 target=$2
+    local fd_path=$1 target=$2 selected
     shift 2
-    # Pin the selected inode before releasing the lock.
-    exec 8< "$target" || return 1
-    if [[ -e $fd_path ]]; then
-        exec -a "$target" "$fd_path" "$@" 9<&-
-    else
+    {
+        if [[ -e $fd_path ]]; then
+            exec -a "$target" "$fd_path" "$@" 9<&-
+        fi
+
+        # Lock conversion can let a waiting writer in. Keep fd 8 open to
+        # prevent inode reuse and check the path again under the shared lock.
+        selected=$(stat -Lc '%d:%i' -- "$target") && flock -s 9 || return 1
+        if [[ $(stat -Lc '%d:%i' -- "$target") != "$selected" ]]; then
+            error 'Installed binary changed while acquiring the shared lock. Run the command again.'
+            return 1
+        fi
         exec 8<&-
-        exec "$target" "$@" 9<&-
-    fi
+        exec "$target" "$@"
+    } 8< "$target"
 }
 
 update_release() {
     local repo=$1 pin=$2 platform=$3 install_dir=$4 no_update=$5 explicit=$6
     shift 6
     local target="$install_dir/cyberkrill" version="$install_dir/.cyberkrill.version"
-    local installed=0 matches=0 current='' installed_repo installed_tag installed_marker update_status=0
+    local installed matches current installed_repo installed_tag installed_marker exclusive=0 update_status=0
     mkdir -p -- "$install_dir" || return 1
     {
-        flock -x 9 || return 1
-        if [[ -f $target && -x $target ]]; then
-            installed=1
-            if [[ -f $version && ! -L $version ]] && IFS= read -r current < "$version"; then
-                IFS=$'\t' read -r installed_repo installed_tag installed_marker <<< "$current"
-                if [[ $installed_repo == "$repo" && -n $installed_marker &&
-                      $installed_marker != *$'\t'* &&
-                      $current == "$repo"$'\t'"$installed_tag"$'\t'"$installed_marker" &&
-                      ( -z $pin || $installed_tag == "$pin" ) ]] && validate_tag "$installed_tag"; then
-                    matches=1
+        flock -s 9 || return 1
+        while :; do
+            installed=0 matches=0 current=''
+            if [[ -f $target && -x $target ]]; then
+                installed=1
+                if [[ -f $version && ! -L $version ]] && IFS= read -r current < "$version"; then
+                    IFS=$'\t' read -r installed_repo installed_tag installed_marker <<< "$current"
+                    if [[ $installed_repo == "$repo" && -n $installed_marker &&
+                          $installed_marker != *$'\t'* &&
+                          $current == "$repo"$'\t'"$installed_tag"$'\t'"$installed_marker" &&
+                          ( -z $pin || $installed_tag == "$pin" ) ]] && validate_tag "$installed_tag"; then
+                        matches=1
+                    fi
                 fi
             fi
-        fi
 
-        if (( ! explicit && installed )) && [[ $no_update == 1 ]]; then
-            if (( ! matches )); then
-                error "Installed binary does not match $repo${pin:+ at $pin}, and updates are disabled."
-                return 1
+            if (( ! explicit && installed )) && [[ $no_update == 1 ]]; then
+                if (( ! matches )); then
+                    error "Installed binary does not match $repo${pin:+ at $pin}, and updates are disabled."
+                    return 1
+                fi
+                break
             fi
-        elif (( explicit || ! matches )) || should_check_update "$install_dir"; then
+            if (( ! explicit && matches )) && ! should_check_update "$install_dir"; then
+                break
+            fi
+            if (( ! exclusive )); then
+                flock -x 9 || return 1
+                exclusive=1
+                # Another updater may have published while we waited.
+                continue
+            fi
+
             if (( ! matches )); then
                 current=''
             fi
@@ -345,7 +365,8 @@ update_release() {
                 fi
                 printf 'cyberkrill.sh: Warning: update failed. Running the installed binary.\n' >&2
             fi
-        fi
+            break
+        done
 
         if (( explicit && $# == 0 )); then
             return 0
