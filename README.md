@@ -821,18 +821,23 @@ chmod +x cyberkrill.sh
 ./cyberkrill.sh version
 ```
 
-The wrapper uses `curl`, standard GNU tools, and `flock`. Release discovery uses `jq` or
-`python3`. The wrapper verifies every downloaded archive against `SHA256SUMS` before
-installing or running its binary. It installs in `$HOME/.local/bin` by default and keeps
+The wrapper uses `curl`, standard GNU tools, and `flock`. It uses `jq` or `python3` to select
+the newest non-draft release by `published_at` from the first page of the GitHub Releases API,
+which contains up to 100 releases. The wrapper checks every downloaded archive against
+`SHA256SUMS` before installing or running its binary. It installs in `$HOME/.local/bin` by default and keeps
 release notices and licences in `.cyberkrill-notices/` beside the binary.
 
-- `--no-update` skips update checks when the binary is installed. It still allows a first install.
+- `--no-update` skips update checks for an installed binary that matches the requested repository
+  and any pinned tag. It still allows a first install and refuses an installed binary with mismatched
+  or missing release metadata.
 - `--check-update` checks immediately. Run it without a subcommand to update or report the current status.
 - `--` passes everything after it to the binary. The wrapper also stops parsing its own flags at the first subcommand or other argument.
 
 Set `CYBERKRILL_INSTALL_DIR` to choose the install directory, `CYBERKRILL_RELEASE_TAG` to
 pin a release such as `v1.0.0-rc1`, or `CYBERKRILL_NO_UPDATE=1` to skip periodic checks.
-`CYBERKRILL_REPO` selects a different GitHub release repository. The installer reserves
+`CYBERKRILL_REPO` selects the GitHub release repository. Changing the repository or pinned tag
+requires a matching install. If the update fails, the wrapper can only run a binary already installed
+from the requested repository and, when pinned, the requested tag. The installer reserves
 `${CYBERKRILL_INSTALL_DIR:-$HOME/.local/bin}/cyberkrill` for the binary. Name the wrapper
 `cyberkrill.sh` or set `CYBERKRILL_INSTALL_DIR` to a different directory.
 
