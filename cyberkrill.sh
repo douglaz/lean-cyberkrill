@@ -34,7 +34,8 @@ parse_latest_release() {
           | map(select(type == "object" and .draft == false
               and (.published_at | type == "string"
                   and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z"))))
-          | max_by(.published_at)
+          | (map(.published_at) | max) as $latest
+          | first(.[] | select(.published_at == $latest))
           | [.tag_name, .published_at]
           | select(all(.[]; type == "string" and (explode | all(. >= 32 and . <= 126))))
           | @tsv
@@ -127,7 +128,7 @@ verify_archive_sha256() {
 check_archive_members() (
     set -o pipefail
     # GNU tar lists type, owner, size, date, time and escaped member name.
-    LC_ALL=C tar --list --verbose --numeric-owner --full-time --quoting-style=escape \
+    LC_ALL=C TAR_OPTIONS= tar --list --verbose --numeric-owner --full-time --quoting-style=escape \
         --file "$1" | LC_ALL=C awk -v root="$2" '
           NF != 6 || $1 !~ /^[-d]/ || $6 !~ /^[A-Za-z0-9._+\/-]+$/ ||
           index($6, root "/") != 1 || $6 ~ /\/([.]|[.][.])(\/|$)|\/\// { bad = 1 }
@@ -135,18 +136,69 @@ check_archive_members() (
         '
 )
 
-install_from_verified_archive() (
-    local archive=$1 workspace=$2 install_dir=$3 repo=$4 tag=$5 marker=$6 platform=$7 lock_held=${8:-0}
-    local root="cyberkrill-$tag-$platform" unpacked="$workspace/unpacked" stage notice name
-    local notices="$install_dir/.cyberkrill-notices"
-    local committed=0 publishing=0 had_notices=0
-    local -a files=(cyberkrill .cyberkrill.version .cyberkrill.last_check)
+cleanup_release() {
+    local failed=0 name
+    trap '' HUP INT TERM
+    if (( _lck_publishing && ! _lck_committed )); then
+        if [[ -e $_lck_stage/prev-notices || -L $_lck_stage/prev-notices ]]; then
+            rm -rf -- "$_lck_notices" &&
+                mv -T -- "$_lck_stage/prev-notices" "$_lck_notices" || failed=1
+        elif (( ! _lck_had_notices )); then
+            rm -rf -- "$_lck_notices" || failed=1
+        fi
+        for name in "${_lck_files[@]}"; do
+            if [[ -e $_lck_stage/prev-$name || -L $_lck_stage/prev-$name ]]; then
+                mv -fT -- "$_lck_stage/prev-$name" "$_lck_install_dir/$name" || failed=1
+            else
+                rm -f -- "$_lck_install_dir/$name" || failed=1
+            fi
+        done
+    fi
+    if (( failed )); then
+        error "Installation rollback failed. Backups remain in $_lck_stage."
+    elif [[ -n $_lck_stage ]]; then
+        rm -rf -- "$_lck_stage" || failed=1
+    fi
+    if [[ -n $_lck_stamp ]]; then
+        rm -f -- "$_lck_stamp" || failed=1
+    fi
+    if [[ -n $_lck_workspace ]]; then
+        rm -rf -- "$_lck_workspace" || failed=1
+    fi
+    (( ! failed ))
+}
+
+with_release_cleanup() {
+    local _lck_install_dir=$1
+    shift
+    local _lck_workspace='' _lck_stamp='' _lck_stage=''
+    local _lck_notices="$_lck_install_dir/.cyberkrill-notices"
+    local _lck_publishing=0 _lck_committed=0 _lck_had_notices=0
+    local -a _lck_files=(cyberkrill .cyberkrill.version .cyberkrill.last_check)
+    local saved_traps status=0
+
+    # The caller holds the directory lock through this entire cleanup scope.
+    saved_traps=$(trap -p EXIT HUP INT TERM)
+    trap 'cleanup_release || exit 2' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    "$@" || status=$?
+    cleanup_release || status=2
+    trap - EXIT HUP INT TERM
+    eval "$saved_traps"
+    return "$status"
+}
+
+install_from_verified_archive() {
+    local archive=$1 repo=$2 tag=$3 marker=$4 platform=$5
+    local root="cyberkrill-$tag-$platform" unpacked="$_lck_workspace/unpacked" notice name
     if ! check_archive_members "$archive" "$root"; then
         error 'Release archive contains an invalid member or could not be listed.'
         return 1
     fi
     mkdir -- "$unpacked" &&
-        tar --extract --keep-old-files --no-same-owner --no-same-permissions \
+        TAR_OPTIONS= tar --extract --keep-old-files --no-same-owner --no-same-permissions \
             --file "$archive" --directory "$unpacked" || return 1
     root="$unpacked/$root"
     if [[ ! -f $root/cyberkrill || -L $root/cyberkrill ]]; then
@@ -154,94 +206,53 @@ install_from_verified_archive() (
         return 1
     fi
 
-    if [[ $lock_held == 0 ]]; then
-        mkdir -p -- "$install_dir" || return 1
-        exec 9< "$install_dir" || return 1
-        flock -x 9 || return 1
-    fi
-    for name in "${files[@]}"; do
-        if [[ -d $install_dir/$name && ! -L $install_dir/$name ]]; then
+    for name in "${_lck_files[@]}"; do
+        if [[ -d $_lck_install_dir/$name && ! -L $_lck_install_dir/$name ]]; then
             error "Installation path $name is a directory."
             return 1
         fi
     done
-    stage=$(mktemp -d -- "$install_dir/.cyberkrill-stage.XXXXXXXXXX") || return 1
-    finish_install() {
-        local status=$? failed=0 name
-        trap '' HUP INT TERM
-        if (( ! committed && publishing )); then
-            if [[ -e $stage/prev-notices || -L $stage/prev-notices ]]; then
-                rm -rf -- "$notices" && mv -T -- "$stage/prev-notices" "$notices" || failed=1
-            elif (( ! had_notices )); then
-                rm -rf -- "$notices" || failed=1
-            fi
-            for name in "${files[@]}"; do
-                if [[ -e $stage/prev-$name || -L $stage/prev-$name ]]; then
-                    mv -fT -- "$stage/prev-$name" "$install_dir/$name" || failed=1
-                else
-                    rm -f -- "$install_dir/$name" || failed=1
-                fi
-            done
-        fi
-        if (( failed )); then
-            error "Installation rollback failed. Backups remain in $stage."
-            exit 2
-        fi
-        rm -rf -- "$stage" || exit 2
-        exit "$status"
-    }
-    trap finish_install EXIT
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-
-    mkdir -m 0755 -- "$stage/notices" || return 1
-    cp -- "$root/cyberkrill" "$stage/cyberkrill" &&
-        chmod 0755 -- "$stage/cyberkrill" || return 1
+    _lck_stage=$(mktemp -d -- "$_lck_install_dir/.cyberkrill-stage.XXXXXXXXXX") || return 1
+    mkdir -m 0755 -- "$_lck_stage/notices" || return 1
+    cp -- "$root/cyberkrill" "$_lck_stage/cyberkrill" &&
+        chmod 0755 -- "$_lck_stage/cyberkrill" || return 1
     for notice in LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md RELEASE-NOTICES.txt licenses; do
         if [[ -e $root/$notice ]]; then
-            cp -R -- "$root/$notice" "$stage/notices/" || return 1
+            cp -R -- "$root/$notice" "$_lck_stage/notices/" || return 1
         fi
     done
-    printf '%s\t%s\t%s\n' "$repo" "$tag" "$marker" > "$stage/.cyberkrill.version" &&
-        date +%s > "$stage/.cyberkrill.last_check" || return 1
+    printf '%s\t%s\t%s\n' "$repo" "$tag" "$marker" > "$_lck_stage/.cyberkrill.version" &&
+        date +%s > "$_lck_stage/.cyberkrill.last_check" || return 1
 
-    for name in "${files[@]}"; do
-        if [[ -e $install_dir/$name || -L $install_dir/$name ]]; then
-            cp -a -- "$install_dir/$name" "$stage/prev-$name" || return 1
+    for name in "${_lck_files[@]}"; do
+        if [[ -e $_lck_install_dir/$name || -L $_lck_install_dir/$name ]]; then
+            cp -a -- "$_lck_install_dir/$name" "$_lck_stage/prev-$name" || return 1
         fi
     done
-    if [[ -e $notices || -L $notices ]]; then
-        had_notices=1
+    if [[ -e $_lck_notices || -L $_lck_notices ]]; then
+        _lck_had_notices=1
     fi
-    publishing=1
-    if (( had_notices )); then
-        mv -T -- "$notices" "$stage/prev-notices" || return 1
+    _lck_publishing=1
+    if (( _lck_had_notices )); then
+        mv -T -- "$_lck_notices" "$_lck_stage/prev-notices" || return 1
     fi
-    mv -T -- "$stage/notices" "$notices" || return 1
-    for name in "${files[@]}"; do
-        mv -fT -- "$stage/$name" "$install_dir/$name" || return 1
+    mv -T -- "$_lck_stage/notices" "$_lck_notices" || return 1
+    for name in "${_lck_files[@]}"; do
+        mv -fT -- "$_lck_stage/$name" "$_lck_install_dir/$name" || return 1
     done
-    committed=1
-)
+    _lck_committed=1
+}
 
-download_and_install() (
-    local repo=$1 tag=$2 marker=$3 platform=$4 install_dir=$5
-    local workspace archive="cyberkrill-$tag-$platform.tar.gz"
+download_and_install() {
+    local repo=$1 tag=$2 marker=$3 platform=$4
+    local archive="cyberkrill-$tag-$platform.tar.gz"
     local url="https://github.com/$repo/releases/download/$tag"
-    workspace=$(mktemp -d -- "${TMPDIR:-/tmp}/cyberkrill.XXXXXXXXXX") || return 1
-    trap 'rm -rf -- "$workspace"' EXIT
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    # Ignore tar defaults supplied by the caller when handling downloaded files.
-    unset TAR_OPTIONS
-
-    fetch_https --output "$workspace/SHA256SUMS" "$url/SHA256SUMS" &&
-        fetch_https --output "$workspace/$archive" "$url/$archive" &&
-        verify_archive_sha256 "$workspace/$archive" "$workspace/SHA256SUMS" || return 1
-    install_from_verified_archive "$workspace/$archive" "$workspace" "$install_dir" "$repo" "$tag" "$marker" "$platform" 1
-)
+    _lck_workspace=$(mktemp -d -- "${TMPDIR:-/tmp}/cyberkrill.XXXXXXXXXX") || return 1
+    fetch_https --output "$_lck_workspace/SHA256SUMS" "$url/SHA256SUMS" &&
+        fetch_https --output "$_lck_workspace/$archive" "$url/$archive" &&
+        verify_archive_sha256 "$_lck_workspace/$archive" "$_lck_workspace/SHA256SUMS" || return 1
+    install_from_verified_archive "$_lck_workspace/$archive" "$repo" "$tag" "$marker" "$platform"
+}
 
 should_check_update() {
     local install_dir=$1 last now stamp="$1/.cyberkrill.last_check"
@@ -253,9 +264,9 @@ should_check_update() {
     (( now < last || now - last >= 86400 ))
 }
 
-check_release() (
-    local repo=$1 pin=$2 platform=$3 install_dir=$4 current=$5 explicit=$6
-    local info tag marker stamp
+check_release() {
+    local repo=$1 pin=$2 platform=$3 current=$4 explicit=$5
+    local info tag marker
     if [[ -n $pin ]]; then
         tag=$pin marker=pinned
     else
@@ -267,19 +278,29 @@ check_release() (
     fi
 
     if [[ $current == "$repo"$'\t'"$tag"$'\t'"$marker" || ( -n $pin && $current == "$repo"$'\t'"$tag"$'\t'* ) ]]; then
-        stamp=$(mktemp -- "$install_dir/.cyberkrill-check.XXXXXXXXXX") || return 1
-        trap 'rm -f -- "$stamp"' EXIT
-        trap 'exit 129' HUP
-        trap 'exit 130' INT
-        trap 'exit 143' TERM
-        date +%s > "$stamp" && mv -fT -- "$stamp" "$install_dir/.cyberkrill.last_check" || return 1
+        _lck_stamp=$(mktemp -- "$_lck_install_dir/.cyberkrill-check.XXXXXXXXXX") || return 1
+        date +%s > "$_lck_stamp" &&
+            mv -fT -- "$_lck_stamp" "$_lck_install_dir/.cyberkrill.last_check" || return 1
         if [[ $explicit == 1 ]]; then
             printf 'cyberkrill.sh: Already up to date (%s).\n' "$tag" >&2
         fi
     else
-        download_and_install "$repo" "$tag" "$marker" "$platform" "$install_dir"
+        download_and_install "$repo" "$tag" "$marker" "$platform"
     fi
-)
+}
+
+exec_target() {
+    local fd_path=$1 target=$2
+    shift 2
+    # Pin the selected inode before releasing the lock.
+    exec 8< "$target" || return 1
+    if [[ -e $fd_path ]]; then
+        exec -a "$target" "$fd_path" "$@" 9<&-
+    else
+        exec 8<&-
+        exec "$target" "$@" 9<&-
+    fi
+}
 
 update_release() {
     local repo=$1 pin=$2 platform=$3 install_dir=$4 no_update=$5 explicit=$6
@@ -311,7 +332,8 @@ update_release() {
             if (( ! matches )); then
                 current=''
             fi
-            check_release "$repo" "$pin" "$platform" "$install_dir" "$current" "$explicit" || update_status=$?
+            with_release_cleanup "$install_dir" check_release "$repo" "$pin" "$platform" "$current" "$explicit" ||
+                update_status=$?
             if (( update_status )); then
                 if (( installed && ! matches )); then
                     error "Release update failed. Installed binary does not match $repo${pin:+ at $pin}."
@@ -328,10 +350,7 @@ update_release() {
         if (( explicit && $# == 0 )); then
             return 0
         fi
-        # Pin the selected inode before releasing the lock so a concurrent rename
-        # cannot switch repositories or tags between validation and exec.
-        exec 8< "$target" || return 1
-        exec -a "$target" /proc/self/fd/8 "$@" 9<&-
+        exec_target /proc/self/fd/8 "$target" "$@"
     } 9< "$install_dir"
 }
 

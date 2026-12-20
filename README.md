@@ -821,11 +821,13 @@ chmod +x cyberkrill.sh
 ./cyberkrill.sh version
 ```
 
-The wrapper uses `curl`, standard GNU tools, and `flock`. It uses `jq` or `python3` to select
-the newest non-draft release by `published_at` from the first page of the GitHub Releases API,
-which contains up to 100 releases. The wrapper checks every downloaded archive against
-`SHA256SUMS` before installing or running its binary. It installs in `$HOME/.local/bin` by default and keeps
-release notices and licences in `.cyberkrill-notices/` beside the binary.
+The wrapper uses `curl` with trusted CA certificates, GNU coreutils and tar, `awk`, `gzip`, and
+`flock` from util-linux. It uses `sha256sum` or `shasum` for archive verification. With no pinned tag,
+`jq` or `python3` selects the first non-draft release with the latest `published_at` from the first
+page of the GitHub Releases API, which contains up to 100 releases. The wrapper checks every
+downloaded archive against `SHA256SUMS` before installing or running its binary. It installs in
+`$HOME/.local/bin` by default and keeps release notices and licences in `.cyberkrill-notices/`
+beside the binary.
 
 - `--no-update` skips update checks for an installed binary that matches the requested repository
   and any pinned tag. It still allows a first install and refuses an installed binary with mismatched
@@ -840,6 +842,11 @@ requires a matching install. If the update fails, the wrapper can only run a bin
 from the requested repository and, when pinned, the requested tag. The installer reserves
 `${CYBERKRILL_INSTALL_DIR:-$HOME/.local/bin}/cyberkrill` for the binary. Name the wrapper
 `cyberkrill.sh` or set `CYBERKRILL_INSTALL_DIR` to a different directory.
+
+When run from a file beside a checkout's `.git` entry, the wrapper uses the first executable file
+among `result/bin/cyberkrill` and `packages/cyberkrill/.lake/build/bin/cyberkrill`, relative to that
+checkout. The shortcut applies when `CYBERKRILL_REPO` and `CYBERKRILL_RELEASE_TAG` are unset or
+empty and `--check-update` is absent.
 
 ### Release material
 

@@ -65,12 +65,15 @@ release_repo=douglaz/lean-cyberkrill
 tag=v1.0.0-rc1
 draft='{"tag_name":"v2.0.0","draft":true,"published_at":"2026-12-21T00:00:00Z"}'
 prerelease='{"tag_name":"v1.0.0-rc1","draft":false,"prerelease":true,"published_at":"2026-12-20T00:00:00Z"}'
+tied_prerelease='{"tag_name":"v1.0.0-rc2","draft":false,"prerelease":true,"published_at":"2026-12-20T00:00:00Z"}'
 older='{"tag_name":"v0.9.0","draft":false,"published_at":"2026-12-19T00:00:00Z"}'
 unpublished='{"tag_name":"v3.0.0","draft":false,"published_at":null}'
 malformed_date='{"tag_name":"v3.0.0","draft":false,"published_at":"2026-12-22T00:00:00Z\n"}'
 for parser in jq python; do
     result=$(PATH="$tmp/$parser-path" parse_latest_release <<< "[$draft,$older,$prerelease,$unpublished,$malformed_date]")
     equal "$parser selects the second non-draft release by publication time" "$tag"$'\t'"$published" "$result"
+    result=$(PATH="$tmp/$parser-path" parse_latest_release <<< "[$tied_prerelease,$prerelease]")
+    equal "$parser selects the first release tied for latest" "v1.0.0-rc2"$'\t'"$published" "$result"
     for input in '{"message":"API rate limit exceeded"}' '[]' "[$draft,$unpublished,$malformed_date]"; do
         PATH="$tmp/$parser-path" reject "$parser rejects $input" parse_latest_release <<< "$input"
     done
@@ -122,8 +125,23 @@ printf '%064d  %s\n' 0 "${archive##*/}" >> conflicting-sums
 reject 'conflicting duplicate checksums' verify_archive_sha256 "$archive" conflicting-sums
 
 install_dir="$tmp/bin with spaces"
-mkdir -- good
-install_from_verified_archive "$archive" "$tmp/good" "$install_dir" "$release_repo" "$tag" "$published" "$platform"
+install_local_archive() {
+    _lck_workspace=$1
+    shift
+    mkdir -- "$_lck_workspace" && install_from_verified_archive "$@"
+}
+
+install_test_archive() {
+    local destination=$1
+    shift
+    mkdir -p -- "$destination" || return 1
+    {
+        flock -x 9 && with_release_cleanup "$destination" install_local_archive "$@"
+    } 9< "$destination"
+}
+
+TAR_OPTIONS=--show-defaults install_test_archive "$install_dir" "$tmp/good" \
+    "$archive" "$release_repo" "$tag" "$published" "$platform"
 binary="$install_dir/cyberkrill"
 notices="$install_dir/.cyberkrill-notices"
 equal 'installed binary permissions' 755 "$(stat -c %a -- "$binary")"
@@ -137,12 +155,12 @@ equal 'installed repository, tag and publication marker' "$release_repo"$'\t'"$t
 [[ -s $install_dir/.cyberkrill.last_check ]] || fail 'successful install timestamp'
 pass 'successful install timestamp'
 
-mkdir -- rollback-update rollback-first first-bin
 cp -a -- "$install_dir" previous-install
 printf 'new binary\n' >> "$name/cyberkrill"
 printf 'new notice\n' >> "$name/RELEASE-NOTICES.txt"
 tar -czf replacement.tar.gz "$name"
 fail_metadata_rename() (
+    trap - EXIT HUP INT TERM
     local workspace=$1 destination=$2 metadata=$3 expected_binary="$name/cyberkrill"
     mv() {
         if [[ ${@: -2:1} == "$destination"/.cyberkrill-stage.*/"$metadata" ]]; then
@@ -151,7 +169,7 @@ fail_metadata_rename() (
         fi
         command mv "$@"
     }
-    install_from_verified_archive "$tmp/replacement.tar.gz" "$workspace" "$destination" \
+    install_test_archive "$destination" "$workspace" "$tmp/replacement.tar.gz" \
         another/repo "$tag" pinned "$platform"
 )
 reject 'interrupted publication at the version rename' \
@@ -164,22 +182,50 @@ reject 'first install fails at the timestamp rename' \
 [[ $(< "$tmp/rejected.err") == 'binary published' ]] || fail 'first-install rollback exercised after publication'
 [[ -z $(ls -A -- first-bin) ]] || fail 'first-install rollback removed every new target'
 pass 'first-install rollback removes all new files and the stage'
+
+(
+    trap - EXIT HUP INT TERM
+    wrapper_pid=$BASHPID
+    expected_binary="$name/cyberkrill"
+    mv() {
+        command mv "$@" || return 1
+        if [[ ${@: -2:1} == "$install_dir"/.cyberkrill-stage.*/cyberkrill ]]; then
+            cmp -- "$expected_binary" "$binary" || return 1
+            cmp -- previous-install/.cyberkrill.version "$install_dir/.cyberkrill.version" || return 1
+            kill -TERM "$wrapper_pid"
+        fi
+    }
+    install_test_archive "$install_dir" "$tmp/rollback-term" "$tmp/replacement.tar.gz" \
+        another/repo "$tag" pinned "$platform"
+) &
+pid=$!
+status=0
+wait "$pid" || status=$?
+equal 'SIGTERM to the wrapper during publication exits 143' 143 "$status"
+if compgen -G "$install_dir/.cyberkrill-stage.*" > /dev/null; then
+    fail 'SIGTERM removes the publication stage'
+fi
+diff -r -- previous-install "$install_dir" || fail 'SIGTERM restores all four targets'
+[[ ! -e $tmp/rollback-term ]] || fail 'SIGTERM removes the workspace'
+flock -n "$install_dir" true || fail 'SIGTERM releases the installation lock'
+pass 'SIGTERM restores all four targets, removes temporary files and releases the lock'
 cp -- "$binary" "$name/cyberkrill"
 
 mv -- "$name/cyberkrill" saved-binary
 ln -s LICENSE-MIT "$name/cyberkrill"
 tar -czf symlink.tar.gz "$name"
-mkdir -- symlink
-reject 'symlink binary rejected' install_from_verified_archive \
-    "$tmp/symlink.tar.gz" "$tmp/symlink" "$install_dir" "$release_repo" "$tag" "$published" "$platform"
+reject 'symlink binary rejected' install_test_archive "$install_dir" "$tmp/symlink" \
+    "$tmp/symlink.tar.gz" "$release_repo" "$tag" "$published" "$platform"
 cmp -- saved-binary "$binary"
 rm -- "$name/cyberkrill"
 tar -czf missing.tar.gz "$name"
-mkdir -- missing
-reject 'missing binary rejected' install_from_verified_archive \
-    "$tmp/missing.tar.gz" "$tmp/missing" "$install_dir" "$release_repo" "$tag" "$published" "$platform"
+reject 'missing binary rejected' install_test_archive "$install_dir" "$tmp/missing" \
+    "$tmp/missing.tar.gz" "$release_repo" "$tag" "$published" "$platform"
 cmp -- saved-binary "$binary"
 pass 'invalid archives preserve the installed binary'
+
+equal 'execute by path without procfs and forward arguments verbatim' $'4\n--flag\na b\n\nline\nbreak' \
+    "$(exec_target "$tmp/no-proc/self/fd/8" "$binary" --flag 'a b' '' $'line\nbreak')"
 
 should_check_update "$tmp/uninstalled" || fail 'check when binary absent'
 pass 'check when binary absent'
@@ -234,9 +280,10 @@ CYBERKRILL_NO_UPDATE=1 CYBERKRILL_RELEASE_TAG=v2.0.0 \
 [[ ! -s $tmp/rejected.out && $(< "$tmp/rejected.err") == *'updates are disabled'* ]] || fail 'no-update pin refusal'
 PATH=$saved_path
 
-mkdir -- lock-bin lock-workspace
+mkdir -- lock-bin
 mkfifo -- lock-events
 (
+    trap - EXIT HUP INT TERM
     exec 9< "$tmp/lock-bin" 7<> lock-events
     flock -x 9
     (
@@ -252,8 +299,8 @@ mkfifo -- lock-events
     if IFS= read -r -t 0.2 event <&7; then
         fail 'concurrent run acquired a held lock'
     fi
-    install_from_verified_archive "$archive" "$tmp/lock-workspace" "$tmp/lock-bin" \
-        "$release_repo" "$tag" "$published" "$platform" 1
+    with_release_cleanup "$tmp/lock-bin" install_local_archive "$tmp/lock-workspace" "$archive" \
+        "$release_repo" "$tag" "$published" "$platform"
     flock -u 9
     wait "$waiter"
     IFS= read -r -t 5 event <&7 || fail 'concurrent run acquired the lock'
