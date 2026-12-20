@@ -54,7 +54,12 @@ pub mod code {
 }
 
 /// The system bundles probed, in order, when neither `SSL_CERT_FILE` nor the override is given.
-const CA_PATHS: [&str; 3] = ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"];
+const CA_PATHS: [&str; 4] = [
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/ssl/cert.pem",
+];
 
 /// curl's connect limit when the caller gives zero.
 const DEFAULT_CONNECT: Duration = Duration::from_secs(300);

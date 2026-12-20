@@ -20,6 +20,13 @@ vector) and avoid the ones it lists.
     Bitcoin Core. To run that alone: `nix build -L --no-link .#checks.x86_64-linux.local`.
   - The Live suite needs the internet, so no check runs it: `nix run .#live-suite`. A workflow runs
     it daily. Both suites are in `packages/cyberkrill/CyberkrillTests/`.
+  - The VM suite needs KVM and the internet, so run it on demand outside `nix flake check`:
+    `nix run .#vm-suite -- --cache "$CACHE_DIR" result/bin/cyberkrill` after
+    `nix build .#cyberkrill-static`. It boots Alpine, Debian, Ubuntu and Fedora cloud images,
+    pinned with their checksums in `scripts/vm-suite/images.txt`, and runs the static binary in
+    each without Nix and with the distribution's CA bundle (`scripts/vm-suite/guest-check.sh`).
+    Run `bash scripts/vm-suite/test-runner.sh` with the VM suite tools for the runner checks.
+    Keep the image cache and `TMPDIR` out of the repository; never commit images or run logs.
   - One exception (owner decision, 2026-10-23; `plan.md` §7 question 3): the two Phase 11 packages
     that depend on Mathlib, the btc-verified bridge and the 11b btc-verified oracle, stay out of
     `lakePackages`. A second CI job on every PR fetches Mathlib's prebuilt files
@@ -90,10 +97,11 @@ vector) and avoid the ones it lists.
   specification's published example private key (tests only), a throwaway regtest node's own data,
   and inputs written out in the test itself. Never anything from the owner's node, wallets or
   devices. Tests never reach port 8332 or `~/.bitcoin`. Nothing in `lake test`, `nix flake check` or
-  the Local suite reaches the internet; only the Live suite does, on demand and on its schedule, and
-  it never sends funds. Nothing committed contains private keys, seeds, xprvs, tprvs or WIF keys, or
-  real addresses, xpubs or device dumps, apart from that BOLT #11 example key. No hardware wallets,
-  no signing outside test vectors, no broadcast, no mainnet funds.
+  the Local suite reaches the internet; only the Live suite and the VM suite do, on demand (the Live
+  suite also on its schedule), and neither sends funds. Nothing committed contains private keys,
+  seeds, xprvs, tprvs or WIF keys, or real addresses, xpubs or device dumps, apart from that
+  BOLT #11 example key. No hardware wallets, no signing outside test vectors, no broadcast, no
+  mainnet funds.
 - **Licence.** New Lean, C, Rust and script files we write start with (third-party and copied files follow
   the rule below; JSON and other formats without comments need none). For Lean:
   ```

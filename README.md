@@ -261,6 +261,10 @@ demand. It fetches the configuration of two public federations, Bitcoin Principl
 Testnet on signet. `CYBERKRILL_LIVE_LN_ADDRESS` replaces the Lightning address it asks, and
 `CYBERKRILL_LIVE_FEDIMINT_INVITE` replaces both federations with one invite.
 
+`nix run .#vm-suite` runs the VM suite: the static binary in four distributions that have no
+Nix, each with its own CA bundle (see "The VM suite" under "The static binary"). It needs KVM
+and the internet, so no check runs it either.
+
 `nix develop .#recordings` is a shell with Bitcoin Core for regtest work.
 
 ### The musl toolchain
@@ -391,6 +395,67 @@ for Lean's, by `lean-musl`. [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) d
 | `liblck_native.a` | The Rust workspace `rust/` (secp256k1's crate over k256, http-rust's crate), built by Rust 1.98.1 with the crates in its `Cargo.lock` and Rust's standard library |
 | `libc.a` | musl 1.2.6 |
 | `libstdc++.a`, `libgcc.a`, `libgcc_eh.a` | GCC 16.2.0 |
+
+#### The VM suite
+
+`nix run .#vm-suite` boots four distributions that have no Nix (Alpine, Debian, Ubuntu and
+Fedora) from their official cloud images under KVM and runs the static binary in each, with the
+distribution's own CA bundle and `SSL_CERT_FILE` unset:
+
+```bash
+nix build .#cyberkrill-static
+nix run .#vm-suite -- --cache "$CACHE_DIR" result/bin/cyberkrill
+nix run .#vm-suite -- --cache "$CACHE_DIR" --distro alpine result/bin/cyberkrill   # one guest
+```
+
+It needs a readable and writable `/dev/kvm`, the internet (image downloads and the HTTPS checks)
+and about 2 GB for the image cache. Run it on demand outside `nix flake check`, with QEMU's
+user-mode networking. QEMU, cloud-utils, genisoimage, curl and Python come from the flake's nixpkgs.
+
+- **Images.** `scripts/vm-suite/images.txt` pins each image by its versioned URL and by the
+  distribution's published SHA-512 or SHA-256 checksum: Alpine 3.23.4, Debian 13 (20261217-2695),
+  Ubuntu 26.04 (release-20261212) and Fedora 44 (44-1.7). An image is downloaded once into the cache
+  directory (`--cache` or `CYBERKRILL_VM_CACHE`, required) and checked against its checksum on
+  every run. Downloads have a transfer timeout and a checksum mismatch fails the run. When a distribution
+  removes a pinned image, update the URL and checksum together.
+- **One guest.** A copy-on-write overlay over the read-only cached image, a cloud-init NoCloud
+  seed made by `cloud-localds`, and a read-only ISO 9660 payload disk with the binary, its
+  SHA-256 and `scripts/vm-suite/guest-check.sh`. cloud-init runs that script as root; the binary
+  runs from the payload disk, never from Nix. Guests run in parallel (`--jobs`, default 4), each
+  with 2 GiB (`--memory`) and a 900-second limit from start to verdict (`--timeout`). The per-run
+  directory, under `--tmp` or `TMPDIR`, holds the overlays, seeds, payload and logs.
+- **What each guest checks.** `SSL_CERT_FILE` and `NIX_SSL_CERT_FILE` unset, every command run
+  with only `PATH`, `HOME` and `LC_ALL`; `/etc/os-release` names the expected distribution; no
+  `/nix`; the binary's SHA-256. The offline commands run in network namespaces with only loopback,
+  with the BOLT #11 and PSBT inputs of
+  `scripts/check-static-empty-root.sh`: `version`, `convert-amount`, `ln-decode-invoice`,
+  `ln-encode-invoice` with the BOLT #11 example key (decoded again), `fm-encode-invite`,
+  `fm-decode-invite`, `onchain-decode-psbt` and `generate-mnemonic`, whose phrase is never
+  printed. `--private-key-file` from a file and from stdin signs what `-k` signs, and
+  `privateKeyConflict`, `stdinConflict` and `keyReadFailure` refuse. `generate-mnemonic -o` creates
+  a mode-`0600` file under umasks `022` and `000`, and refuses an existing file and a dangling link
+  with `outputPathExists`, leaving the link and its target name intact. Then the CA bundle,
+  as `images.txt` expects it for the guest:
+  - the first existing path of the binary's probe order is `/etc/ssl/certs/ca-certificates.crt`
+    on Alpine, Debian and Ubuntu. Fedora 44 uses
+    `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` directly;
+  - `fm-fetch-config` fetches a public federation's configuration over HTTPS with it (the Live
+    suite's two invites, two tries each), and fails with `fmAllGuardiansFailed: fmTls` while an
+    empty file takes that path's place. The same fetch must succeed again after restoration;
+  - the four pinned images have no fallback. With the bundle moved aside the fetch fails TLS,
+    then succeeds once the native bundle is restored. The probe order under
+    [HTTPS certificates](#https-certificates) also covers the legacy Fedora 43 and RHEL path.
+    When a guest has a fallback, the suite checks a successful fetch with it, a TLS failure
+    when it is blanked, and a successful fetch after restoring it.
+- **Results.** The guest writes one `PASS` or `FAIL` line per check and a verdict to its second
+  serial port, which QEMU writes to a file; the guest's console goes to another. The runner
+  prints each guest's lines, QEMU diagnostics and the console for failures, and a summary.
+  Each guest must report a complete passing verdict before the timeout, power off through
+  the guest OS within 60 seconds of the verdict, and have QEMU exit with status 0.
+- **Teardown.** On success, failure and interrupt the runner bounds the time allowed to stop
+  its active children and signals through Linux PID file descriptors. It checks for surviving
+  QEMU processes using the run ID and removes
+  partial downloads and the per-run directory. Exit status 3 means cleanup left something behind.
 
 ## How behaviour is checked
 
@@ -687,7 +752,8 @@ Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB
 ## HTTPS certificates
 
 HTTPS requests trust the bundle named by `SSL_CERT_FILE`. When it is unset or empty, the first of these
-that exists is used: `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`,
+that exists is used, in this order: `/etc/ssl/certs/ca-certificates.crt`,
+`/etc/pki/tls/certs/ca-bundle.crt`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`,
 `/etc/ssl/cert.pem`. With none of them a request fails before connecting. Environment proxies are
 ignored.
 
