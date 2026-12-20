@@ -374,17 +374,39 @@ theorem cachedPrice_key (expectedDate expectedCurrency : String) (bytes : ByteAr
           · simp [hceq] at ok
       · simp [hdeq] at ok
 
-/-- Every cache buffer `encodeCache` produces is accepted back by `cachedPrice` for the same
-day and currency. -/
+/-- A cache entry read by a later report preserves both its key and its price to within
+one unit at 24 fractional places. -/
 theorem encodeCache_valid (currency date : String) (price : Rat) (bytes : ByteArray)
     (ok : encodeCache currency date price = some bytes) :
-    ∃ cached, cachedPrice date currency bytes = .ok cached := by
-  dsimp only [encodeCache] at ok
+    ∃ cached, cachedPrice date currency bytes = .ok cached ∧
+      (price - cached).num.natAbs * 10 ^ 24 ≤ (price - cached).den := by
+  dsimp only [encodeCache, checkCache] at ok
   split at ok
-  · rename_i cached h
-    cases ok
-    exact ⟨cached, h⟩
+  · rename_i cached parsed
+    split at ok
+    · rename_i close
+      cases ok
+      exact ⟨cached, parsed, decide_eq_true_eq.mp close⟩
+    · cases ok
   · cases ok
+
+theorem checkCache_refusesMismatch (currency date : String) (price cached : Rat) (bytes : ByteArray)
+    (parsed : cachedPrice date currency bytes = .ok cached)
+    (wrong : (price - cached).den < (price - cached).num.natAbs * 10 ^ 24) :
+    checkCache currency date price bytes = none := by
+  simp [checkCache, parsed, cachePriceClose, Nat.not_le_of_lt wrong]
+
+theorem encodeCache_refusesMismatch (currency date : String) (price cached : Rat)
+    (parsed : cachedPrice date currency
+      ((Json.mkObj [("date", .str date), ("currency", .str currency),
+        ("price", render price)]).pretty.toUTF8) = .ok cached)
+    (wrong : (price - cached).den < (price - cached).num.natAbs * 10 ^ 24) :
+    encodeCache currency date price = none :=
+  checkCache_refusesMismatch currency date price cached _ parsed wrong
+
+example : cachePriceClose (1 / 3) (333333333333333333333333 / 1000000000000000000000000) = true := by
+  decide +kernel
+example : cachePriceClose 1 2 = false := by decide +kernel
 
 /-- `scanResult` accepts a `scantxoutset` reply if and only if it completed (`success: true`)
 and supplies a `bestblock` string and an `unspents` array. -/

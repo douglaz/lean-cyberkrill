@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.Hex
+import Bitcoin.Base64Proofs
 import Bitcoin.CompactSizeProofs
 import Bitcoin.AmountText
 import Bitcoin.Base58Check
@@ -25,6 +26,14 @@ statement depends on are pinned too where weakening them would weaken it. -/
 namespace Bitcoin
 
 example : type_of% @Hex.decode_encode = (∀ b : ByteArray, Hex.decode (Hex.encode b) = some b) := rfl
+
+/-! ## Base64 -/
+
+example : type_of% @Base64.decode_encode = (∀ b : ByteArray,
+    Base64.decode (Base64.encode b) = some b) := rfl
+
+example : type_of% @Base64.encode_of_decode = (∀ (s : String) (b : ByteArray),
+    Base64.decode s = some b → Base64.encode b = s) := rfl
 
 /-! ## CompactSize -/
 

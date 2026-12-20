@@ -234,14 +234,23 @@ def readCache (expectedDate expectedCurrency : String) (path : System.FilePath) 
     return cachedPrice expectedDate expectedCurrency bytes
   catch _ => return .error (failure "dcaCache: read failed")
 
-/-- The UTF-8 bytes written for a cache entry, if `cachedPrice` accepts them back for the
-requested `date` and `currency`. -/
+/-- Compare a read-back price without rounding the difference to a decimal. -/
+def cachePriceClose (price cached : Rat) : Bool :=
+  let difference := price - cached
+  decide (difference.num.natAbs * 10 ^ 24 ≤ difference.den)
+
+/-- Accept bytes for publication only after checking the date, currency, and price. -/
+def checkCache (currency date : String) (price : Rat) (bytes : ByteArray) : Option ByteArray :=
+  match cachedPrice date currency bytes with
+  | .ok cached => if cachePriceClose price cached then some bytes else none
+  | .error _ => none
+
+/-- The UTF-8 bytes written for a cache entry, if `cachedPrice` reads back the requested
+date and currency and the price is within one unit at 24 fractional places. -/
 def encodeCache (currency date : String) (price : Rat) : Option ByteArray :=
   let bytes := (Json.mkObj [
     ("date", .str date), ("currency", .str currency), ("price", render price)]).pretty.toUTF8
-  match cachedPrice date currency bytes with
-  | .ok _ => some bytes
-  | .error _ => none
+  checkCache currency date price bytes
 
 private def writeAndFlush (handle : IO.FS.Handle) (bytes : ByteArray) : IO Unit := do
   handle.write bytes

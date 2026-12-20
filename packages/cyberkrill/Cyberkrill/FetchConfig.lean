@@ -245,16 +245,27 @@ private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Err
     headers := #[("Content-Type", "application/json")] } 10
   return (reply >>= decodeBody >>= rpcConfig).map (·, true)
 
-private def field (j : Json) (key : String) : Option Json := (j.getObjVal? key).toOption
-private def string (j : Json) (key : String) : Option String := (field j key).bind (·.getStr?.toOption)
+def field (j : Json) (key : String) : Option Json := (j.getObjVal? key).toOption
+def string (j : Json) (key : String) : Option String := (field j key).bind (·.getStr?.toOption)
 
-private def peer? (text : String) : Option Nat := do
-  let digits := if text.startsWith "+" then (text.drop 1).toString else text
-  if digits.isEmpty || !digits.toList.all (fun c => '0' ≤ c && c ≤ '9') then none else do
-    let significant := digits.toList.dropWhile (· == '0')
-    if significant.length > 5 then none else do
-      let n := (String.ofList significant).toNat?.getD 0
+def peerDigits (digits : List Char) : Option Nat :=
+  if digits.isEmpty || !digits.all (fun c => '0' ≤ c && c ≤ '9') then none
+  else
+    let significant := digits.dropWhile (· == '0')
+    if significant.length > 5 then none
+    else
+      let n := significant.foldl (fun total digit => total * 10 + (digit.toNat - 48)) 0
       if n ≤ 65535 then some n else none
+
+def peer? (text : String) : Option Nat :=
+  peerDigits (match text.toList with | '+' :: tail => tail | chars => chars)
+
+/-- Interpret one member of the endpoint map. -/
+def peerUrl (key : String) (value : Json) : Except Error FedimintInvite.PeerUrl := do
+  let some peer := peer? key | throw (failure "fmInvalidPeerId")
+  let some url := string value "url" | throw (failure "fmInvalidApiEndpoints")
+  let some name := string value "name" | throw (failure "fmInvalidApiEndpoints")
+  return ⟨UInt16.ofNat peer, url, name⟩
 
 /-- The entries of `api_endpoints` in fedimintd's layout: under each peer id, an object with the
 guardian's URL and name. Operates on the parsed JSON object (identical raw object member names
@@ -262,17 +273,21 @@ collapse during `Lean.Json.parse` before both hashing and command output, while 
 naming the same peer id, such as `"1"` and `"01"`, are rejected by `federationIdOf`). -/
 def peerUrls (endpoints : Json) : Except Error (List FedimintInvite.PeerUrl) := do
   let .ok members := endpoints.getObj? | throw (failure "fmInvalidApiEndpoints")
-  members.toList.mapM fun (key, value) => do
-    let some peer := peer? key | throw (failure "fmInvalidPeerId")
-    let some url := string value "url" | throw (failure "fmInvalidApiEndpoints")
-    let some name := string value "name" | throw (failure "fmInvalidApiEndpoints")
-    return ⟨UInt16.ofNat peer, url, name⟩
+  members.toList.mapM fun (key, value) => peerUrl key value
 
 /-- Whether the configuration's endpoints imply its federation ID: always for a reply to
 `client_config`, and for a `/config` whose endpoints hold objects. A `/config` whose endpoints
 are URLs alone, as the Reference reads them, names no guardian and implies nothing. -/
 def derivesId (rpc : Bool) (endpoints : Json) : Bool :=
   rpc || endpoints.getObj?.toOption.any (·.toList.any fun (_, value) => value.getObj?.isOk)
+
+/-- Whether the config states an ID, after checking its type and value. -/
+def statedId (config : Json) (id : String) : Except Error Bool :=
+  match field config "federation_id" with
+  | none => .ok false
+  | some (.str value) =>
+    if value = id then .ok true else .error (failure "fmFederationIdMismatch")
+  | some _ => .error (failure "fmFederationIdType")
 
 /-- Check the configuration against the invite's federation ID `id`. A `federation_id` the
 configuration states must be `id`, as in the Reference. When the endpoints imply an ID
@@ -283,12 +298,7 @@ implied ID. -/
 def validate (config : Json) (id : String) (rpc : Bool) : Except Error Bool := do
   let some endpoints := (field config "global").bind (field · "api_endpoints") |
     throw (failure "fmMissingApiEndpoints")
-  let stated ← match field config "federation_id" with
-    | none => pure false
-    | some value =>
-      let .ok value := value.getStr? | throw (failure "fmFederationIdType")
-      unless value == id do throw (failure "fmFederationIdMismatch")
-      pure true
+  let stated ← statedId config id
   unless derivesId rpc endpoints do return !stated
   let some implied := FedimintInvite.federationIdOf (← peerUrls endpoints) |
     throw (failure "fmInvalidPeerId")

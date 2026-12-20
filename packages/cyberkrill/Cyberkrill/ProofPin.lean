@@ -10,6 +10,9 @@ import Cyberkrill.GenerateInvoiceProofs
 import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.MoveUtxosProofs
 import Cyberkrill.TimeoutProofs
+import Cyberkrill.FetchConfigProofs
+import Cyberkrill.PriceFeedProofs
+import Cyberkrill.PsbtCommandsProofs
 
 /-! # Statement pins
 
@@ -422,7 +425,8 @@ example : type_of% @cachedPrice_key = (∀ (expectedDate expectedCurrency : Stri
 example : type_of% @encodeCache_valid = (∀ (currency date : String) (price : Rat)
     (bytes : ByteArray),
     encodeCache currency date price = some bytes →
-      ∃ cached, cachedPrice date currency bytes = .ok cached) := rfl
+      ∃ cached, cachedPrice date currency bytes = .ok cached ∧
+        (price - cached).num.natAbs * 10 ^ 24 ≤ (price - cached).den) := rfl
 
 example : type_of% @scanResult_spec = (∀ (scan : Json) (tip : String) (entries : Array Json),
     scanResult scan = .ok (tip, entries) ↔
@@ -433,5 +437,252 @@ example : type_of% @scanResult_spec = (∀ (scan : Json) (tip : String) (entries
 example : type_of% @mergeScans_same_tip = (∀ (tip : String) (first : Array Json)
     (rest : List (String × Array Json)) (merged : Array Json),
     mergeScans ((tip, first) :: rest) = .ok merged → ∀ p ∈ rest, p.1 = tip) := rfl
+
+end DcaReport
+
+namespace PsbtCommands
+open Lean
+
+example : type_of% @created_spec = (∀ (allow : Bool) (tx : Transaction) (total : Nat) (text : String)
+    (result : Result),
+    created allow tx total text = .ok result ↔
+      result.psbt = text ∧ result.changePosition = .null ∧
+      Psbt.totalOut tx + result.feeSats = total ∧
+      (allow = false → Fee.aboveCeiling result.feeSats tx.inputs.size tx.outputs.size = false)) := rfl
+
+example : type_of% @created_insufficient = (∀ (allow : Bool) (tx : Transaction) (total : Nat) (text : String)
+    (_low : total < Psbt.totalOut tx),
+    created allow tx total text = .error (.onchain "insufficientFunds: Outputs exceed the inputs")) := rfl
+
+example : type_of% @created_highFee = (∀ (tx : Transaction) (total fee : Nat) (text : String)
+    (_sum : Psbt.totalOut tx + fee = total)
+    (_high : Fee.aboveCeiling fee tx.inputs.size tx.outputs.size = true),
+    created false tx total text = .error feeTooHigh) := rfl
+
+example : type_of% @exact_spec = (∀ (net : Option Address.Network) (inputs : Array CoreRpc.Input)
+    (outputs : Array (String × Amount)) (text : String) (tx : Transaction)
+    (fields : List Psbt.InputFields),
+    exact net inputs outputs text = .ok (tx, fields) ↔
+      (Base64.decode text).isSome = true ∧ PsbtCli.inspect text = .ok (tx, fields) ∧
+      (net.bind (request · inputs outputs)).any (Psbt.matchesRequest .exact · tx) = true) := rfl
+
+example : type_of% @checkedTotalIn?_spec = (∀ (tx : Transaction) (fields : List Psbt.InputFields) (total : Nat),
+    (checkedTotalIn? tx fields = .ok (some total) ↔ Psbt.totalIn? tx fields = some total) ∧
+    (checkedTotalIn? tx fields = .ok none ↔
+      Psbt.totalIn? tx fields = none ∧ Psbt.noInputUtxos tx fields = true) ∧
+    (checkedTotalIn? tx fields = .error feeMismatch ↔
+      Psbt.totalIn? tx fields = none ∧ Psbt.noInputUtxos tx fields = false)) := rfl
+
+example : type_of% @fundedPosition_spec = (∀ (size : Nat) (idx : Int) (pos : Option Nat),
+    fundedPosition size idx = .ok pos ↔
+      (idx = -1 ∧ pos = none) ∨
+      (0 ≤ idx ∧ idx.toNat < size ∧ pos = some idx.toNat)) := rfl
+
+example : type_of% @funded_spec = (∀ (net : Option Address.Network) (allow : Bool) (inputs : Array CoreRpc.Input)
+    (outputs : Array (String × Amount)) (change : Option String) (raw : Json) (result : Result)
+    (_ok : funded net allow inputs outputs change raw = .ok result),
+    ∃ tx fields total network req script pos, ∃ idx : Int,
+      net = some network ∧ raw.getObjValAs? String "psbt" = .ok result.psbt ∧
+      PsbtCli.inspect result.psbt = .ok (tx, fields) ∧
+      request network inputs outputs = some req ∧ Psbt.totalIn? tx fields = some total ∧
+      fundedFee raw = .ok result.feeSats ∧ Psbt.totalOut tx + result.feeSats = total ∧
+      result.feeSats ≤ 18446744073709551615 ∧
+      (allow = false → Fee.aboveCeiling result.feeSats tx.inputs.size tx.outputs.size = false) ∧
+      Psbt.matchesRequest (.funded script pos) req tx = true ∧
+      ((change = none ∧ script = none) ∨ ∃ address bytes,
+        change = some address ∧ script = some bytes ∧ Address.decodeScript network address = .ok bytes) ∧
+      raw.getObjValAs? Int "changepos" = .ok idx ∧ result.changePosition = toJson idx ∧
+      (idx = -1 ↔ pos = none) ∧
+      (0 ≤ idx ∧ idx.toNat < tx.outputs.size ↔ pos = some idx.toNat) ∧
+      ((idx = -1 ∧ pos = none) ∨
+        (0 ≤ idx ∧ idx.toNat < tx.outputs.size ∧ pos = some idx.toNat))) := rfl
+
+example : type_of% @funded_refused = (∀ (net : Option Address.Network) (allow : Bool) (inputs : Array CoreRpc.Input)
+    (outputs : Array (String × Amount)) (change : Option String) (raw : Json)
+    (_invalid : net = none ∨ ∃ text tx fields,
+      raw.getObjValAs? String "psbt" = .ok text ∧ PsbtCli.inspect text = .ok (tx, fields) ∧
+      ((raw.getObjValAs? Int "changepos").isOk = false ∨
+        (∃ idx : Int, raw.getObjValAs? Int "changepos" = .ok idx ∧ idx ≠ -1 ∧
+          (idx < 0 ∨ tx.outputs.size ≤ idx.toNat)) ∨ Psbt.totalIn? tx fields = none ∨
+        ∃ total fee, Psbt.totalIn? tx fields = some total ∧ fundedFee raw = .ok fee ∧
+          (Psbt.totalOut tx + fee ≠ total ∨
+            allow = false ∧ Fee.aboveCeiling fee tx.inputs.size tx.outputs.size = true))),
+    (funded net allow inputs outputs change raw).isOk = false) := rfl
+
+example : @fundedFee = (fun raw => do
+    let rawFee ← (raw.getObjVal? "fee").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
+    let fee ← exactWholeSat (← (CoreRpc.amount rawFee).mapError (fun e => Error.onchain e.message))
+    let feeSats := fee.msat / 1000
+    if feeSats ≤ 18446744073709551615 then return feeSats
+    throw (.onchain "invalidFee: Fee exceeds unsigned 64-bit satoshis")) := rfl
+
+example : @inputReplyAmount = (fun
+    | .txout unspent => do
+      let value ← (unspent.getObjVal? "value").mapError
+        (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
+      rpcInputAmount value
+    | .rawTx raw vout => requestedValue raw vout) := rfl
+
+example : type_of% @addInputReply_spec = (∀ (total : Nat) (reply : InputReply) (out : Nat),
+    addInputReply total reply = .ok out ↔
+      ∃ a, inputReplyAmount reply = .ok a ∧ a.msat % 1000 = 0 ∧ out = total + a.msat / 1000) := rfl
+
+example : type_of% @rpcInputAmount_spec = (∀ (value : Json) (amount : Amount),
+    rpcInputAmount value = .ok amount ↔ CoreRpc.amount value = .ok amount ∧
+      amount.msat % 1000 = 0) := rfl
+
+example : type_of% @rpcInputAmount_fractional = (∀ (value : Json) (amount : Amount)
+    (_read : CoreRpc.amount value = .ok amount) (_fraction : amount.msat % 1000 ≠ 0),
+    rpcInputAmount value = .error .wholeSatRequired) := rfl
+
+example : type_of% @sumInputReplies_spec = (∀ (replies : List InputReply) (total : Nat),
+    sumInputReplies replies = .ok total ↔
+      ∃ amounts : List Amount, replies.map inputReplyAmount = amounts.map Except.ok ∧
+        (∀ amount ∈ amounts, amount.msat % 1000 = 0) ∧
+        total = (amounts.map (fun amount => amount.msat / 1000)).sum) := rfl
+
+example : type_of% @collapseOutputs_conserves = (∀ (parsed : Array (String × Amount)),
+    (((collapseOutputs parsed).toList.map (·.2.msat)).sum = (parsed.toList.map (·.2.msat)).sum) ∧
+      ((collapseOutputs parsed).toList.map Prod.fst).Nodup ∧
+      (∀ address, address ∈ (collapseOutputs parsed).toList.map Prod.fst ↔
+        address ∈ parsed.toList.map Prod.fst)) := rfl
+
+end PsbtCommands
+
+namespace PriceFeed
+open Lean
+
+example : @Exact.le = fun a b =>
+    decide (a.numerator * b.denominator ≤ b.numerator * a.denominator) := rfl
+
+example : @mean = fun a b =>
+    Exact.ofRatio (a.numerator * b.denominator + b.numerator * a.denominator)
+      (2 * (a.denominator * b.denominator)) := rfl
+
+example : @quoteLE = fun a b =>
+    a.price.lt b.price || (a.price.equal b.price && a.source ≤ b.source) := rfl
+
+example : type_of% @median_empty = (median #[] = none) := rfl
+
+example : type_of% @median_spec = (∀ (values : Array Exact) (_nonempty : 0 < values.size)
+    (_positive : ∀ x ∈ values.toList, 0 < x.numerator ∧ 0 < x.denominator),
+    ∃ sorted : List Exact, ∃ lo hi : Nat, ∃ a b m : Exact,
+      sorted.Perm values.toList ∧ sorted.Pairwise (fun x y => x.le y = true) ∧
+      2 * lo < sorted.length ∧ sorted.length ≤ 2 * lo + 2 ∧ hi = sorted.length / 2 ∧
+      sorted[lo]? = some a ∧ sorted[hi]? = some b ∧ median values = some m ∧
+      m = (if sorted.length % 2 = 0 then mean a b else b) ∧
+      0 < m.numerator ∧ 0 < m.denominator ∧ a.le m = true ∧ m.le b = true) := rfl
+
+example : type_of% @aggregate_spec = (∀ (currency : String) (quotes : Array Quote) (p : Price)
+    (_ok : aggregate currency quotes = .ok p),
+    3 ≤ quotes.size ∧ (∀ q ∈ quotes.toList, 0 < q.price.numerator ∧ 0 < q.price.denominator) ∧
+      p.currency = currency ∧ p.sources.toList.Perm quotes.toList ∧
+      p.sources.toList.Pairwise (fun a b => quoteLE a b = true) ∧
+      0 < p.price.numerator ∧ 0 < p.price.denominator ∧
+      (∃ j low high, j + 2 = p.sources.size ∧ p.sources[1]? = some low ∧
+        p.sources[j]? = some high ∧ low.price.le p.price = true ∧ p.price.le high.price = true)) := rfl
+
+example : type_of% @aggregate_quorum = (∀ (currency : String) (quotes : Array Quote) (_h : quotes.size < 3),
+    (aggregate currency quotes).isOk = false) := rfl
+
+example : type_of% @aggregate_invalid = (∀ (currency : String) (quotes : Array Quote)
+    (_h : ∃ q ∈ quotes.toList, q.price.numerator = 0 ∨ q.price.denominator = 0),
+    (aggregate currency quotes).isOk = false) := rfl
+
+end PriceFeed
+
+namespace FetchConfig
+open Lean
+
+example : @field = fun j key => (j.getObjVal? key).toOption := rfl
+
+example : @string = fun j key => (field j key).bind (·.getStr?.toOption) := rfl
+
+example : @peer? = fun text =>
+    peerDigits (match text.toList with | '+' :: tail => tail | chars => chars) := rfl
+
+example : @peerDigits = fun digits =>
+    if digits.isEmpty || !digits.all (fun c => '0' ≤ c && c ≤ '9') then none
+    else
+      let significant := digits.dropWhile (· == '0')
+      if significant.length > 5 then none
+      else
+        let n : Nat := significant.foldl (fun total digit => total * 10 + (digit.toNat - 48)) 0
+        if n ≤ 65535 then some n else none := rfl
+
+example : @derivesId = fun rpc endpoints =>
+    rpc || endpoints.getObj?.toOption.any (·.toList.any fun (_, value) => value.getObj?.isOk) := rfl
+
+example : type_of% @peerUrl_spec = (∀ (key : String) (value : Json) (peer : FedimintInvite.PeerUrl),
+    peerUrl key value = .ok peer ↔
+      ∃ n url name, peer? key = some n ∧ n ≤ 65535 ∧
+        string value "url" = some url ∧ string value "name" = some name ∧
+        peer = ⟨UInt16.ofNat n, url, name⟩) := rfl
+
+example : type_of% @peerUrls_spec = (∀ (endpoints : Json) (peers : List FedimintInvite.PeerUrl),
+    peerUrls endpoints = .ok peers ↔
+      ∃ members, endpoints.getObj? = .ok members ∧
+        members.toList.map (fun (key, value) => peerUrl key value) = peers.map Except.ok) := rfl
+
+example : type_of% @statedId_spec = (∀ (config : Json) (id : String) (stated : Bool),
+    statedId config id = .ok stated ↔
+      (field config "federation_id" = none ∧ stated = false) ∨
+      (field config "federation_id" = some (.str id) ∧ stated = true)) := rfl
+
+example : type_of% @validate_spec = (∀ (config : Json) (id : String) (rpc unverified : Bool),
+    validate config id rpc = .ok unverified ↔
+      ∃ endpoints,
+        (field config "global").bind (field · "api_endpoints") = some endpoints ∧
+        (field config "federation_id" = none ∨ field config "federation_id" = some (.str id)) ∧
+        (derivesId rpc endpoints = true →
+          ∃ peers, peerUrls endpoints = .ok peers ∧
+            FedimintInvite.federationIdOf peers = some id ∧ unverified = false) ∧
+        (unverified = true ↔ derivesId rpc endpoints = false ∧
+          field config "federation_id" = none)) := rfl
+
+example : type_of% @derivesId_rpc = (∀ (endpoints : Json),
+    derivesId true endpoints = true) := rfl
+
+example : type_of% @validate_missingEndpoints = (∀ (config : Json) (id : String) (rpc : Bool)
+    (_h : (field config "global").bind (field · "api_endpoints") = none),
+    validate config id rpc = .error (.onchain "fmMissingApiEndpoints")) := rfl
+
+example : type_of% @validate_refusedStated = (∀ (config : Json) (id : String) (rpc : Bool) (stated : Json)
+    (_h : field config "federation_id" = some stated) (_wrong : stated ≠ .str id),
+    (validate config id rpc).isOk = false) := rfl
+
+example : type_of% @validate_refusedImplied = (∀ (config endpoints : Json) (id : String) (rpc : Bool)
+    (peers : List FedimintInvite.PeerUrl)
+    (_h : (field config "global").bind (field · "api_endpoints") = some endpoints)
+    (_derived : derivesId rpc endpoints = true) (_urls : peerUrls endpoints = .ok peers)
+    (_mismatch : FedimintInvite.federationIdOf peers ≠ some id),
+    (validate config id rpc).isOk = false) := rfl
+
+example : type_of% @validate_duplicatePeers = (∀ (config endpoints : Json) (id : String) (rpc : Bool)
+    (peers : List FedimintInvite.PeerUrl)
+    (_h : (field config "global").bind (field · "api_endpoints") = some endpoints)
+    (_derived : derivesId rpc endpoints = true) (_urls : peerUrls endpoints = .ok peers)
+    (_duplicates : ¬ (peers.map (·.peerId)).Nodup),
+    (validate config id rpc).isOk = false) := rfl
+
+end FetchConfig
+
+namespace DcaReport
+open Lean
+
+example : @cachePriceClose = fun price cached =>
+    decide ((price - cached).num.natAbs * 10 ^ 24 ≤ (price - cached).den) := rfl
+
+example : type_of% @checkCache_refusesMismatch = (∀ (currency date : String) (price cached : Rat) (bytes : ByteArray)
+    (_parsed : cachedPrice date currency bytes = .ok cached)
+    (_wrong : (price - cached).den < (price - cached).num.natAbs * 10 ^ 24),
+    checkCache currency date price bytes = none) := rfl
+
+example : type_of% @encodeCache_refusesMismatch = (∀ (currency date : String) (price cached : Rat),
+    cachedPrice date currency
+      ((Json.mkObj [("date", .str date), ("currency", .str currency),
+        ("price", render price)]).pretty.toUTF8) = .ok cached →
+    (price - cached).den < (price - cached).num.natAbs * 10 ^ 24 →
+    encodeCache currency date price = none) := rfl
 
 end DcaReport

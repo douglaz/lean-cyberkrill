@@ -42,6 +42,8 @@ from [`secp256k1`](../secp256k1).
 
 - hex, CompactSize, Base58Check, bech32/bech32m, address strings, SLIP-132 and BIP39 round
   trips, with non-canonical CompactSize refused;
+- `Base64.decode_encode` recovers every encoded byte array, and `Base64.encode_of_decode`
+  fixes the canonical spelling of every accepted string, including its padding;
 - `Base58.base58CheckDecode_sound` and `Bech32.decode_sound`: decoding succeeds only when the
   checksum verifies;
 - exact amounts: `parseBtc` and `printBtc` round trip, sub-millisatoshi input is refused;

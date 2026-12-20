@@ -21,6 +21,7 @@ def ofRatio (n d : Nat) : Exact :=
   ⟨n / g, d / g⟩
 
 def lt (a b : Exact) : Bool := a.numerator * b.denominator < b.numerator * a.denominator
+def le (a b : Exact) : Bool := a.numerator * b.denominator ≤ b.numerator * a.denominator
 def equal (a b : Exact) : Bool := a.numerator * b.denominator == b.numerator * a.denominator
 def add (a b : Exact) : Exact :=
   ofRatio (a.numerator * b.denominator + b.numerator * a.denominator) (a.denominator * b.denominator)

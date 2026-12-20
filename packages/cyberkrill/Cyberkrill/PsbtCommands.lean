@@ -94,12 +94,17 @@ def prepareOutputs (s : String) : Except Error (Array (String × (Amount ⊕ Fia
     if let .inl value := value then let _ ← exactWholeSat value
   return parsed
 
-/-- Creation's destination map is last-value-wins, after every conversion. -/
-def collapseOutputs (parsed : Array (String × Amount)) : Array (String × Amount) := Id.run do
-  let mut outputs := #[]
-  for (address, value) in parsed do
-    outputs := (outputs.filter (fun (key, _) => key != address)).push (address, value)
-  return outputs
+def addOutput (entry : String × Amount) : List (String × Amount) → List (String × Amount)
+  | [] => [entry]
+  | output :: rest =>
+    if entry.1 = output.1 then
+      (output.1, ⟨entry.2.msat + output.2.msat⟩) :: rest
+    else
+      output :: addOutput entry rest
+
+/-- Combine all payments to the same address, ordered by their last occurrence. -/
+def collapseOutputs (parsed : Array (String × Amount)) : Array (String × Amount) :=
+  (parsed.toList.foldr addOutput []).reverse.toArray
 
 /-- Pure Bitcoin-only adapter for callers without a quote capability. -/
 def parseOutputs (s : String) : Except Error (Array (String × Amount)) := do
@@ -245,6 +250,22 @@ def created (allowHighFee : Bool) (tx : Transaction) (total : Nat) (psbt : Strin
   withinCeiling allowHighFee tx feeSats
   return { psbt, feeSats, changePosition := .null }
 
+def fundedScript (net : Address.Network) : Option String → Except Error (Option ByteArray)
+  | none => .ok none
+  | some address => (Address.decodeScript net address).map some |>.mapError (fun _ => mismatch)
+
+def fundedPosition (size : Nat) (position : Int) : Except Error (Option Nat) :=
+  if position = -1 then .ok none
+  else if 0 ≤ position ∧ position.toNat < size then .ok (some position.toNat)
+  else .error mismatch
+
+def fundedFee (raw : Json) : Except Error Nat := do
+  let rawFee ← (raw.getObjVal? "fee").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
+  let fee ← exactWholeSat (← (CoreRpc.amount rawFee).mapError (fun e => Error.onchain e.message))
+  let feeSats := fee.msat / 1000
+  if feeSats ≤ 18446744073709551615 then return feeSats
+  throw (.onchain "invalidFee: Fee exceeds unsigned 64-bit satoshis")
+
 /-- `onchain-create-funded-psbt`'s answer from the node's reply: the PSBT has locktime zero,
 spends every input asked for, pays exactly the outputs asked for and at most one more, at the
 change position the node names and to the change address when one was asked for. The PSBT
@@ -253,22 +274,11 @@ def funded (net : Option Address.Network) (allowHighFee : Bool) (inputs : Array 
     (outputs : Array (String × Amount)) (change : Option String) (raw : Json) : Except Error Result := do
   let psbt ← (raw.getObjValAs? String "psbt").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
   let (tx, fields) ← inspected psbt
-  let rawFee ← (raw.getObjVal? "fee").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
-  let fee ← exactWholeSat (← (CoreRpc.amount rawFee).mapError (fun e => Error.onchain e.message))
-  let feeSats := fee.msat / 1000
-  unless feeSats ≤ 18446744073709551615 do
-    throw (.onchain "invalidFee: Fee exceeds unsigned 64-bit satoshis")
+  let feeSats ← fundedFee raw
   let some net := net | throw mismatch
-  let script ← match change with
-    | none => pure none
-    | some address => match Address.decodeScript net address with
-      | .ok script => pure (some script)
-      | .error _ => throw mismatch
+  let script ← fundedScript net change
   let changePosition ← (raw.getObjValAs? Int "changepos").mapError (fun _ => mismatch)
-  let position ← if changePosition = -1 then pure none
-    else if 0 ≤ changePosition && changePosition.toNat < tx.outputs.size then
-      pure (some changePosition.toNat)
-    else throw mismatch
+  let position ← fundedPosition tx.outputs.size changePosition
   matched (.funded script position) (request net inputs outputs) tx
   let some total := Psbt.totalIn? tx fields | throw feeMismatch
   unless Psbt.totalOut tx + feeSats = total do throw feeMismatch
@@ -295,15 +305,17 @@ inductive InputReply where
   | txout (unspent : Json)
   | rawTx (raw : Json) (vout : Nat)
 
-/-- Decode one input's Core RPC reply and add its whole-satoshi value to `total`, refusing
-fractional satoshis individually before they can enter a sum. -/
+/-- Validate each reply before it can enter the input total. -/
+def inputReplyAmount : InputReply → Except Error Amount
+  | .txout unspent => do
+    let value ← (unspent.getObjVal? "value").mapError
+      (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
+    rpcInputAmount value
+  | .rawTx raw vout => requestedValue raw vout
+
+/-- Decode one input's Core RPC reply and add its whole-satoshi value to `total`. -/
 def addInputReply (total : Nat) (reply : InputReply) : Except Error Nat := do
-  let amount ← match reply with
-    | .txout unspent =>
-      let value ← (unspent.getObjVal? "value").mapError
-        (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
-      rpcInputAmount value
-    | .rawTx raw vout => requestedValue raw vout
+  let amount ← inputReplyAmount reply
   return total + amount.msat / 1000
 
 /-- Decode and sum Core input-value replies in whole satoshis, refusing fractional satoshis

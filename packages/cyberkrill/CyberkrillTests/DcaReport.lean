@@ -270,7 +270,12 @@ def dcaCache : IO Unit := do
       (encodeCache "usd" "2024-01-06" (ofNumber ⟨1, 1035⟩)).isNone &&
       !(← (cacheFile directory "usd" "2024-01-06").pathExists) &&
       (← boundaryWarnings.get) == #["dcaCacheWarning: Failed to write cache file\n"])
-    IO.println "cache written, replaced, read, hit, bounded and warned about: 11/11"
+    let repeating := (1 : Rat) / 3
+    writeCache directory "usd" "2024-01-07" repeating boundaryWarn
+    check "repeating price reads back at 24 fractional places" (
+      (← readCache "2024-01-07" "usd" (cacheFile directory "usd" "2024-01-07")).toOption ==
+        some (ofNumber ⟨333333333333333333333333, 24⟩))
+    IO.println "cache written, replaced, read, hit, bounded and warned about: 12/12"
   finally
     IO.FS.removeDirAll root
 
