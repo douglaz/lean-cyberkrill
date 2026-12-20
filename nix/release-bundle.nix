@@ -4,6 +4,7 @@
 let
   name = "cyberkrill-v${cyberkrillStatic.version}-x86_64-linux-static";
   inherit (pkgs) pkgsStatic;
+  gcc = pkgsStatic.stdenv.cc.cc;
   musl = pkgsStatic.stdenv.cc.libc;
   rustc = pkgsStatic.buildPackages.rustc;
 in
@@ -28,6 +29,10 @@ pkgs.runCommand "${name}-release-bundle" {
   install -m644 ${gmpStatic.src} "$out/gmp-6.3.0.tar.xz"
   tar -xJOf "$out/gmp-6.3.0.tar.xz" gmp-6.3.0/COPYINGv3 > "$licenses/GPL-3.0.txt"
   tar -xJOf "$out/gmp-6.3.0.tar.xz" gmp-6.3.0/COPYING.LESSERv3 > "$licenses/LGPL-3.0.txt"
+
+  mkdir -p "$third_party/gcc"
+  tar -xOf ${gcc.src} gcc-${gcc.version}/COPYING3 > "$third_party/gcc/COPYING3"
+  tar -xOf ${gcc.src} gcc-${gcc.version}/COPYING.RUNTIME > "$third_party/gcc/COPYING.RUNTIME"
 
   install -Dm644 ${leanMusl.unwrapped.src}/LICENSE "$third_party/lean/LICENSE"
   install -Dm644 ${leanMusl.mimallocSrc}/LICENSE "$third_party/mimalloc/LICENSE"

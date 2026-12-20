@@ -9,6 +9,8 @@ Versions and licences were read from the pinned nixpkgs (`fe13242281a67641c0102c
 `pkgsStatic`), from the source archives those derivations fetch, and, for Lean and mimalloc, from the
 sources `nix/musl/lean-musl.nix` pins. The tables give the licence locations in each pinned source.
 The release archive carries the GMP licence texts and the third-party licence material in `licenses/`.
+The GCC runtime licence and exception from the pinned GCC source are included as
+`licenses/third-party/gcc/COPYING3` and `licenses/third-party/gcc/COPYING.RUNTIME`.
 
 ## 1. The static release binary
 

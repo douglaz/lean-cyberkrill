@@ -291,6 +291,15 @@
         default = cyberkrill;
         local = localSuite;
         inherit consumer;
+        cyberkrill-sh = pkgs.runCommand "cyberkrill-sh-tests" {
+          nativeBuildInputs = [ pkgs.jq pkgs.python3 pkgs.util-linux ];
+        } ''
+          mkdir -p scripts
+          cp ${./cyberkrill.sh} cyberkrill.sh
+          cp ${./scripts/test-cyberkrill-sh.sh} scripts/test-cyberkrill-sh.sh
+          bash scripts/test-cyberkrill-sh.sh
+          touch "$out"
+        '';
       };
 
       devShells.${system} = {
