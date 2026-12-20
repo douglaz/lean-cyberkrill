@@ -243,7 +243,7 @@ nix build -L --no-link .#checks.x86_64-linux.local      # the Local suite alone
 nix run .#live-suite                                    # the Live suite, over the internet
 ```
 
-`nix flake check` runs three checks. `checks.x86_64-linux.default` builds every package without
+`nix flake check` runs four checks. `checks.x86_64-linux.default` builds every package without
 warnings, runs every `lake test`, checks that the binary and the two bindings' test drivers each
 carry one Rust static library and no C secp256k1, HTTP or TLS library, libsecp256k1, libcurl and
 OpenSSL included (`scripts/check-native-deps.sh`), and runs the proof bar.
@@ -252,6 +252,7 @@ Bitcoin Core 31.1 node that lives for the run in a temporary directory. The Nix 
 loopback interface and no other network. `checks.x86_64-linux.consumer` builds and runs
 `examples/consumer` with the Lean toolchain alone, no native library and not the binding packages'
 environment variable.
+`checks.x86_64-linux.cyberkrill-sh` runs the installer tests offline using local archives and JSON inputs.
 
 `nix run .#live-suite` runs the Live suite with that same binary, the CA bundle from nixpkgs and
 Bitcoin Core 31.1 for the regtest node its DCA report reads; `CYBERKRILL_BIN` names another binary
@@ -793,7 +794,8 @@ Build the release assets with `nix build .#release-bundle`.
   `LICENSE-APACHE`, [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), the accompanying
   third-party licence texts, and [`RELEASE-NOTICES.txt`](docs/RELEASE-NOTICES.txt). The GMP
   licence files `COPYINGv3` and `COPYING.LESSERv3` are included as `licenses/GPL-3.0.txt`
-  and `licenses/LGPL-3.0.txt`.
+  and `licenses/LGPL-3.0.txt`. The GCC runtime licence and exception are included as
+  `licenses/third-party/gcc/COPYING3` and `licenses/third-party/gcc/COPYING.RUNTIME`.
 - `gmp-6.3.0.tar.xz` is the unmodified upstream archive used to build the linked `libgmp.a`.
 - `SHA256SUMS` covers the standalone binary and both archives. Run `sha256sum -c SHA256SUMS`
   from the bundle directory to verify them.
@@ -802,6 +804,53 @@ Distribute the assets together with access to the application source at the `v1.
 tag. The tag supplies the source, build instructions and `flake.lock`. The release notice
 shows how to override the static GMP source in `flake.nix` and run
 `nix build .#cyberkrill-static` to relink with a modified library.
+
+### Quick install (`cyberkrill.sh`)
+
+Run the release wrapper with Bash on `x86_64-linux`.
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/douglaz/lean-cyberkrill/master/cyberkrill.sh | bash -s -- version
+```
+
+Save the wrapper as `cyberkrill.sh` for future runs.
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/douglaz/lean-cyberkrill/master/cyberkrill.sh -o cyberkrill.sh
+chmod +x cyberkrill.sh
+./cyberkrill.sh version
+```
+
+The wrapper uses `curl` with trusted CA certificates, GNU coreutils and tar, `awk`, `gzip`, and
+`flock` from util-linux. It uses `sha256sum` or `shasum` for archive verification. With no pinned tag,
+`jq` or `python3` selects the first non-draft release with the latest `published_at` from the first
+page of the GitHub Releases API, which contains up to 100 releases. The wrapper checks every
+downloaded archive against `SHA256SUMS` before installing or running its binary. It installs in
+`$HOME/.local/bin` by default and keeps release notices and licences in `.cyberkrill-notices/`
+beside the binary.
+
+- `--no-update` skips update checks for an installed binary that matches the requested repository
+  and any pinned tag. It still allows a first install and refuses an installed binary with mismatched
+  or missing release metadata.
+- `--check-update` checks immediately. Run it without a subcommand to update or report the current status.
+- `--` passes everything after it to the binary. The wrapper also stops parsing its own flags at the first subcommand or other argument.
+
+Set `CYBERKRILL_INSTALL_DIR` to choose the install directory, `CYBERKRILL_RELEASE_TAG` to
+pin a release such as `v1.0.0-rc1`, or `CYBERKRILL_NO_UPDATE=1` to skip periodic checks.
+`CYBERKRILL_REPO` selects the GitHub release repository. Changing the repository or pinned tag
+requires a matching install. If the update fails, the wrapper can only run a binary already installed
+from the requested repository and, when pinned, the requested tag. The installer reserves
+`${CYBERKRILL_INSTALL_DIR:-$HOME/.local/bin}/cyberkrill` for the binary. Name the wrapper
+`cyberkrill.sh` or set `CYBERKRILL_INSTALL_DIR` to a different directory.
+
+When the wrapper is run as a file whose resolved path sits beside a checkout's `.git` entry, it
+runs the first executable local build it finds at `result/bin/cyberkrill` or
+`packages/cyberkrill/.lake/build/bin/cyberkrill` in that checkout. A leading `--check-update` wrapper
+flag or a nonempty `CYBERKRILL_RELEASE_TAG` or `CYBERKRILL_REPO` disables this shortcut. After `--`
+or a subcommand, `--check-update` is forwarded to the binary and the shortcut still applies.
+
+On systems without `/proc`, the wrapper holds a shared `flock` on the install directory across
+`exec`. Concurrent updates wait until the command exits.
 
 ### Release material
 
