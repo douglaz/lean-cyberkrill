@@ -6,7 +6,7 @@ import Lake
 open Lake DSL
 
 package cyberkrill where
-  version := v!"0.1.0"
+  version := v!"1.0.0-rc1"
   description := "cyberkrill command-line tool"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]

@@ -1,9 +1,9 @@
 # Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 # Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 #
-# The `cyberkrill` binary linked statically against musl, for the v1 release (plan.md section 3,
-# "Static musl release task"). `nix build .#cyberkrill-static` builds it; it is a package and not
-# a check, so `nix flake check` never builds it.
+# The `cyberkrill` binary linked statically against musl. Its version comes from flake.nix.
+# `nix build .#cyberkrill-static` builds it. `nix build .#release-bundle` packages it with
+# the release notices and the GMP source used for the static link.
 #
 # Lake builds the app with the musl toolchain (./lean-musl.nix) and its `musl-static-cc` as
 # LEAN_CC. LCK_NATIVE_LIB_DIR points the secp256k1 and http-rust lakefiles at the musl build of

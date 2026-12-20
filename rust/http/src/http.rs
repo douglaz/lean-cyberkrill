@@ -5,7 +5,7 @@
 //!
 //! - No redirect is followed, no proxy variable is read, no header is added beyond `Accept`.
 //! - HTTPS trusts exactly one PEM bundle: `SSL_CERT_FILE` when set and not empty, else the test
-//!   override, else the first of three system paths that exists. No root is compiled in.
+//!   override, else the first of four system paths that exists. No root is compiled in.
 //! - The connect limit covers name resolution, TCP and the TLS handshake together; the total
 //!   limit covers everything up to the last body byte.
 //! - The body is read in chunks and abandoned as soon as it passes the limit.
