@@ -42,6 +42,23 @@ equal() {
     pass "$label"
 }
 
+no_entries() (
+    local dir=$1
+    [[ -d $dir ]] || return 1
+    shopt -s nullglob dotglob
+    local -a entries=("$dir"/"${2-}"*)
+    (( ${#entries[@]} == 0 ))
+)
+
+for wrapper_function in main update_release download_and_install install_from_verified_archive; do
+    definition=$(declare -f "$wrapper_function") || fail "$wrapper_function is defined"
+    body=${definition#*$'\n'}
+    # Bash prints an outer brace group even for a subshell function.
+    [[ ${body%%$'\n'*} =~ ^\{[[:blank:]]*$ && ! ${body#*$'\n'} =~ ^[[:space:]]*\( ]] ||
+        fail "$wrapper_function has a brace-group body"
+    pass "$wrapper_function has a brace-group body"
+done
+
 platform=x86_64-linux-static
 equal 'Linux x86_64' "$platform" "$(detect_platform Linux x86_64)"
 reject 'Darwin x86_64' detect_platform Darwin x86_64
@@ -180,7 +197,7 @@ pass 'rollback restores all previous files and removes the stage'
 reject 'first install fails at the timestamp rename' \
     fail_metadata_rename "$tmp/rollback-first" "$tmp/first-bin" .cyberkrill.last_check
 [[ $(< "$tmp/rejected.err") == 'binary published' ]] || fail 'first-install rollback exercised after publication'
-[[ -z $(ls -A -- first-bin) ]] || fail 'first-install rollback removed every new target'
+no_entries "$tmp/first-bin" || fail 'first-install rollback removed every new target'
 pass 'first-install rollback removes all new files and the stage'
 
 next_tag=v1.0.0-rc2
@@ -188,52 +205,37 @@ next_name="cyberkrill-$next_tag-$platform"
 mkdir -- term-release term-workspaces
 cp -a -- "$name" "$next_name"
 tar -czf "term-release/$next_name.tar.gz" "$next_name"
-(cd term-release && sha256sum "$next_name.tar.gz" > SHA256SUMS)
-TMPDIR="$tmp/term-workspaces" CYBERKRILL_INSTALL_DIR="$install_dir" \
-    CYBERKRILL_REPO="$release_repo" CYBERKRILL_RELEASE_TAG="$next_tag" \
-    bash -es -- "$wrapper" "$next_name" > term.out 2> term.err <<'BASH' &
-source "$1"
-next_name=$2
-wrapper_pid=$BASHPID
-release_url="https://github.com/$CYBERKRILL_REPO/releases/download/$CYBERKRILL_RELEASE_TAG"
-fetch_https() {
-    [[ $# == 3 && $1 == --output ]] || return 1
-    case $3 in
-        "$release_url/SHA256SUMS"|"$release_url/$next_name.tar.gz")
-            cp -- "term-release/${3##*/}" "$2" ;;
-        *) return 1 ;;
-    esac
-}
-mv() {
-    local dir=$CYBERKRILL_INSTALL_DIR
-    if [[ ${@: -2:1} == "$dir"/.cyberkrill-stage.*/.cyberkrill.last_check ]]; then
-        [[ $BASHPID == "$wrapper_pid" ]] &&
-            cmp -- "$next_name/cyberkrill" "$dir/cyberkrill" &&
-            cmp -- "$next_name/RELEASE-NOTICES.txt" "$dir/.cyberkrill-notices/RELEASE-NOTICES.txt" &&
-            printf '%s\t%s\tpinned\n' "$CYBERKRILL_REPO" "$CYBERKRILL_RELEASE_TAG" | cmp - "$dir/.cyberkrill.version" &&
-            cmp -- previous-install/.cyberkrill.last_check "$dir/.cyberkrill.last_check" || return 1
-        printf 'new binary, notices and version published before timestamp\n' >&2
-        kill -TERM "$wrapper_pid"
-        return 1
-    fi
-    command mv "$@"
-}
-main --check-update
-BASH
+(
+    trap - EXIT HUP INT TERM
+    wrapper_pid=$BASHPID
+    mv() {
+        if [[ ${@: -2:1} == "$install_dir"/.cyberkrill-stage.*/.cyberkrill.last_check ]]; then
+            [[ $BASHPID == "$wrapper_pid" ]] &&
+                cmp -- "$next_name/cyberkrill" "$binary" &&
+                cmp -- "$next_name/RELEASE-NOTICES.txt" "$notices/RELEASE-NOTICES.txt" &&
+                printf '%s\t%s\tpinned\n' "$release_repo" "$next_tag" | cmp - "$install_dir/.cyberkrill.version" &&
+                cmp -- previous-install/.cyberkrill.last_check "$install_dir/.cyberkrill.last_check" || return 1
+            printf 'new binary, notices and version published before timestamp\n' >&2
+            kill -TERM "$wrapper_pid"
+            return 1
+        fi
+        command mv "$@"
+    }
+    install_test_archive "$install_dir" "$tmp/term-workspaces/install" \
+        "$tmp/term-release/$next_name.tar.gz" "$release_repo" "$next_tag" pinned "$platform"
+) > term.out 2> term.err &
 wrapper_pid=$!
 status=0
 wait "$wrapper_pid" || status=$?
 if (( status != 143 )); then
     cat -- term.err >&2
 fi
-equal 'SIGTERM to main during publication exits 143' 143 "$status"
-equal 'SIGTERM follows the version rename in the main process' \
+equal 'SIGTERM during local archive publication exits 143' 143 "$status"
+equal 'SIGTERM follows the version rename in the installer process' \
     'new binary, notices and version published before timestamp' "$(< term.err)"
-if compgen -G "$install_dir/.cyberkrill-stage.*" > /dev/null; then
-    fail 'SIGTERM removes the publication stage'
-fi
+no_entries "$install_dir" .cyberkrill-stage. || fail 'SIGTERM removes the publication stage'
 diff -r -- previous-install "$install_dir" || fail 'SIGTERM restores all four targets'
-[[ -z $(ls -A -- term-workspaces) ]] || fail 'SIGTERM removes the workspace'
+no_entries "$tmp/term-workspaces" || fail 'SIGTERM removes the workspace'
 flock -n -x "$install_dir" true || fail 'SIGTERM releases the installation lock'
 pass 'SIGTERM restores all four targets, removes temporary files and releases the lock'
 cp -- "$binary" "$name/cyberkrill"
