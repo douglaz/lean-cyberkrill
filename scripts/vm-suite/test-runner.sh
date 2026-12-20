@@ -67,6 +67,10 @@ case $scenario in
     timeout)
         trap 'write_verdict; exit 0' TERM
         while :; do sleep 0.05; done ;;
+    partial-verdict)
+        printf 'CKVM %s VERDICT alpine PASS' "$run_id" >"$results"
+        trap 'write_verdict; exit 0' TERM
+        while :; do sleep 0.05; done ;;
     nonzero)
         write_verdict
         echo 'fixture QEMU diagnostic' >&2
@@ -121,12 +125,12 @@ if kill -0 "$(<"$test_dir/downloading")" 2>/dev/null; then
 fi
 no_leftovers
 
-for scenario in success nonzero external-stop timeout; do
+for scenario in success nonzero external-stop timeout partial-verdict; do
     case $scenario in
         success) expect_exit 0 ;;
         nonzero) expect_exit 1; grep -Fq 'fixture QEMU diagnostic' "$test_dir/out" ;;
         external-stop) expect_exit 1 ;;
-        timeout) expect_exit 1 --timeout 2; grep -Fq 'timed out after 2 s' "$test_dir/out" ;;
+        timeout|partial-verdict) expect_exit 1 --timeout 2; grep -Fq 'timed out after 2 s' "$test_dir/out" ;;
     esac
     grep -Eq '^CKVM .* VERDICT alpine PASS passed=[0-9]+ failed=0$' "$test_dir/out"
     no_leftovers
