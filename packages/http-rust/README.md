@@ -34,7 +34,7 @@ variable:
 
 | Variable | Meaning |
 |---|---|
-| `LCK_NATIVE_LIB_DIR` | Required. Directory holding the workspace's static libraries. The build stops with an error when it is unset or the archive it needs is missing. |
+| `LCK_NATIVE_LIB_DIR` | Directory holding the workspace's static libraries. Falls back to `HTTP_RUST_LIB_DIR` when unset; the build stops with an error if neither is set or the archive it needs is missing. |
 
 `nix develop` sets it to the libraries the flake builds (`nix build .#lck-native`;
 `.#lck-native-static` is the musl build the static release links). Outside Nix, `cargo build
