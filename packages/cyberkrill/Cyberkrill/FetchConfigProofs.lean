@@ -257,7 +257,11 @@ example : (validate (config publishedEndpoints)
     "b21068c84f5b12ca4fdf93f3e443d3bd7c27e8642d0d52ea2e4dce6fdbbee9df" true).toOption = some false := by
   decide +kernel
 
-example : (validate (config [("1", entry), ("01", entry)]) "invite" true).isOk = false := by
-  decide +kernel
+set_option maxRecDepth 4096 in
+example : validate (config (("01", Json.mkObj [
+      ("url", .str "wss://api.bitcoinprinciples.xyz/"), ("name", .str "Guardian 4")]) ::
+      publishedEndpoints))
+    "b21068c84f5b12ca4fdf93f3e443d3bd7c27e8642d0d52ea2e4dce6fdbbee9df" true =
+    .error (.onchain "fmInvalidPeerId") := rfl
 
 end Cyberkrill.FetchConfig
