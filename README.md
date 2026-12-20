@@ -353,11 +353,10 @@ neither script runs in a check.
   if it still refers to any store path (`allowedReferences = [ ]`). Then
   `scripts/check-native-deps.sh --static` and `cyberkrill version` run on the installed binary.
 - **`scripts/check-native-deps.sh [--static] [--package secp256k1|http-rust] <binary>`** passes when
-  Rust's standard library is linked once (`rust_eh_personality` defined once), the Rust entry points
-  and their Lean shim functions of both bindings are each defined once (with `--package`, that
-  binding's once and the other's nowhere), no symbol of libsecp256k1, libcurl or OpenSSL
-  (`secp256k1_`, `rustsecp256k1_`, `curl_`, `Curl_`, `SSL_`, `OPENSSL_`, `EVP_`, `CRYPTO_`) is
-  defined, and no `OpenSSL X.Y.Z` or `libcurl/X.Y` string is in the file. With `--static` it also
+  `rust_eh_personality` is defined once, the Rust entry points and their Lean shim functions of
+  both bindings are each defined once (with `--package`, that binding's once and the other's
+  nowhere), no checked symbol of libsecp256k1, libcurl, OpenSSL or libcurl's former dependencies
+  is defined or imported, and no `OpenSSL X.Y.Z` or `libcurl/X.Y` string is in the file. With `--static` it also
   requires `file` to report a statically linked executable, no `INTERP` or `DYNAMIC` header, and
   `ldd` to refuse it as "not a dynamic executable". Without it, `ldd` must resolve every library and
   the closure must hold none of libsecp256k1, libcurl, libssl, libcrypto, libidn2, libunistring,

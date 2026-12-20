@@ -25,8 +25,11 @@ when the Lake workspace also holds secp256k1. An executable links one Rust stati
 so a build with both packages takes the archive that carries both (secp256k1's lakefile picks the
 same one). Its hash is part of the trace, so a rebuilt library relinks every executable. -/
 target rustLib : Dynlib := do
-  let some dir ← IO.getEnv "LCK_NATIVE_LIB_DIR"
-    | error "LCK_NATIVE_LIB_DIR is missing; build inside nix develop"
+  let dir ← match ← IO.getEnv "LCK_NATIVE_LIB_DIR" with
+    | some d => pure d
+    | none => match ← IO.getEnv "HTTP_RUST_LIB_DIR" with
+      | some d => pure d
+      | none => error "LCK_NATIVE_LIB_DIR (or HTTP_RUST_LIB_DIR) is missing; build inside nix develop"
   let name := if (← findPackageByName? `secp256k1).isSome then "lck_native" else "lck_http"
   let path := FilePath.mk dir / s!"lib{name}.a"
   unless ← path.pathExists do

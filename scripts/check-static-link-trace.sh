@@ -37,7 +37,9 @@ count=$(awk 'NF {n++} END {print n+0}' <<<"$archives")
 
 # Lean's -lssl and -lcrypto resolve to these two paths. GNU ld prints both bare paths
 # even with zero members extracted. Every other mention of a denied archive fails.
-awk -v legacy="$legacy" -v openssl="$openssl" -v dir="$openssl_dir" '
+raw_legacy="(^|[/[:space:]()])$legacy([[:space:]()]|$)"
+raw_openssl="(^|[/[:space:]()])$openssl([[:space:]()]|$)"
+awk -v legacy="$raw_legacy" -v openssl="$raw_openssl" -v dir="$openssl_dir" '
     $0 == dir "/libssl.a" || $0 == dir "/libcrypto.a" {
         print "Unused toolchain archive: " $0
         next

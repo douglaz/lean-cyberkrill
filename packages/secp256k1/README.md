@@ -3,7 +3,7 @@
 Lean bindings for secp256k1: public-key parsing, ECDSA verification, public-key recovery and
 recoverable signing, implemented in Rust over RustCrypto's pure-Rust, constant-time
 [k256](https://github.com/RustCrypto/elliptic-curves/tree/master/k256) with libsecp256k1 0.8.0's
-accept and refuse rules. No C library is linked. The only Lean dependency is the toolchain; the
+accept and refuse rules. The binding links no C library (executables still link Lean's runtime libraries). The only Lean dependency is the toolchain; the
 native library comes from the build environment.
 
 ## Native code and environment

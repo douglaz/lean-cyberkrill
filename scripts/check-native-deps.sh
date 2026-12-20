@@ -22,10 +22,11 @@
 #   (n2) no symbol of libsecp256k1, libcurl, OpenSSL or a former libcurl dependency is defined or
 #        imported in the symbol table or (dynamic mode) the dynamic one: libsecp256k1 (secp256k1_, and the
 #        rustsecp256k1_ prefix of its copy in the Rust secp256k1-sys crate), libcurl (curl_,
-#        Curl_), OpenSSL (SSL_, OPENSSL_, EVP_, CRYPTO_), libidn2 (idn2_), libunistring
-#        (unistring_, u8_normalize, u16_normalize, u32_normalize), libnghttp2 (nghttp2_), libnghttp3 (nghttp3_),
-#        libngtcp2 (ngtcp2_), libssh2 (libssh2_), libpsl (psl_), libzstd (ZSTD_), libbrotli
-#        (Brotli) and zlib (zlibVersion, inflateInit2_, deflateInit2_);
+#        Curl_), OpenSSL (SSL_, OPENSSL_, EVP_, CRYPTO_, BIO_, X509_), libidn2 (idn2_),
+#        libunistring (unistring_, u8_normalize, u16_normalize, u32_normalize), libnghttp2
+#        (nghttp2_), libnghttp3 (nghttp3_), libngtcp2 (ngtcp2_), libssh2 (libssh2_), libpsl
+#        (psl_), libzstd (ZSTD_), libbrotli (Brotli) and zlib (zlibVersion, inflate,
+#        inflateInit*, deflate, deflateInit*, crc32);
 #   (n3) no libcurl or OpenSSL version string is present.
 # The dynamic mode also checks that:
 #   (d1) ldd resolves every library, and the closure holds none of libsecp256k1, libcurl, libssl,
@@ -83,7 +84,7 @@ for entry in "${none[@]}"; do
     [[ $found == 0 ]] || fail "(n1) $entry belongs to the other package but is defined $found times"
 done
 
-denied_symbols='^(secp256k1_|rustsecp256k1_|curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|idn2_|unistring_|u8_normalize|u16_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|Brotli|zlibVersion|inflateInit2_|deflateInit2_)'
+denied_symbols='^(secp256k1_|rustsecp256k1_|curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|BIO_|X509_|idn2_|unistring_|u8_normalize|u16_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|Brotli|zlibVersion|inflate$|inflateInit|deflate$|deflateInit|crc32$)'
 denied_names() { awk -v re="$denied_symbols" '$NF ~ re {print}'; }
 forbidden=$(denied_names <<<"$symbols")
 imports=$(nm -u -- "$exe" 2>&1) || usage_error "nm -u failed for $exe: $imports"
