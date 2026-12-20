@@ -87,8 +87,7 @@
           ]);
         };
         cargoLock.lockFile = ./rust/Cargo.lock;
-        # Behaviour is tested from Lean: Secp256k1Tests and HttpRustTests.
-        doCheck = false;
+        cargoTestFlags = [ "-p" "lck-secp-core" ];
         installPhase = ''
           runHook preInstall
           for name in lck_secp lck_http lck_native; do
@@ -151,6 +150,7 @@
           bash scripts/check-native-deps.sh packages/cyberkrill/.lake/build/bin/cyberkrill
           bash scripts/check-native-deps.sh --package http-rust packages/http-rust/.lake/build/bin/HttpRustTests
           bash scripts/check-native-deps.sh --package secp256k1 packages/secp256k1/.lake/build/bin/Secp256k1Tests
+          bash scripts/test-static-link-trace.sh
           bash scripts/check-proof-bar.sh
         '';
         # The app alone goes to $out. The two suite executables get an output of their own, so
@@ -232,6 +232,8 @@
         inherit lean;
         lck-native = lckNative;
         lck-native-static = lckNativeStatic;
+        lck-http = lckNative;
+        lck-http-static = lckNativeStatic;
         lean-musl = leanMusl;
         cyberkrill-static = cyberkrillStatic;
       };

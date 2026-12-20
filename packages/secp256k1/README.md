@@ -53,8 +53,9 @@ would answer differently:
   least the group order.
 - `recover` keeps a high-S signature as given. k256's `recover_from_prehash` verifies the key it
   recovers and so refuses high-S, so the recovery arithmetic is written out over k256's points.
-- `sign` is RFC 6979 with SHA-256 and no extra entropy, normalised to low-S, with the recovery id;
-  it reproduces the BOLT #11 specification's signatures byte for byte.
+- `sign` uses RFC 6979 with SHA-256 and no extra entropy, and emits a low-S signature with its
+  recovery id. It reproduces the published low-S BOLT #11 signatures byte for byte and emits the
+  low-S equivalent for the high-S vector on line 762, as checked by `Secp256k1Tests.lean`.
 - `contextRoundTrip` has no context left to create: the Rust code keeps no state, and it returns
   true. It stays so the interface does not change.
 

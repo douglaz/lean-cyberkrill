@@ -13,16 +13,17 @@
 # of that package alone, which links only its own Rust static library.
 #
 # Both modes check that:
-#   (n1) Rust's standard library is linked once (`rust_eh_personality` is defined exactly once),
-#        and each Rust entry point and Lean shim function is defined exactly once: those of
+#   (n1) The executable defines `rust_eh_personality` exactly once. The musl link trace checks
+#        which archives contributed members. Each Rust entry point and Lean shim function is
+#        defined exactly once: those of
 #        secp256k1 (lck_rs_secp_*, lck_secp_*) and of http-rust (lck_rs_http_*,
 #        lck_rs_private_file_write, lck_http_*, lck_write_private_file). With --package, the
 #        other package's are defined nowhere;
-#   (n2) no symbol of libsecp256k1, libcurl, OpenSSL or a former libcurl dependency is defined, in
-#        the symbol table or (dynamic mode) the dynamic one: libsecp256k1 (secp256k1_, and the
+#   (n2) no symbol of libsecp256k1, libcurl, OpenSSL or a former libcurl dependency is defined or
+#        imported in the symbol table or (dynamic mode) the dynamic one: libsecp256k1 (secp256k1_, and the
 #        rustsecp256k1_ prefix of its copy in the Rust secp256k1-sys crate), libcurl (curl_,
 #        Curl_), OpenSSL (SSL_, OPENSSL_, EVP_, CRYPTO_), libidn2 (idn2_), libunistring
-#        (unistring_, u8_normalize, u32_normalize), libnghttp2 (nghttp2_), libnghttp3 (nghttp3_),
+#        (unistring_, u8_normalize, u16_normalize, u32_normalize), libnghttp2 (nghttp2_), libnghttp3 (nghttp3_),
 #        libngtcp2 (ngtcp2_), libssh2 (libssh2_), libpsl (psl_), libzstd (ZSTD_), libbrotli
 #        (Brotli) and zlib (zlibVersion, inflateInit2_, deflateInit2_);
 #   (n3) no libcurl or OpenSSL version string is present.
@@ -74,7 +75,7 @@ definitions() { awk -v name="$1" '$NF == name && $(NF-1) ~ /^[Tt]$/ {n++} END {p
 for entry in "${once[@]}"; do
     found=$(definitions "$entry")
     printf 'definitions of %s: %s\n' "$entry" "$found"
-    [[ $found == 1 ]] || fail "(n1) $entry is defined $found times, not once"
+    [[ $found == 1 ]] || fail "(n1) expected exactly one executable definition of $entry, found $found"
 done
 for entry in "${none[@]}"; do
     found=$(definitions "$entry")
@@ -83,16 +84,27 @@ for entry in "${none[@]}"; do
 done
 
 denied_symbols='^(secp256k1_|rustsecp256k1_|curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|idn2_|unistring_|u8_normalize|u16_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|Brotli|zlibVersion|inflateInit2_|deflateInit2_)'
-forbidden=$(awk -v re="$denied_symbols" '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ re {print}' <<<"$symbols")
+denied_names() { awk -v re="$denied_symbols" '$NF ~ re {print}'; }
+forbidden=$(denied_names <<<"$symbols")
+imports=$(nm -u -- "$exe" 2>&1) || usage_error "nm -u failed for $exe: $imports"
+forbidden_imports=$(denied_names <<<"$imports")
 if [[ $static == 0 ]]; then
     dynamic=$(nm -D --defined-only -- "$exe" 2>&1) || usage_error "nm -D failed for $exe: $dynamic"
-    forbidden+=$'\n'$(awk -v re="$denied_symbols" '$(NF-1) ~ /^[TtDdRrBbVvWw]$/ && $NF ~ re {print}' <<<"$dynamic")
+    forbidden+=$'\n'$(denied_names <<<"$dynamic")
+    dynamic_imports=$(nm -D -u -- "$exe" 2>&1) || usage_error "nm -D -u failed for $exe: $dynamic_imports"
+    forbidden_imports+=$'\n'$(denied_names <<<"$dynamic_imports")
 fi
 count=$(awk 'NF {n++} END {print n+0}' <<<"$forbidden")
 printf 'defined libsecp256k1, libcurl, OpenSSL or former libcurl dependency symbols: %s\n' "$count"
 if [[ $count != 0 ]]; then
     fail "(n2) libsecp256k1, libcurl, OpenSSL or former libcurl dependency symbols are defined:"
     awk 'NR <= 8' <<<"$forbidden" >&2
+fi
+count=$(awk 'NF {n++} END {print n+0}' <<<"$forbidden_imports")
+printf 'undefined libsecp256k1, libcurl, OpenSSL or former libcurl dependency symbols: %s\n' "$count"
+if [[ $count != 0 ]]; then
+    fail "(n2) libsecp256k1, libcurl, OpenSSL or former libcurl dependency symbols are imported:"
+    awk 'NF && ++n <= 8' <<<"$forbidden_imports" >&2
 fi
 
 if found=$(grep -aoE '(OpenSSL [0-9]+\.[0-9]+\.[0-9]+|libcurl/[0-9]+\.[0-9]+)' -- "$exe"); then

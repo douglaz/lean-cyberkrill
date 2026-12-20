@@ -13,9 +13,8 @@
 # is on it. The toolchain's own link flags still end in `-lssl -lcrypto`, and `musl-static-cc`
 # keeps a static OpenSSL on the search path so they resolve; the link takes no member from either.
 # The build prints the link line and the archives the link took members from, requires members
-# of liblck_native.a and exactly 12 archives, refuses a member of libsecp256k1, the other two Rust
-# archives, OpenSSL, libcurl or libcurl's former dependencies and any glibc path, checks the
-# binary (scripts/check-native-deps.sh --static), and runs it once.
+# of liblck_native.a and exactly 12 archives, rejects legacy archives and glibc paths in the raw
+# trace, checks the binary (scripts/check-native-deps.sh --static), and runs it once.
 #
 # The libraries come from nixpkgs' pkgsStatic: musl, built static. Nix store paths compiled into
 # them as text (the path of Lean's header in assertion messages, for one) are blanked with
@@ -24,9 +23,7 @@
 let
   glibcOut = builtins.unsafeDiscardStringContext (toString pkgs.stdenv.cc.libc);
   glibcStaticOut = builtins.unsafeDiscardStringContext (toString pkgs.stdenv.cc.libc.static);
-  # Archives no member may come from: libsecp256k1, the two single-package Rust archives, OpenSSL,
-  # and libcurl with every library it used to bring.
-  refused = "secp256k1|lck_secp|lck_http|ssl|crypto|curl|idn2|unistring|nghttp2|nghttp3|ngtcp2[a-z_]*|ssh2|psl|zstd|brotli[a-z]*|z";
+  opensslLibDir = "${pkgs.lib.getLib pkgs.pkgsStatic.openssl}/lib";
 in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "cyberkrill-static";
@@ -58,28 +55,13 @@ pkgs.stdenvNoCC.mkDerivation {
     # The same link again, printing each archive member it takes. It must give the same bytes.
     "$LEAN_CC" -o "$TMPDIR/relinked" "@$bin.rsp" -Wl,--trace,--trace > "$TMPDIR/trace"
     cmp "$bin" "$TMPDIR/relinked"
-    # Each member as "archive<TAB>member", from ld's "(archive)member" and "archive(member)" forms.
-    awk '
-      match($0, /^\([^)]*\.a\)/) { print substr($0, 2, RLENGTH - 2) "\t" substr($0, RLENGTH + 1); next }
-      match($0, /\.a\(/) { print substr($0, 1, RSTART + 1) "\t" substr($0, RSTART + 3) }
-    ' "$TMPDIR/trace" | sed 's/)$//' > "$TMPDIR/members"
-    echo "Archives the static link took members from, with the number of members:"
-    cut -f1 "$TMPDIR/members" | sort | uniq -c
-    cut -f1 "$TMPDIR/members" | sort -u > "$TMPDIR/archives"
-    grep -q '/liblck_native\.a$' "$TMPDIR/archives" || { echo "no member of liblck_native.a was linked" >&2; exit 1; }
-    count=$(wc -l < "$TMPDIR/archives")
-    [ "$count" = 12 ] || { echo "the static link took members from $count archives, not 12" >&2; exit 1; }
-    if grep -Eq '(^|/)lib(${refused})\.a$' "$TMPDIR/archives"; then
-      echo "the static link took members from libsecp256k1, a single-package Rust archive, OpenSSL, libcurl or a former libcurl dependency:" >&2
-      awk -F '\t' '$1 ~ /(^|\/)lib(${refused})\.a$/' "$TMPDIR/members" >&2
-      exit 1
-    fi
-    echo "Members from libsecp256k1, liblck_secp.a, liblck_http.a, OpenSSL, libcurl and its former dependencies: none"
+    bash scripts/check-static-link-trace.sh "$TMPDIR/trace" "${opensslLibDir}"
     if grep -Eq '(/nix/store/[^/[:space:]]*-glibc-|${glibcOut}|${glibcStaticOut})' "$TMPDIR/trace"; then
       echo "glibc path appeared in static link trace:" >&2
       grep -E '(/nix/store/[^/[:space:]]*-glibc-|${glibcOut}|${glibcStaticOut})' "$TMPDIR/trace" >&2
       exit 1
     fi
+    echo "glibc paths in static link trace: none"
     runHook postBuild
   '';
 

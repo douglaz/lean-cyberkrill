@@ -74,20 +74,14 @@ pub fn compress(key: &[u8]) -> Option<[u8; 33]> {
     parse_with_hybrid(key).map(|point| compressed(&point))
 }
 
-/// 32 bytes, from a slice whose length the caller has checked.
-fn field_bytes(bytes: &[u8]) -> FieldBytes {
-    let array: [u8; 32] = bytes.try_into().expect("32 bytes");
-    FieldBytes::from(array)
-}
-
 /// A 32-byte big-endian scalar below the group order; `None` at or above it.
-fn scalar(bytes: &[u8]) -> Option<Scalar> {
-    Scalar::from_repr(field_bytes(bytes)).into()
+fn scalar(bytes: [u8; 32]) -> Option<Scalar> {
+    Scalar::from_repr(FieldBytes::from(bytes)).into()
 }
 
 /// The 32-byte hash as a scalar, reduced modulo the group order.
-fn message(hash: &[u8]) -> Scalar {
-    <Scalar as Reduce<U256>>::reduce_bytes(&field_bytes(hash))
+fn message(hash: [u8; 32]) -> Scalar {
+    <Scalar as Reduce<U256>>::reduce_bytes(&FieldBytes::from(hash))
 }
 
 pub fn verify(hash: &[u8], sig: &[u8], key: &[u8]) -> bool {
@@ -109,16 +103,17 @@ pub fn verify(hash: &[u8], sig: &[u8], key: &[u8]) -> bool {
 /// odd when recid bit 0 is set. High-S is used as given. k256's `recover_from_prehash` also
 /// verifies the recovered key, which refuses high-S, so the arithmetic is done here.
 pub fn recover(hash: &[u8], sig: &[u8], recid: u8) -> Option<[u8; 33]> {
-    if hash.len() != 32 || sig.len() != 64 || recid > 3 {
+    if recid > 3 {
         return None;
     }
-    let r = scalar(&sig[..32])?;
-    let s = scalar(&sig[32..])?;
+    let hash = hash.try_into().ok()?;
+    let (r_bytes, s_bytes) = sig.split_first_chunk::<32>()?;
+    let r = scalar(*r_bytes)?;
+    let s = scalar(s_bytes.try_into().ok()?)?;
     if bool::from(r.is_zero() | s.is_zero()) {
         return None;
     }
-    let mut x = [0u8; 32];
-    x.copy_from_slice(&sig[..32]);
+    let mut x = *r_bytes;
     if recid & 2 != 0 {
         // x = r + n, refused when it reaches 2^256; the decoder refuses it at or above p.
         let mut carry = 0u16;
@@ -144,14 +139,66 @@ pub fn recover(hash: &[u8], sig: &[u8], recid: u8) -> Option<[u8; 33]> {
 
 /// RFC 6979 with SHA-256 and no extra entropy, s normalised to low-S, recovery id adjusted.
 pub fn sign(hash: &[u8], secret: &[u8]) -> Option<[u8; 65]> {
-    if hash.len() != 32 || secret.len() != 32 {
+    if hash.len() != 32 {
         return None;
     }
+    let secret: [u8; 32] = secret.try_into().ok()?;
     // Refuses zero and values at or above the group order.
-    let key = SigningKey::from_bytes(&field_bytes(secret)).ok()?;
+    let key = SigningKey::from_bytes(&FieldBytes::from(secret)).ok()?;
     let (signature, recid) = key.sign_prehash_recoverable(hash).ok()?;
     let mut out = [0u8; 65];
     out[..64].copy_from_slice(&signature.to_bytes());
     out[64] = recid.to_byte();
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use k256::ecdsa::RecoveryId;
+
+    #[test]
+    fn recover_with_reduced_x_and_high_digest() {
+        // x = n + 2 lifts to both parities. The digest is above n.
+        let hash = [0xff; 32];
+        let mut sig = [0; 64];
+        sig[31] = 2;
+        sig[63] = 1;
+        let signature = Signature::from_slice(&sig).unwrap();
+
+        for recid in [2, 3] {
+            let id = RecoveryId::from_byte(recid).unwrap();
+            let expected = VerifyingKey::recover_from_prehash(&hash, &signature, id).unwrap();
+            let recovered = recover(&hash, &sig, recid).unwrap();
+            assert_eq!(recovered.as_slice(), expected.to_encoded_point(true).as_bytes());
+        }
+    }
+
+    #[test]
+    fn reject_overflowing_recovery_x() {
+        // r = 2^256 - n + 1. Dropping the carry would give x = 1, which lifts.
+        let r = [
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+            0x45, 0x51, 0x23, 0x19, 0x50, 0xb7, 0x5f, 0xc4,
+            0x40, 0x2d, 0xa1, 0x73, 0x2f, 0xc9, 0xbe, 0xc0,
+        ];
+        let mut sig = [0; 64];
+        sig[..32].copy_from_slice(&r);
+        sig[63] = 1;
+        for recid in [2, 3] {
+            assert_eq!(recover(&[0; 32], &sig, recid), None);
+        }
+    }
+
+    #[test]
+    fn reject_identity_recovery() {
+        // R = G and s = z = 1 give sR - zG = 0. G has an unreduced x coordinate.
+        let generator = compressed(&AffinePoint::GENERATOR);
+        let mut sig = [0; 64];
+        sig[..32].copy_from_slice(&generator[1..]);
+        sig[63] = 1;
+        let mut hash = [0; 32];
+        hash[31] = 1;
+        assert_eq!(recover(&hash, &sig, generator[0] & 1), None);
+    }
 }
