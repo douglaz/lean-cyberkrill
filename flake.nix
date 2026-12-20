@@ -130,7 +130,10 @@
       # The app's sources, for the default build and the static one.
       appSource = pkgs.lib.fileset.toSource {
         root = ./.;
-        fileset = pkgs.lib.fileset.unions [ ./lean-toolchain ./packages ./scripts ];
+        # The VM suite's files are not part of the app's build.
+        fileset = pkgs.lib.fileset.unions [
+          ./lean-toolchain ./packages (pkgs.lib.fileset.difference ./scripts ./scripts/vm-suite)
+        ];
       };
 
       cyberkrill = pkgs.stdenv.mkDerivation (ffiEnvironment // {
@@ -212,6 +215,24 @@
         exec ${cyberkrill.suites}/bin/cyberkrill-live-suite "$@"
       '';
 
+      # The VM suite boots the official cloud images of Alpine, Debian, Ubuntu and Fedora under
+      # KVM and runs a static binary in each, without Nix and with the distribution's own CA
+      # bundle. It needs /dev/kvm, the internet and an image cache, so no check runs it:
+      # `nix run .#vm-suite -- --cache "$CACHE_DIR" result/bin/cyberkrill` after
+      # `nix build .#cyberkrill-static`. Its tools come from this nixpkgs and nowhere else on
+      # PATH. See scripts/vm-suite/run.sh; the image pins are in scripts/vm-suite/images.txt.
+      vmSuiteFiles = pkgs.lib.fileset.toSource {
+        root = ./scripts/vm-suite;
+        fileset = ./scripts/vm-suite;
+      };
+      vmSuite = pkgs.writeShellScriptBin "cyberkrill-vm-suite" ''
+        export PATH=${pkgs.lib.makeBinPath (with pkgs; [
+          qemu_kvm cloud-utils cdrkit curl coreutils gnugrep gnused util-linux procps python3
+        ])}
+        export CYBERKRILL_VM_SUITE_DIR=${vmSuiteFiles}
+        exec ${pkgs.bash}/bin/bash ${vmSuiteFiles}/run.sh "$@"
+      '';
+
       # Lean v4.35.0 built from source against musl, for the static v1 release. A package only:
       # it is in no check, so `nix flake check` does not build it. See nix/musl/lean-musl.nix.
       leanMusl = import ./nix/musl/lean-musl.nix { inherit pkgs; };
@@ -229,6 +250,7 @@
       packages.${system} = {
         default = cyberkrill;
         live-suite = liveSuite;
+        vm-suite = vmSuite;
         inherit lean;
         lck-native = lckNative;
         lck-native-static = lckNativeStatic;
@@ -238,10 +260,17 @@
         cyberkrill-static = cyberkrillStatic;
       };
 
-      apps.${system}.live-suite = {
-        type = "app";
-        program = "${liveSuite}/bin/cyberkrill-live-suite";
-        meta.description = "End-to-end tests of cyberkrill against public services";
+      apps.${system} = {
+        live-suite = {
+          type = "app";
+          program = "${liveSuite}/bin/cyberkrill-live-suite";
+          meta.description = "End-to-end tests of cyberkrill against public services";
+        };
+        vm-suite = {
+          type = "app";
+          program = "${vmSuite}/bin/cyberkrill-vm-suite";
+          meta.description = "The static cyberkrill binary in Alpine, Debian, Ubuntu and Fedora VMs under KVM";
+        };
       };
 
       checks.${system} = {

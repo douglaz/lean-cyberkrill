@@ -1,0 +1,13 @@
+# Guests of the VM suite (scripts/vm-suite/run.sh): one per line,
+#   NAME  CA_PATH  FALLBACK_CA_PATH  ALGORITHM  DIGEST  URL
+# NAME is the guest's /etc/os-release ID. CA_PATH is the first path of the static binary's probe
+# order that exists in that guest, and FALLBACK_CA_PATH the first once CA_PATH is moved aside, or
+# `none`. DIGEST is the distribution's own published checksum of the official cloud image at URL
+# (Alpine: the .sha512 file beside the image; Debian: SHA512SUMS in the release directory; Ubuntu:
+# SHA256SUMS; Fedora: the release's CHECKSUM file).
+# The runner verifies every image against it before use and never keeps one that fails.
+# Fedora 44 uses the extracted CA bundle directly.
+alpine /etc/ssl/certs/ca-certificates.crt none sha512 05bd2071f54cb47307fd1f9ff99333b3426dafa7fea95253b1100119b4da537e5f415c369a7c74b8c4d11cc22db178e26f39ecb27b7757edbe25d19a9944f061 https://dl-cdn.alpinelinux.org/alpine/v3.23/releases/cloud/nocloud_alpine-3.23.4-x86_64-bios-cloudinit-r0.qcow2
+debian /etc/ssl/certs/ca-certificates.crt none sha512 95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42 https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2
+ubuntu /etc/ssl/certs/ca-certificates.crt none sha256 3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0 https://cloud-images.ubuntu.com/releases/26.04/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img
+fedora /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem none sha256 28680fe5b371a5a82ebf43a31926e086a168e59949d03969c5093e7071f90b7f https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2
