@@ -396,14 +396,6 @@ theorem checkCache_refusesMismatch (currency date : String) (price cached : Rat)
     checkCache currency date price bytes = none := by
   simp [checkCache, parsed, cachePriceClose, Nat.not_le_of_lt wrong]
 
-theorem encodeCache_refusesMismatch (currency date : String) (price cached : Rat)
-    (parsed : cachedPrice date currency
-      ((Json.mkObj [("date", .str date), ("currency", .str currency),
-        ("price", render price)]).pretty.toUTF8) = .ok cached)
-    (wrong : (price - cached).den < (price - cached).num.natAbs * 10 ^ 24) :
-    encodeCache currency date price = none :=
-  checkCache_refusesMismatch currency date price cached _ parsed wrong
-
 example : cachePriceClose (1 / 3) (333333333333333333333333 / 1000000000000000000000000) = true := by
   decide +kernel
 example : cachePriceClose 1 2 = false := by decide +kernel

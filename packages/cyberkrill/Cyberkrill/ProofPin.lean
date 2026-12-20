@@ -302,8 +302,12 @@ example : @scale = fun suffix => match suffix with
     | ['m', 's'] => some 1
     | _ => none := rfl
 
-example : @decimal = fun digits =>
-    digits.foldl (fun n c => 10 * n + (c.toNat - '0'.toNat)) 0 := rfl
+example : decimal [] = 0 := rfl
+
+example (digits : List Char) (c : Char) :
+    decimal (digits ++ [c]) + min c.toNat '0'.toNat = 10 * decimal digits + c.toNat := by
+  simp only [decimal, List.foldl_append, List.foldl_cons, List.foldl_nil]
+  omega
 
 example : type_of% @parseTimeoutMs_spec = (∀ (text : String) (ms : Nat),
     parseTimeoutMs text = .ok ms ↔ ∃ digits suffix unit,
@@ -330,7 +334,7 @@ example : @numberBounded = fun token =>
 example : @finite = fun n => decide (n.mantissa.natAbs < overflow * 10 ^ n.exponent) := rfl
 
 set_option exponentiation.threshold 1024 in
-example : @overflow = 2 ^ 1024 - 2 ^ 970 := rfl
+example : overflow + 2 ^ 970 = 2 ^ 1024 := rfl
 
 example : type_of% @step_depth = (∀ {mode mode' : Mode} {depth depth' : Nat} {c : Char},
     step mode depth c = some (mode', depth') → depth < 128 → depth' < 128) := rfl
@@ -583,6 +587,7 @@ example : type_of% @aggregate_spec = (∀ (currency : String) (quotes : Array Qu
       p.currency = currency ∧ p.sources.toList.Perm quotes.toList ∧
       p.sources.toList.Pairwise (fun a b => quoteLE a b = true) ∧
       0 < p.price.numerator ∧ 0 < p.price.denominator ∧
+      median (p.sources.map (·.price)) = some p.price ∧
       (∃ j low high, j + 2 = p.sources.size ∧ p.sources[1]? = some low ∧
         p.sources[j]? = some high ∧ low.price.le p.price = true ∧ p.price.le high.price = true)) := rfl
 
@@ -605,14 +610,20 @@ example : @string = fun j key => (field j key).bind (·.getStr?.toOption) := rfl
 example : @peer? = fun text =>
     peerDigits (match text.toList with | '+' :: tail => tail | chars => chars) := rfl
 
-example : @peerDigits = fun digits =>
-    if digits.isEmpty || !digits.all (fun c => '0' ≤ c && c ≤ '9') then none
-    else
-      let significant := digits.dropWhile (· == '0')
+example : @asciiDigit = fun
+    | '0' => some 0 | '1' => some 1 | '2' => some 2 | '3' => some 3 | '4' => some 4
+    | '5' => some 5 | '6' => some 6 | '7' => some 7 | '8' => some 8 | '9' => some 9
+    | _ => none := rfl
+
+example : @peerDigits = (fun digits =>
+    if digits.isEmpty then none
+    else do
+      let values ← digits.mapM asciiDigit
+      let significant := values.dropWhile (· == 0)
       if significant.length > 5 then none
       else
-        let n : Nat := significant.foldl (fun total digit => total * 10 + (digit.toNat - 48)) 0
-        if n ≤ 65535 then some n else none := rfl
+        let n := significant.foldl (fun total digit => total * 10 + digit) 0
+        if n ≤ 65535 then some n else none) := rfl
 
 example : @derivesId = fun rpc endpoints =>
     rpc || endpoints.getObj?.toOption.any (·.toList.any fun (_, value) => value.getObj?.isOk) := rfl
@@ -681,12 +692,5 @@ example : type_of% @checkCache_refusesMismatch = (∀ (currency date : String) (
     (_parsed : cachedPrice date currency bytes = .ok cached)
     (_wrong : (price - cached).den < (price - cached).num.natAbs * 10 ^ 24),
     checkCache currency date price bytes = none) := rfl
-
-example : type_of% @encodeCache_refusesMismatch = (∀ (currency date : String) (price cached : Rat),
-    cachedPrice date currency
-      ((Json.mkObj [("date", .str date), ("currency", .str currency),
-        ("price", render price)]).pretty.toUTF8) = .ok cached →
-    (price - cached).den < (price - cached).num.natAbs * 10 ^ 24 →
-    encodeCache currency date price = none) := rfl
 
 end DcaReport

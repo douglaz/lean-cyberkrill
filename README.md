@@ -573,9 +573,9 @@ The `ProofPin` module of each proved library (all except `secp256k1`, which has 
 
 The PSBT commands check the transaction against the request and reject fractional-satoshi
 input replies. Each recipient appears once in the destination map (`collapseOutputs_nodup`).
-Recipients are ordered by their last occurrence, and each keeps the amount from that occurrence
-(`collapseOutputs_last`). When all addresses are distinct, the destinations are unchanged,
-preserving their order and total amount (`collapseOutputs_distinct_eq`). Funded creation
+Looking up any recipient gives its last-occurring amount, or no entry if it was absent
+(`collapseOutputs_last`). When all recipients are distinct, the array preserves their exact order
+and amounts (`collapseOutputs_distinct_eq`). Funded creation
 checks the change index and the reported fee against the inspected PSBT. Price aggregation
 requires three positive quotes, uses the exact median, and stays between the second-lowest and
 second-highest prices. When federation endpoints imply an ID, `FetchConfig.validate` requires

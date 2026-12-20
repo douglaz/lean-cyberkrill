@@ -176,14 +176,15 @@ private theorem quotes_positive (quotes : Array Quote) :
   rw [List.all_eq_true]
   simp only [Bool.and_eq_true, bne_iff_ne, Nat.pos_iff_ne_zero]
 
-/-- An accepted aggregate stays between the second-lowest and second-highest prices,
-so a single extreme quote cannot move the answer outside those prices. -/
+/-- An accepted aggregate returns the exact median and stays between the second-lowest
+and second-highest prices, even with a single extreme quote. -/
 theorem aggregate_spec (currency : String) (quotes : Array Quote) (p : Price)
     (ok : aggregate currency quotes = .ok p) :
     3 ≤ quotes.size ∧ (∀ q ∈ quotes.toList, 0 < q.price.numerator ∧ 0 < q.price.denominator) ∧
       p.currency = currency ∧ p.sources.toList.Perm quotes.toList ∧
       p.sources.toList.Pairwise (fun a b => quoteLE a b = true) ∧
       0 < p.price.numerator ∧ 0 < p.price.denominator ∧
+      median (p.sources.map (·.price)) = some p.price ∧
       (∃ j low high, j + 2 = p.sources.size ∧ p.sources[1]? = some low ∧
         p.sources[j]? = some high ∧ low.price.le p.price = true ∧ p.price.le high.price = true) := by
   have quorum : 3 ≤ quotes.size := by
@@ -219,7 +220,8 @@ theorem aggregate_spec (currency : String) (quotes : Array Quote) (p : Price)
     have middle' : median ((quotes.toList.mergeSort quoteLE).map (·.price)).toArray = some m := med
     simp [middle', pure, Except.pure] at ok
     subst p
-    refine ⟨quorum, positive, rfl, by simpa using perm, by simpa using pairwise, pn, pd, ?_⟩
+    refine ⟨quorum, positive, rfl, by simpa using perm, by simpa using pairwise, pn, pd, ?_, ?_⟩
+    · simpa using med
     let j := sources.length - 2
     have jAt : j < sources.length := by dsimp [j]; omega
     have first : 1 < sources.length := by omega
@@ -268,7 +270,8 @@ example : (median #[⟨1, 1⟩, ⟨3, 1⟩]).map Exact.numerator = some 2 := by
   rw [show (#[⟨1, 1⟩, ⟨3, 1⟩] : Array Exact).toList = [⟨1, 1⟩, ⟨3, 1⟩] from rfl,
     List.mergeSort_of_pairwise ordered]
   rfl
-example : (aggregate "USD" #[⟨"a", ⟨1, 1⟩⟩, ⟨"b", ⟨2, 1⟩⟩, ⟨"c", ⟨100, 1⟩⟩]).isOk = true := by
+example : (aggregate "USD" #[⟨"a", ⟨1, 1⟩⟩, ⟨"b", ⟨2, 1⟩⟩, ⟨"c", ⟨100, 1⟩⟩]).map
+    (·.price) = .ok ⟨2, 1⟩ := by
   let quotes : List Quote := [⟨"a", ⟨1, 1⟩⟩, ⟨"b", ⟨2, 1⟩⟩, ⟨"c", ⟨100, 1⟩⟩]
   have ordered : quotes.Pairwise (fun a b => quoteLE a b = true) := by decide
   have orderEq := List.mergeSort_of_pairwise ordered
@@ -279,8 +282,8 @@ example : (aggregate "USD" #[⟨"a", ⟨1, 1⟩⟩, ⟨"b", ⟨2, 1⟩⟩, ⟨"c
     rw [List.toList_toArray, List.mergeSort_of_pairwise prices]
     simp [medianSorted, quotes, bind, Option.bind, pure]
   have med' : median #[⟨1, 1⟩, ⟨2, 1⟩, ⟨100, 1⟩] = some ⟨2, 1⟩ := med
-  change (aggregate "USD" quotes.toArray).isOk = true
-  simp [aggregate, quotes, orderEq, med', pure, Except.pure, Except.isOk, Except.toBool]
+  change (aggregate "USD" quotes.toArray).map (·.price) = .ok ⟨2, 1⟩
+  simp [aggregate, quotes, orderEq, med', pure, Except.pure, Except.map]
 example : (aggregate "USD" #[]).isOk = false := by decide +kernel
 example : (aggregate "USD" #[⟨"a", ⟨1, 1⟩⟩, ⟨"b", ⟨0, 1⟩⟩, ⟨"c", ⟨100, 1⟩⟩]).isOk = false := by
   decide +kernel

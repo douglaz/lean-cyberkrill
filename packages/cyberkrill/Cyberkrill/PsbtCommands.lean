@@ -322,7 +322,7 @@ def sumInputReplies (replies : List InputReply) : Except Error Nat :=
 set, the mempool included, or else from the transaction that made it, which a spent output needs
 and only a node that indexes transactions can give. -/
 def inputTotal (client : CoreRpc.Client) (inputs : Array CoreRpc.Input) : IO (Except Error Nat) := do
-  let mut total := 0
+  let mut replies : Array InputReply := #[]
   for input in inputs do
     let unspent ← match ← rpc (client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true]) with
       | .error e => return .error e
@@ -333,10 +333,10 @@ def inputTotal (client : CoreRpc.Client) (inputs : Array CoreRpc.Input) : IO (Ex
         match ← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true]) with
         | .error e => return .error e
         | .ok raw => pure (.rawTx raw input.vout)
-    match sumInputReplies [reply] with
+    match inputReplyAmount reply with
     | .error e => return .error e
-    | .ok sats => total := total + sats
-  return .ok total
+    | .ok _ => replies := replies.push reply
+  return sumInputReplies replies.toList
 
 /-- Expand, probe and submit using one supplied client, including its limits. Nothing is handed
 on unless the node's PSBT is the transaction requested. -/

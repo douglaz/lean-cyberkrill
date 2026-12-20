@@ -13,13 +13,17 @@ private theorem peer_digits_bound {digits : List Char} {n : Nat}
   dsimp only at h
   split at h
   · cases h
-  · split at h
-    · cases h
-    · split at h
-      · rename_i bound
-        obtain rfl := Option.some.inj h
-        exact bound
+  · cases hd : digits.mapM asciiDigit with
+    | none => simp [hd, bind, Option.bind] at h
+    | some values =>
+      simp only [hd, bind, Option.bind] at h
+      split at h
       · cases h
+      · split at h
+        · rename_i bound
+          obtain rfl := Option.some.inj h
+          exact bound
+        · cases h
 
 private theorem peer_bound {key : String} {n : Nat} (h : peer? key = some n) : n ≤ 65535 :=
   peer_digits_bound h

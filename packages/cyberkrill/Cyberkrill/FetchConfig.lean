@@ -248,13 +248,19 @@ private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Err
 def field (j : Json) (key : String) : Option Json := (j.getObjVal? key).toOption
 def string (j : Json) (key : String) : Option String := (field j key).bind (·.getStr?.toOption)
 
+def asciiDigit : Char → Option Nat
+  | '0' => some 0 | '1' => some 1 | '2' => some 2 | '3' => some 3 | '4' => some 4
+  | '5' => some 5 | '6' => some 6 | '7' => some 7 | '8' => some 8 | '9' => some 9
+  | _ => none
+
 def peerDigits (digits : List Char) : Option Nat :=
-  if digits.isEmpty || !digits.all (fun c => '0' ≤ c && c ≤ '9') then none
-  else
-    let significant := digits.dropWhile (· == '0')
+  if digits.isEmpty then none
+  else do
+    let values ← digits.mapM asciiDigit
+    let significant := values.dropWhile (· == 0)
     if significant.length > 5 then none
     else
-      let n := significant.foldl (fun total digit => total * 10 + (digit.toNat - 48)) 0
+      let n := significant.foldl (fun total digit => total * 10 + digit) 0
       if n ≤ 65535 then some n else none
 
 def peer? (text : String) : Option Nat :=

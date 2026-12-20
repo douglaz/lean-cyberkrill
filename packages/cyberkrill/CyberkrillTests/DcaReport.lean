@@ -275,7 +275,13 @@ def dcaCache : IO Unit := do
     check "repeating price reads back at 24 fractional places" (
       (← readCache "2024-01-07" "usd" (cacheFile directory "usd" "2024-01-07")).toOption ==
         some (ofNumber ⟨333333333333333333333333, 24⟩))
-    IO.println "cache written, replaced, read, hit, bounded and warned about: 12/12"
+    let some bytes := encodeCache "usd" "2024-01-07" 100
+      | throw (IO.userError "failed to encode cache entry for price mismatch check")
+    check "cache price must match for the same date and currency"
+      ((cachedPrice "2024-01-07" "usd" bytes).toOption == some 100 &&
+        (checkCache "usd" "2024-01-07" 100 bytes).map (·.data) == some bytes.data &&
+        (checkCache "usd" "2024-01-07" 101 bytes).isNone)
+    IO.println "cache written, replaced, read, hit, bounded and warned about: 13/13"
   finally
     IO.FS.removeDirAll root
 
