@@ -273,7 +273,7 @@ def aggregate (currency : String) (quotes : Array Quote) : Except String Price :
   unless quotes.toList.all (fun q => q.price.numerator != 0 && q.price.denominator != 0) do
     throw "Invalid BTC price"
   let sources := quotes.toList.mergeSort quoteLE
-  let some price := medianSorted (sources.map (·.price)) | throw "At least one BTC price source is required"
+  let some price := median (sources.map (·.price)).toArray | throw "At least one BTC price source is required"
   return ⟨currency, price, sources.toArray⟩
 
 def breadcrumb (p : Price) : String :=

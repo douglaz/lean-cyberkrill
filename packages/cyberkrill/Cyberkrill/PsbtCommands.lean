@@ -338,9 +338,9 @@ def inputTotal (client : CoreRpc.Client) (inputs : Array CoreRpc.Input) : IO (Ex
         match ← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true]) with
         | .error e => return .error e
         | .ok raw => pure (.rawTx raw input.vout)
-    match addInputReply total reply with
+    match sumInputReplies [reply] with
     | .error e => return .error e
-    | .ok next => total := next
+    | .ok sats => total := total + sats
   return .ok total
 
 /-- Expand, probe and submit using one supplied client, including its limits. Nothing is handed

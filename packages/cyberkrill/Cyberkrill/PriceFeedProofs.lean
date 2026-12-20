@@ -212,7 +212,11 @@ theorem aggregate_spec (currency : String) (quotes : Array Quote) (p : Price)
       exact positive quote (perm.mem_iff.mp had)
     obtain ⟨lo, hi, a, b, m, loRank, loRank', hiRank, aAt, bAt, middle, _, pn, pd, low, high⟩ :=
       middle_spec values nonempty pos sorted
-    have middle' : medianSorted ((quotes.toList.mergeSort quoteLE).map (·.price)) = some m := middle
+    have med : median values.toArray = some m := by
+      unfold median
+      rw [List.toList_toArray, List.mergeSort_of_pairwise sorted]
+      exact middle
+    have middle' : median ((quotes.toList.mergeSort quoteLE).map (·.price)).toArray = some m := med
     simp [middle', pure, Except.pure] at ok
     subst p
     refine ⟨quorum, positive, rfl, by simpa using perm, by simpa using pairwise, pn, pd, ?_⟩
@@ -268,9 +272,15 @@ example : (aggregate "USD" #[⟨"a", ⟨1, 1⟩⟩, ⟨"b", ⟨2, 1⟩⟩, ⟨"c
   let quotes : List Quote := [⟨"a", ⟨1, 1⟩⟩, ⟨"b", ⟨2, 1⟩⟩, ⟨"c", ⟨100, 1⟩⟩]
   have ordered : quotes.Pairwise (fun a b => quoteLE a b = true) := by decide
   have orderEq := List.mergeSort_of_pairwise ordered
+  have prices : (quotes.map (·.price)).Pairwise (fun a b => a.le b = true) :=
+    List.pairwise_map.mpr (ordered.imp quote_le)
+  have med : median (quotes.map (·.price)).toArray = some ⟨2, 1⟩ := by
+    unfold median
+    rw [List.toList_toArray, List.mergeSort_of_pairwise prices]
+    simp [medianSorted, quotes, bind, Option.bind, pure]
+  have med' : median #[⟨1, 1⟩, ⟨2, 1⟩, ⟨100, 1⟩] = some ⟨2, 1⟩ := med
   change (aggregate "USD" quotes.toArray).isOk = true
-  simp [aggregate, quotes, orderEq, bind, medianSorted, pure, Except.pure,
-    Option.bind, Except.isOk, Except.toBool]
+  simp [aggregate, quotes, orderEq, med', pure, Except.pure, Except.isOk, Except.toBool]
 example : (aggregate "USD" #[]).isOk = false := by decide +kernel
 example : (aggregate "USD" #[⟨"a", ⟨1, 1⟩⟩, ⟨"b", ⟨0, 1⟩⟩, ⟨"c", ⟨100, 1⟩⟩]).isOk = false := by
   decide +kernel
