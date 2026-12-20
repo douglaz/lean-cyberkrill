@@ -59,9 +59,9 @@ def psbtBoundaries : IO Unit := do
   let result := PsbtCommands.parseOutputs "destination:1msat,other:1USD"
   check "PSBT precision before fiat" (result matches .error .wholeSatRequired)
   check "PSBT parse entries before precision" (PsbtCommands.parseOutputs "destination:1msat,broken" matches .error (.onchain _))
-  check "PSBT duplicate outputs add their amounts"
+  check "PSBT duplicate output keeps last amount"
     ((PsbtCommands.parseOutputs "destination:2sats,destination:1sat").toOption ==
-      some #[("destination", ⟨3000⟩)])
+      some #[("destination", ⟨1000⟩)])
   for outputs in ["destination:1,234USD", "destination:1,234USD\u00a0",
       "destination:1,234USD\u2003,other:1sat"] do
     check "PSBT scanner accepts grouped fiat and trailing whitespace" (PsbtCommands.prepareOutputs outputs).isOk

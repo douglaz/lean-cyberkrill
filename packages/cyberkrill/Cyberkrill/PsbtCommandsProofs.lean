@@ -354,69 +354,90 @@ theorem sumInputReplies_spec (replies : List InputReply) (total : Nat) :
         total = (amounts.map (fun amount => amount.msat / 1000)).sum := by
   simpa [sumInputReplies] using foldInputReplies replies 0 total
 
-private theorem addOutput_mem (entry : String × Amount) (outputs : List (String × Amount))
-    (address : String) :
-    address ∈ (addOutput entry outputs).map Prod.fst ↔
-      address = entry.1 ∨ address ∈ outputs.map Prod.fst := by
-  induction outputs with
-  | nil => simp [addOutput]
-  | cons head tail ih =>
-    by_cases same : entry.1 = head.1
-    · simp [addOutput, same]
-    · rw [addOutput, ite_eq_right same]
-      simp only [List.map_cons, List.mem_cons, ih]
-      exact or_left_comm
+private theorem collapseOutputs_push (parsed : Array (String × Amount)) (entry : String × Amount) :
+    collapseOutputs (parsed.push entry) =
+      ((collapseOutputs parsed).filter (fun output => output.1 != entry.1)).push entry := by
+  simp [collapseOutputs, Array.forIn_pure_yield_eq_foldl]
 
-private theorem addOutput_sum (entry : String × Amount) (outputs : List (String × Amount)) :
-    ((addOutput entry outputs).map (·.2.msat)).sum =
-      entry.2.msat + (outputs.map (·.2.msat)).sum := by
-  induction outputs with
-  | nil => simp [addOutput]
-  | cons head tail ih =>
-    by_cases same : entry.1 = head.1
-    · simp [addOutput, same, Nat.add_assoc]
-    · simp [addOutput, same, ih, Nat.add_left_comm]
-
-private theorem addOutput_nodup (entry : String × Amount) (outputs : List (String × Amount))
-    (unique : (outputs.map Prod.fst).Nodup) :
-    ((addOutput entry outputs).map Prod.fst).Nodup := by
-  induction outputs with
-  | nil => simp [addOutput]
-  | cons head tail ih =>
-    by_cases same : entry.1 = head.1
-    · simpa [addOutput, same] using unique
-    · simp only [List.map_cons, List.nodup_cons] at unique
-      simp [addOutput, same, addOutput_mem, Ne.symm same, unique, ih unique.2]
-
-private theorem collapseList (parsed : List (String × Amount)) :
-    (((parsed.foldr addOutput []).map (·.2.msat)).sum = (parsed.map (·.2.msat)).sum) ∧
-      ((parsed.foldr addOutput []).map Prod.fst).Nodup ∧
-      (∀ address, address ∈ (parsed.foldr addOutput []).map Prod.fst ↔
-        address ∈ parsed.map Prod.fst) := by
-  induction parsed with
-  | nil => simp
+private theorem outputsInduction {motive : Array (String × Amount) → Prop}
+    (empty : motive #[]) (push : ∀ parsed entry, motive parsed → motive (parsed.push entry))
+    (parsed : Array (String × Amount)) : motive parsed := by
+  suffices reversed : ∀ l : List (String × Amount), motive l.reverse.toArray by
+    simpa using reversed parsed.toList.reverse
+  intro l
+  induction l with
+  | nil => exact empty
   | cons entry rest ih =>
-    refine ⟨?_, addOutput_nodup _ _ ih.2.1, ?_⟩
-    · simp [addOutput_sum, ih.1]
-    · intro address
-      simp [addOutput_mem, ih.2.2]
+    rw [List.reverse_cons, ← List.toArray_appendList]
+    exact push rest.reverse.toArray entry ih
 
-/-- Each recipient remains present exactly once, and no value is lost by combining
-duplicate recipients. Millisatoshi totals also cover whole-satoshi payments. -/
-theorem collapseOutputs_conserves (parsed : Array (String × Amount)) :
-    (((collapseOutputs parsed).toList.map (·.2.msat)).sum = (parsed.toList.map (·.2.msat)).sum) ∧
-      ((collapseOutputs parsed).toList.map Prod.fst).Nodup ∧
-      (∀ address, address ∈ (collapseOutputs parsed).toList.map Prod.fst ↔
-        address ∈ parsed.toList.map Prod.fst) := by
-  obtain ⟨sum, unique, members⟩ := collapseList parsed.toList
-  refine ⟨by simpa [collapseOutputs, List.map_reverse] using sum, ?_,
-    by simpa [collapseOutputs, List.map_reverse] using members⟩
-  simpa [collapseOutputs, List.map_reverse] using
-    ((List.reverse_perm _).nodup_iff.mpr unique)
+/-- The destination object for PSBT creation has at most one output per recipient. -/
+theorem collapseOutputs_nodup (parsed : Array (String × Amount)) :
+    ((collapseOutputs parsed).toList.map Prod.fst).Nodup := by
+  induction parsed using outputsInduction with
+  | empty => exact List.nodup_nil
+  | push parsed entry ih =>
+    rw [collapseOutputs_push, Array.toList_push, Array.toList_filter, List.map_append,
+      List.nodup_append]
+    refine ⟨?_, by simp, ?_⟩
+    · exact (List.filter_sublist.map Prod.fst).nodup ih
+    · rintro _ member _ last
+      simp only [List.map_cons, List.map_nil, List.mem_singleton] at last
+      subst last
+      obtain ⟨output, kept, rfl⟩ := List.mem_map.mp member
+      have different := (List.mem_filter.mp kept).2
+      simpa using different
 
-example : (collapseOutputs #[("a", ⟨1000⟩), ("b", ⟨2000⟩), ("a", ⟨3000⟩)]).toList =
-    [("b", ⟨2000⟩), ("a", ⟨4000⟩)] := by simp [collapseOutputs, addOutput, List.foldr]
+/-- Looking up a recipient in the destination object gives its last entry in the request,
+or `none` if the recipient was absent. -/
+theorem collapseOutputs_last (parsed : Array (String × Amount)) (address : String) :
+    (collapseOutputs parsed).toList.find? (fun output => output.1 == address) =
+      parsed.toList.findRev? (fun output => output.1 == address) := by
+  induction parsed using outputsInduction with
+  | empty => rfl
+  | push parsed entry ih =>
+    simp only [collapseOutputs_push, Array.toList_push, Array.toList_filter,
+      List.findRev?_eq_find?_reverse, List.reverse_append, List.reverse_singleton,
+      List.singleton_append, List.find?_append, List.find?_cons] at ih ⊢
+    by_cases same : entry.1 = address
+    · have removed :
+          ((collapseOutputs parsed).toList.filter (fun output => output.1 != entry.1)).find?
+            (fun output => output.1 == address) = none := by
+        simp only [List.find?_eq_none, List.mem_filter, bne_iff_ne, beq_iff_eq, same]
+        exact fun _ member => member.2
+      rw [removed, beq_iff_eq.mpr same]
+      rfl
+    · have keepsMatches : (fun output : String × Amount =>
+          decide ((output.1 != entry.1) = true ∧ (output.1 == address) = true)) =
+          (fun output => output.1 == address) := by
+        funext output
+        by_cases matchAddress : output.1 = address
+        · simp [matchAddress, Ne.symm same]
+        · simp [matchAddress]
+      simpa only [List.find?_filter, keepsMatches, beq_eq_false_iff_ne.mpr same,
+        List.find?_nil, Option.or_none] using ih
 
+/-- Distinct destinations keep all their amounts and their original order. -/
+theorem collapseOutputs_distinct_eq (parsed : Array (String × Amount))
+    (unique : (parsed.toList.map Prod.fst).Nodup) : collapseOutputs parsed = parsed := by
+  induction parsed using outputsInduction with
+  | empty => rfl
+  | push parsed entry ih =>
+    simp only [Array.toList_push, List.map_append, List.map_cons, List.map_nil,
+      List.nodup_append] at unique
+    rw [collapseOutputs_push, ih unique.1]
+    congr 1
+    apply Array.toList_inj.mp
+    rw [Array.toList_filter, List.filter_eq_self]
+    intro output member
+    simpa using unique.2.2 output.1 (List.mem_map_of_mem member) entry.1 (by simp)
+
+example : collapseOutputs #[("b", ⟨2000⟩), ("a", ⟨1000⟩)] =
+    #[("b", ⟨2000⟩), ("a", ⟨1000⟩)] :=
+  collapseOutputs_distinct_eq _ (by decide)
+
+example : collapseOutputs #[("a", ⟨1000⟩), ("b", ⟨2000⟩), ("a", ⟨3000⟩)] =
+    #[("b", ⟨2000⟩), ("a", ⟨3000⟩)] := by decide +kernel
 
 theorem funded_refused (net : Option Address.Network) (allow : Bool) (inputs : Array CoreRpc.Input)
     (outputs : Array (String × Amount)) (change : Option String) (raw : Json)

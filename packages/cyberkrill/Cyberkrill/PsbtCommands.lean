@@ -94,17 +94,12 @@ def prepareOutputs (s : String) : Except Error (Array (String × (Amount ⊕ Fia
     if let .inl value := value then let _ ← exactWholeSat value
   return parsed
 
-def addOutput (entry : String × Amount) : List (String × Amount) → List (String × Amount)
-  | [] => [entry]
-  | output :: rest =>
-    if entry.1 = output.1 then
-      (output.1, ⟨entry.2.msat + output.2.msat⟩) :: rest
-    else
-      output :: addOutput entry rest
-
-/-- Combine all payments to the same address, ordered by their last occurrence. -/
-def collapseOutputs (parsed : Array (String × Amount)) : Array (String × Amount) :=
-  (parsed.toList.foldr addOutput []).reverse.toArray
+/-- Creation's destination map is last-value-wins, after every conversion. -/
+def collapseOutputs (parsed : Array (String × Amount)) : Array (String × Amount) := Id.run do
+  let mut outputs := #[]
+  for (address, value) in parsed do
+    outputs := (outputs.filter (fun (key, _) => key != address)).push (address, value)
+  return outputs
 
 /-- Pure Bitcoin-only adapter for callers without a quote capability. -/
 def parseOutputs (s : String) : Except Error (Array (String × Amount)) := do

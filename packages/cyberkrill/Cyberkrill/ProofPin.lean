@@ -541,11 +541,15 @@ example : type_of% @sumInputReplies_spec = (∀ (replies : List InputReply) (tot
         (∀ amount ∈ amounts, amount.msat % 1000 = 0) ∧
         total = (amounts.map (fun amount => amount.msat / 1000)).sum) := rfl
 
-example : type_of% @collapseOutputs_conserves = (∀ (parsed : Array (String × Amount)),
-    (((collapseOutputs parsed).toList.map (·.2.msat)).sum = (parsed.toList.map (·.2.msat)).sum) ∧
-      ((collapseOutputs parsed).toList.map Prod.fst).Nodup ∧
-      (∀ address, address ∈ (collapseOutputs parsed).toList.map Prod.fst ↔
-        address ∈ parsed.toList.map Prod.fst)) := rfl
+example : type_of% @collapseOutputs_nodup = (∀ (parsed : Array (String × Amount)),
+    ((collapseOutputs parsed).toList.map Prod.fst).Nodup) := rfl
+
+example : type_of% @collapseOutputs_last = (∀ (parsed : Array (String × Amount)) (address : String),
+    (collapseOutputs parsed).toList.find? (fun output => output.1 == address) =
+      parsed.toList.findRev? (fun output => output.1 == address)) := rfl
+
+example : type_of% @collapseOutputs_distinct_eq = (∀ (parsed : Array (String × Amount))
+    (_unique : (parsed.toList.map Prod.fst).Nodup), collapseOutputs parsed = parsed) := rfl
 
 end PsbtCommands
 
