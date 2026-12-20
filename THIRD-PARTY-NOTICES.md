@@ -2,13 +2,13 @@
 
 lean-cyberkrill's own code is dual-licensed under MIT or Apache-2.0 (`LICENSE-MIT`,
 `LICENSE-APACHE`). This file lists the third-party material that ends up in what the project builds
-and the licence each comes under. Phase 10b's owner decides how a release meets the obligations
-summarized in [`README.md`](README.md#third-party-notices-and-phase-10b-obligations).
+and the licence each comes under. The release bundle includes these notices and the relinking
+instructions in `RELEASE-NOTICES.txt`.
 
 Versions and licences were read from the pinned nixpkgs (`fe13242281a67641c0102cdb1087f0ebe586c7df`,
 `pkgsStatic`), from the source archives those derivations fetch, and, for Lean and mimalloc, from the
-sources `nix/musl/lean-musl.nix` pins. The full licence texts are in the files named below, inside
-each pinned source; a release ships them with the binary.
+sources `nix/musl/lean-musl.nix` pins. The tables give the licence locations in each pinned source.
+The release archive carries the GMP licence texts and the third-party licence material in `licenses/`.
 
 ## 1. The static release binary
 

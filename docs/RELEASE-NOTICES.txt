@@ -1,0 +1,33 @@
+cyberkrill v1.0.0-rc1 static release
+
+This binary statically links GNU GMP 6.3.0, used by the Lean 4.35.0 runtime,
+under the GNU Lesser General Public License, version 3 or later. See
+licenses/GPL-3.0.txt and licenses/LGPL-3.0.txt for the licence texts.
+The accompanying gmp-6.3.0.tar.xz is the unmodified source archive used
+to build the linked library.
+
+Relinking under LGPL-3.0 section 4(d)(0)
+
+The application source and pinned build instructions are available at
+https://github.com/douglaz/lean-cyberkrill/tree/v1.0.0-rc1
+
+1. Clone https://github.com/douglaz/lean-cyberkrill.git and check out
+   v1.0.0-rc1 with its flake.lock.
+2. Extract and modify the GMP source from gmp-6.3.0.tar.xz. Place the
+   modified source in a directory named gmp-6.3.0 inside the checkout.
+   Replace the src assignment in the gmpStatic override in flake.nix
+   with `src = ./gmp-6.3.0;` and run `git add gmp-6.3.0` so Nix
+   includes the source directory.
+3. Run `nix build .#cyberkrill-static`. The relinked binary is at
+   result/bin/cyberkrill.
+
+The LGPL permits modifying the GMP portions of the combined work and
+reverse engineering the combined work to debug those modifications.
+
+See LICENSE-MIT and LICENSE-APACHE for the application's licence and
+THIRD-PARTY-NOTICES.md and licenses/third-party/ for third-party notices,
+including MIT, Apache-2.0, ISC, BSD-2-Clause and BSD-3-Clause material.
+The BOLT #11 examples and BOLT #1 BigSize values were extracted and
+reformatted from the Lightning BOLTs and are attributed to the
+lightning/bolts contributors under CC-BY-4.0.
+https://creativecommons.org/licenses/by/4.0/

@@ -29,11 +29,11 @@
 #
 # The toolchain's own programs are dynamically linked against musl. Nothing here comes from
 # the official glibc release of Lean.
-{ pkgs }:
+{ pkgs, gmpStatic }:
 let
   inherit (pkgs) lib;
   p = pkgs.pkgsMusl;
-  s = pkgs.pkgsStatic;
+  s = pkgs.pkgsStatic // { gmp = gmpStatic; };
   cc = p.stdenv.cc;
 
   version = "4.35.0";
@@ -153,7 +153,7 @@ pkgs.runCommand "lean4-musl-${version}"
     # No glibc anywhere in what the toolchain needs at run time.
     disallowedRequisites = [ pkgs.stdenv.cc.libc ];
     passthru = {
-      inherit unwrapped;
+      inherit unwrapped mimallocSrc;
       staticLibDirs = libDirs s;
     };
     meta = unwrapped.meta // {

@@ -48,8 +48,8 @@ Each library package has a README with its entry points, what its `ProofPin` mod
 five libraries that have one; `secp256k1` has no `ProofPin`), what it assumes, and the native
 libraries and environment variables of the two bindings. For those library packages, `ProofPin` is the
 stability contract: once released, a library's pinned statement does not change without a version
-bump (the app package `packages/cyberkrill` keeps its own internal `ProofPin`, and no package is
-released yet at `0.1.0`).
+bump (the app package `packages/cyberkrill` keeps its own internal `ProofPin`, and all seven packages share
+the `1.0.0-rc1` pre-release version).
 
 The four pure libraries need no native library and no environment variable.
 [`examples/consumer`](examples/consumer) is a Lake project outside `packages/` that requires them by
@@ -685,7 +685,7 @@ reason is one of these.
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
   that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason.
-- `version` prints the port's own version, `0.1.0`. The Reference at its pinned commit prints `0.2.0`.
+- `version` prints the port's own version, `1.0.0-rc1`. The Reference at its pinned commit prints `0.2.0`.
 
 **Services**
 - Before listing a descriptor's coins, both ask Bitcoin Core to import the descriptor and carry on if
@@ -722,7 +722,7 @@ reason is one of these.
   keeps it on both branches, where it no longer matches, so Core refuses the scan.
 - Prices and figures are exact decimals; a quotient that repeats is printed to 24 places. The
   Reference computes in binary64.
-- A price lookup sends `User-Agent: cyberkrill/0.1.0`. CoinGecko answers a request without one
+- A price lookup sends `User-Agent: cyberkrill/1.0.0-rc1`. CoinGecko answers a request without one
   with status 403, which is read as a day without a price.
   It sends no `Referer` on a redirect.
 - `--currency` is one to sixteen ASCII letters or digits (`invalidCurrency` otherwise), since it
@@ -784,48 +784,24 @@ or provenance file beside them.
 
 ### Third-party notices and Phase 10b obligations
 
-[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) lists, for the static binary's 12 archives, the
-Rust crates inside `liblck_native.a`, and the third-party code and data compiled into the Lean packages and
-the app, each component's version, licence, copyright notice and licence files. Distributing the static
-binary carries these obligations. Phase 10b's owner decides how a release meets them; nothing is
-published yet. No Rust crate in `Cargo.lock` is under the LGPL or GPL.
+`v1.0.0-rc1` keeps the monorepo layout through 1.1 and uses the LGPL-3.0 §4(d)(0)
+source-to-relink route for GNU GMP 6.3.0, which the Lean 4.35.0 runtime links statically.
+Build the release assets with `nix build .#release-bundle`.
 
-- **LGPL-3.0: relinking.** One archive comes under LGPL-3.0-or-later (or GPL-2.0-or-later):
-  `libgmp.a` (GMP 6.3.0, which Lean's runtime uses for big numbers). The GPL-2.0 option does not
-  help: the binary also contains Apache-2.0 code (Lean, ring), which GPL-2.0 cannot take. Conveying a
-  binary that links it statically (LGPL-3.0 §4) needs a prominent notice that the library is used
-  and is under the LGPL, the GPL-3.0 and LGPL-3.0 texts, the library's own source (nixpkgs applies
-  no `patches` to it at the pinned revision), and one of these, for the owner to pick:
-  - **Source to relink from** (§4(d)(0)): the application is free software, and its source at the
-    release tag with `flake.lock` rebuilds the binary (`nix build .#cyberkrill-static`). A user
-    relinks against a changed library by overriding that nixpkgs package. The release names the
-    tag and keeps the source and the GMP tarball available.
-  - **Relinkable objects** (§4(d)(0)): ship the Lean module objects, the C shims, every
-    non-LGPL archive and the link line the build prints, so the binary relinks without Lean or
-    Nix. A larger release, and the build must keep and package those files.
-  - **Dynamic linking** (§4(d)(1)): link GMP as a shared library. The binary would then need a
-    loader and that `.so` file, so it would no longer run without a shared library or dynamic
-    loader as described under "The static binary".
-  - **Remove it**: build Lean with `-DUSE_GMP=OFF` (Lean's built-in big numbers, which its CMake
-    describes as having "some performance cost"). Not tried; the static link table and the checks
-    would change.
-- **Notices.** MIT (mimalloc, libuv, musl, lean4-cli, bytes, generic-array, the copied lean4-hash and
-  lean-miniscript code, the BIP39 wordlist, Bitcoin Core's vectors), the Rust crates taken under MIT
-  from a choice that includes it (Rust's standard library, k256 and the RustCrypto crates it uses,
-  ureq, ureq-proto, rustls, rustls-pki-types, http, httparse and the others
-  `THIRD-PARTY-NOTICES.md` lists), ISC (rustls-webpki, untrusted,
-  ring's own code and its BoringSSL-derived code, libuv's `inet.c`), BSD-2-Clause and BSD-3-Clause
-  (subtle, libuv's `tree.h`, the BIP173 and BIP350 vectors): the release carries each copyright
-  notice and licence text.
-- **Apache-2.0** (Lean 4.35.0, ring 0.17.14, and the compiler-rt parts of Rust's `compiler_builtins`
-  under Apache-2.0 WITH LLVM-exception): a copy of the licence. None ships a `NOTICE` file. The one
-  change to Lean's sources is the CMake link-flag rewrite, which changes no file compiled into the
-  binary; the LLVM exception waives the attribution requirement for object code compiled from
-  compiler-rt.
-- **CC-BY-4.0** (the BOLT #11 and BOLT #1 values compiled into the libraries): attribution to the
-  lightning/bolts contributors, a link to the licence, and the note "extracted and reformatted".
-- **GCC runtime library exception** (`libstdc++.a`, `libgcc.a`, `libgcc_eh.a`): no condition on the
-  binary, which GCC compiled. Listed for completeness.
+- `cyberkrill-v1.0.0-rc1-x86_64-linux-static` is the standalone static binary.
+- `cyberkrill-v1.0.0-rc1-x86_64-linux-static.tar.gz` includes the same binary, `LICENSE-MIT`,
+  `LICENSE-APACHE`, [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), the accompanying
+  third-party licence texts, and [`RELEASE-NOTICES.txt`](docs/RELEASE-NOTICES.txt). The GMP
+  licence files `COPYINGv3` and `COPYING.LESSERv3` are included as `licenses/GPL-3.0.txt`
+  and `licenses/LGPL-3.0.txt`.
+- `gmp-6.3.0.tar.xz` is the unmodified upstream archive used to build the linked `libgmp.a`.
+- `SHA256SUMS` covers the standalone binary and both archives. Run `sha256sum -c SHA256SUMS`
+  from the bundle directory to verify them.
+
+Distribute the assets together with access to the application source at the `v1.0.0-rc1`
+tag. The tag supplies the source, build instructions and `flake.lock`. The release notice
+shows how to override the static GMP source in `flake.nix` and run
+`nix build .#cyberkrill-static` to relink with a modified library.
 
 ### Release material
 

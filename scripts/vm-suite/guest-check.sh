@@ -115,7 +115,7 @@ unshare -n -- awk -F: 'NR > 2 && $1 ~ /^[[:space:]]*lo$/ { loopback++ }
 result offline-network
 run version $none version
 show version
-ok_json version 'j == {"version": "0.1.0"}'; result version
+ok_json version 'j == {"version": "1.0.0-rc1"}'; result version
 
 run convert-amount $none convert-amount 0.001
 show convert-amount

@@ -282,7 +282,7 @@ def fetchOne (feed : Feed) (currency : String) (base : String)
     (timeouts : TimeoutConfig := {}) : IO (Except String (Option Exact)) := do
   let result ← request {
     url := base ++ feed.path currency
-    headers := #[("User-Agent", "cyberkrill/0.1.0")]
+    headers := #[("User-Agent", "cyberkrill/1.0.0-rc1")]
     connectTimeoutMs := timeouts.connect 0
     totalTimeoutMs := timeouts.total 8000 }
   return match result with

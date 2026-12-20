@@ -15,6 +15,7 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      releaseVersion = "1.0.0-rc1";
       # Tools for disposable regtest nodes, separate from the release and default checks.
       recordingPkgs = import nixpkgs {
         inherit system;
@@ -79,7 +80,7 @@
       # glibc (the default package and the dev shell), one for musl (the static release).
       nativeRustLib = rustPlatform: rustPlatform.buildRustPackage {
         pname = "lck-native";
-        version = "0.1.0";
+        version = releaseVersion;
         src = pkgs.lib.fileset.toSource {
           root = ./rust;
           fileset = pkgs.lib.fileset.unions (map (f: ./rust + "/${f}") [
@@ -138,7 +139,7 @@
 
       cyberkrill = pkgs.stdenv.mkDerivation (ffiEnvironment // {
         pname = "cyberkrill";
-        version = "0.1.0";
+        version = releaseVersion;
         src = appSource;
         # lake check refuses to start unless `which` finds git, though every dependency here is a path.
         nativeBuildInputs = [ lean pkgs.glibc.bin pkgs.binutils pkgs.python3 pkgs.openssl pkgs.gitMinimal pkgs.which ];
@@ -173,7 +174,7 @@
       # and none of ffiEnvironment.
       consumer = pkgs.stdenv.mkDerivation {
         pname = "lean-cyberkrill-consumer";
-        version = "0.1.0";
+        version = releaseVersion;
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
@@ -235,7 +236,14 @@
 
       # Lean v4.35.0 built from source against musl, for the static v1 release. A package only:
       # it is in no check, so `nix flake check` does not build it. See nix/musl/lean-musl.nix.
-      leanMusl = import ./nix/musl/lean-musl.nix { inherit pkgs; };
+      # Use GMP's upstream xz archive for both the static link and the release bundle.
+      gmpStatic = pkgs.pkgsStatic.gmp.overrideAttrs (old: {
+        src = pkgs.fetchurl {
+          url = "mirror://gnu/gmp/gmp-${old.version}.tar.xz";
+          hash = "sha256-o8K4AgG4nmhhb0rTC8Zq7kknw85Q4zkpyoGdXENTiJg=";
+        };
+      });
+      leanMusl = import ./nix/musl/lean-musl.nix { inherit pkgs gmpStatic; };
 
       # The app linked statically with that toolchain, for the v1 release. A package only, like
       # lean-musl: no check depends on it. See nix/musl/cyberkrill-static.nix.
@@ -243,7 +251,12 @@
         inherit pkgs leanMusl lean4-cli;
         lckNative = lckNativeStatic;
         src = appSource;
-        inherit (cyberkrill) version;
+        version = releaseVersion;
+      };
+
+      releaseBundle = import ./nix/release-bundle.nix {
+        inherit pkgs cyberkrillStatic gmpStatic leanMusl lean4-cli;
+        cargoDeps = lckNativeStatic.cargoDeps;
       };
     in
     {
@@ -258,6 +271,7 @@
         lck-http-static = lckNativeStatic;
         lean-musl = leanMusl;
         cyberkrill-static = cyberkrillStatic;
+        release-bundle = releaseBundle;
       };
 
       apps.${system} = {
