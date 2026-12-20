@@ -71,6 +71,9 @@ case $scenario in
         printf 'CKVM %s VERDICT alpine PASS' "$run_id" >"$results"
         trap 'write_verdict; exit 0' TERM
         while :; do sleep 0.05; done ;;
+    unterminated-verdict)
+        write_verdict
+        python3 -c 'import pathlib, sys; p = pathlib.Path(sys.argv[1]); p.write_bytes(p.read_bytes().rstrip(b"\r\n"))' "$results" ;;
     nonzero)
         write_verdict
         echo 'fixture QEMU diagnostic' >&2
@@ -125,14 +128,18 @@ if kill -0 "$(<"$test_dir/downloading")" 2>/dev/null; then
 fi
 no_leftovers
 
-for scenario in success nonzero external-stop timeout partial-verdict; do
+for scenario in success nonzero external-stop timeout partial-verdict unterminated-verdict; do
     case $scenario in
         success) expect_exit 0 ;;
         nonzero) expect_exit 1; grep -Fq 'fixture QEMU diagnostic' "$test_dir/out" ;;
-        external-stop) expect_exit 1 ;;
+        external-stop|unterminated-verdict) expect_exit 1 ;;
         timeout|partial-verdict) expect_exit 1 --timeout 2; grep -Fq 'timed out after 2 s' "$test_dir/out" ;;
     esac
-    grep -Eq '^CKVM .* VERDICT alpine PASS passed=[0-9]+ failed=0$' "$test_dir/out"
+    if [[ $scenario == unterminated-verdict ]]; then
+        grep -Eq '^CKVM .* VERDICT alpine PASS passed=[0-9]+ failed=0' "$test_dir/out"
+    else
+        grep -Eq '^CKVM .* VERDICT alpine PASS passed=[0-9]+ failed=0$' "$test_dir/out"
+    fi
     no_leftovers
 done
 echo 'VM runner checks passed'

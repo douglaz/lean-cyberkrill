@@ -124,9 +124,13 @@ main() {
     trap 'interrupted 143' TERM
     suffix=$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')
     [[ ${#suffix} == 16 ]] || setup_error "could not generate run id"
-    run="$tmp_root/cyberkrill-vm-suite.$suffix"
+    local candidate="$tmp_root/cyberkrill-vm-suite.$suffix"
     run_id="ckvm-$suffix"
-    mkdir -m 0700 -- "$run"
+    run=$candidate
+    if ! mkdir -m 0700 -- "$candidate"; then
+        run=''
+        setup_error "could not create run directory: $candidate"
+    fi
     registered
 
     echo "run: $run_id"
@@ -444,6 +448,7 @@ judge() {
     verdict=$(grep " VERDICT " <<<"$lines" || true)
     if [[ $n_pass == "${#checks[@]}" ]] && ! grep -q "^CKVM $run_id FAIL " <<<"$lines" &&
         [[ $(grep -c "^CKVM $run_id PASS " <<<"$lines") == "${#checks[@]}" ]] &&
+        has_complete_verdict "$name" &&
         [[ $verdict == "CKVM $run_id VERDICT $name PASS passed=${#checks[@]} failed=0" &&
            ${qemu_exit[$name]:-} == 0 ]] &&
         grep -Eq '"event": "SHUTDOWN".*"reason": "guest-shutdown"' "$run/$name/qmp.log"; then
