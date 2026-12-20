@@ -139,13 +139,12 @@ pub fn recover(hash: &[u8], sig: &[u8], recid: u8) -> Option<[u8; 33]> {
 
 /// RFC 6979 with SHA-256 and no extra entropy, s normalised to low-S, recovery id adjusted.
 pub fn sign(hash: &[u8], secret: &[u8]) -> Option<[u8; 65]> {
-    if hash.len() != 32 {
-        return None;
-    }
+    let hash = hash.try_into().ok()?;
     let secret: [u8; 32] = secret.try_into().ok()?;
     // Refuses zero and values at or above the group order.
     let key = SigningKey::from_bytes(&FieldBytes::from(secret)).ok()?;
-    let (signature, recid) = key.sign_prehash_recoverable(hash).ok()?;
+    // RFC 6979 seeds nonce generation with the digest reduced modulo the group order.
+    let (signature, recid) = key.sign_prehash_recoverable(&message(hash).to_bytes()).ok()?;
     let mut out = [0u8; 65];
     out[..64].copy_from_slice(&signature.to_bytes());
     out[64] = recid.to_byte();
@@ -156,6 +155,28 @@ pub fn sign(hash: &[u8], secret: &[u8]) -> Option<[u8; 65]> {
 mod tests {
     use super::*;
     use k256::ecdsa::RecoveryId;
+
+    #[test]
+    fn sign_reduces_digest_before_generating_nonce() {
+        let secret = [1; 32];
+        let zero = sign(&[0; 32], &secret).unwrap();
+        assert_eq!(sign(&ORDER, &secret).unwrap(), zero);
+    }
+
+    #[test]
+    fn sign_verify_and_recover_below_order() {
+        let secret = [1; 32];
+        let hash = [2; 32];
+        let key = SigningKey::from_bytes(&secret.into()).unwrap();
+        let public = key.verifying_key().to_encoded_point(true);
+        let (expected, id) = key.sign_prehash_recoverable(&hash).unwrap();
+        let signed = sign(&hash, &secret).unwrap();
+        let (signature, recid) = signed.split_at(64);
+        assert_eq!(signature, expected.to_bytes().as_slice());
+        assert_eq!(recid[0], id.to_byte());
+        assert!(verify(&hash, signature, public.as_bytes()));
+        assert_eq!(recover(&hash, signature, recid[0]).unwrap(), public.as_bytes());
+    }
 
     #[test]
     fn recover_with_reduced_x_and_high_digest() {
