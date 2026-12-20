@@ -1,0 +1,18 @@
+# Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
+# Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
+#
+# liblck_http.a. The http-rust package alone links this archive: HTTP(S) and the private-file writer.
+[package]
+name = "lck-http"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "lck_http"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+lck-http-core = { path = "../http" }

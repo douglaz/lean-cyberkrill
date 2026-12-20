@@ -4,8 +4,8 @@ Bitcoin, Lightning and Fedimint libraries for Lean 4, and a Lean port of the
 [cyberkrill](https://github.com/douglaz/cyberkrill) command-line tool built on them.
 
 The pure Lean libraries contain proofs about the code the commands run. Two packages bind native
-code: `secp256k1` binds libsecp256k1 (C), and `http-rust` is an HTTP(S) client over Rust's ureq and
-rustls.
+code, both Rust: `secp256k1` does its curve operations with RustCrypto's k256, and `http-rust` is an
+HTTP(S) client over ureq and rustls.
 
 The port is Equivalent to the Reference, cyberkrill at commit `27cad1faba86260b06665a89f0af5134d23525c2`.
 [`CONTEXT.md`](CONTEXT.md) defines those words, and [`plan.md`](plan.md) holds the scope, the decisions
@@ -17,7 +17,7 @@ binary.
 | Directory | Root module | Contents |
 |---|---|---|
 | `packages/sha256` | `Sha256` | SHA-256 and SHA-256d, proved against a transcription of FIPS 180-4 |
-| `packages/secp256k1` | `Secp256k1` | Bindings to libsecp256k1: public-key parsing, ECDSA verify, recover and sign |
+| `packages/secp256k1` | `Secp256k1` | Public-key parsing, ECDSA verify, recover and sign, over Rust's k256 with libsecp256k1's accept and refuse rules |
 | `packages/bitcoin` | `Bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, addresses, exact amounts, transactions, PSBT, BIP39, SLIP-132, RIPEMD-160, fee estimation |
 | `packages/lightning` | `Lightning` | BOLT #11 invoices, LNURL, Lightning addresses, LNURL-pay messages |
 | `packages/fedimint-invite` | `FedimintInvite` | Fedimint invite codes, and the federation ID a configuration's endpoints imply |
@@ -27,16 +27,22 @@ binary.
 ```
 sha256 ──► bitcoin ──► lightning
                   └──► fedimint-invite
-secp256k1 (C)        http-rust (Rust)
+secp256k1 (Rust)     http-rust (Rust)
 all six ──► cyberkrill
 ```
 
 Pure packages never import the two native bindings. Curve operations that pure code needs (PSBT key
 checks, invoice recovery, verification and signing) arrive as a structure of functions, which the app
 fills from `secp256k1`. The only other native code is the app's private-file writer, which creates a
-mode-`0600` file atomically. It is Rust, in http-rust's library
-(`packages/http-rust/rust/src/private_file.rs`), because an executable links one Rust static library
-at most.
+mode-`0600` file atomically. It is Rust, in http-rust's crate (`rust/http/src/private_file.rs`).
+
+All the Rust code is one Cargo workspace, [`rust/`](rust/Cargo.toml), with one `Cargo.lock`. An
+executable links one Rust static library at most (two would each carry Rust's standard library and
+collide on its symbols), so the secp256k1 and HTTP code are library crates (`rust/secp`,
+`rust/http`) and the workspace builds three static libraries from them: `liblck_secp.a` for the
+`secp256k1` package alone, `liblck_http.a` for `http-rust` alone, and `liblck_native.a` with both.
+Each binding's lakefile takes `liblck_native.a` whenever the Lake workspace holds the other binding
+too, as the app's does, so every executable links exactly one of them.
 
 Each library package has a README with its entry points, what its `ProofPin` module states (for the
 five libraries that have one; `secp256k1` has no `ProofPin`), what it assumes, and the native
@@ -223,9 +229,9 @@ own verification and display remain the check that counts.
 ## Building and checking
 
 The flake packages the official Lean v4.35.0 release for `x86_64-linux`, so Nix is the only
-requirement. It also builds http-rust's Rust library from `packages/http-rust/rust/Cargo.lock`
-(`nix build .#lck-http`; each crate is a fixed-output fetch, so the build itself is offline), and
-`nix develop` points `HTTP_RUST_LIB_DIR` at it.
+requirement. It also builds the Rust static libraries from `rust/Cargo.lock` (`nix build
+.#lck-native`; each crate is a fixed-output fetch, so the build itself is offline), and
+`nix develop` points `LCK_NATIVE_LIB_DIR` at them.
 
 ```bash
 nix build && ./result/bin/cyberkrill version            # the command-line tool
@@ -238,16 +244,18 @@ nix run .#live-suite                                    # the Live suite, over t
 ```
 
 `nix flake check` runs three checks. `checks.x86_64-linux.default` builds every package without
-warnings, runs every `lake test`, checks that the binary and http-rust's test driver carry the Rust
-HTTP stack and no C HTTP or TLS library, libcurl and OpenSSL included
-(`scripts/check-native-deps.sh`), and runs the proof bar. `checks.x86_64-linux.local` runs the Local
-suite: the binary that check built, against a regtest Bitcoin Core 31.1 node that lives for the run
-in a temporary directory. The Nix sandbox gives it the loopback interface and no other network.
-`checks.x86_64-linux.consumer` builds and runs `examples/consumer` with the Lean toolchain alone,
-no C library and none of the binding packages' environment variables.
+warnings, runs every `lake test`, checks that the binary and the two bindings' test drivers each
+carry one Rust static library and no C secp256k1, HTTP or TLS library, libsecp256k1, libcurl and
+OpenSSL included (`scripts/check-native-deps.sh`), and runs the proof bar.
+`checks.x86_64-linux.local` runs the Local suite: the binary that check built, against a regtest
+Bitcoin Core 31.1 node that lives for the run in a temporary directory. The Nix sandbox gives it the
+loopback interface and no other network. `checks.x86_64-linux.consumer` builds and runs
+`examples/consumer` with the Lean toolchain alone, no native library and not the binding packages'
+environment variable.
 
 `nix run .#live-suite` runs the Live suite with that same binary, the CA bundle from nixpkgs and
-Bitcoin Core 31.1 for the regtest node its DCA report reads. It needs the internet, so no check
+Bitcoin Core 31.1 for the regtest node its DCA report reads; `CYBERKRILL_BIN` names another binary
+to test instead, such as the static one. It needs the internet, so no check
 runs it; `.github/workflows/live-suite.yml` runs it every day and on
 demand. It fetches the configuration of two public federations, Bitcoin Principles and Fedi
 Testnet on signet. `CYBERKRILL_LIVE_LN_ADDRESS` replaces the Lightning address it asks, and
@@ -321,37 +329,39 @@ nix develop -c bash scripts/check-static-empty-root.sh result/bin/cyberkrill
 Like `lean-musl` it is a package and not a check, so `nix flake check` does not build it, and
 neither script runs in a check.
 
-- **How it links.** Lake builds the app with `musl-static-cc` as `LEAN_CC`. With `STATIC_LINK=1`
-  the `secp256k1` lakefile names `libsecp256k1.a` in `SECP256K1_LIB_DIR` instead of the shared
-  library, and `HTTP_RUST_LIB_DIR` names the musl build of http-rust's Rust library
-  (`nix build .#lck-http-static`, by nixpkgs' `pkgsStatic.rustPlatform`). The link line is then
-  the Lean module objects and the two C shims; `-lsecp256k1`; `-llck_http`; and the toolchain's
-  own flags: Lean's libraries, `-lstdc++`, and then `-lgmp -luv -lssl -lcrypto -lm -ldl -pthread`.
+- **How it links.** Lake builds the app with `musl-static-cc` as `LEAN_CC`. `LCK_NATIVE_LIB_DIR`
+  names the musl build of the Rust static libraries (`nix build .#lck-native-static`, by nixpkgs'
+  `pkgsStatic.rustPlatform`), and both binding lakefiles name `liblck_native.a` in it. The link
+  line is then the Lean module objects and the two C shims; `-llck_native` (once for each binding,
+  the same archive); and the toolchain's own flags: Lean's libraries, `-lstdc++`, and then
+  `-lgmp -luv -lssl -lcrypto -lm -ldl -pthread`.
   The compiler adds `libgcc.a`, `libgcc_eh.a` (which also provides the unwinder Rust's standard
   library calls) and musl's `libc.a` last. The build prints the whole line.
-- **No OpenSSL.** HTTP and TLS are ureq, rustls and ring, all Rust; ring carries its own
-  cryptographic code. Lean 4.35's runtime hooks for OpenSSL are stubs that call nothing, but its
-  baked link flags still name `-lssl -lcrypto`, so `musl-static-cc` keeps nixpkgs'
-  `pkgsStatic.openssl` on the search path for the link to resolve them. The link takes no member
-  from either archive.
+- **No OpenSSL, no libsecp256k1.** HTTP and TLS are ureq, rustls and ring, all Rust; ring carries
+  its own cryptographic code. The curve operations are k256, also Rust. Lean 4.35's runtime
+  hooks for OpenSSL are stubs that call nothing, but its baked link flags still name
+  `-lssl -lcrypto`, so `musl-static-cc` keeps nixpkgs' `pkgsStatic.openssl` on the search path for
+  the link to resolve them. The link takes no member from either archive.
 - **What the build checks.** It links a second time with `-Wl,--trace,--trace`, requires the same
   bytes, prints each archive the link took members from with the number of members, requires a
-  member of `liblck_http.a`, and refuses any member of `libssl.a`, `libcrypto.a`, `libcurl.a` or
-  an archive libcurl used to bring (`libidn2.a`, `libunistring.a`, `libnghttp2.a`, `libnghttp3.a`,
+  member of `liblck_native.a` and exactly 12 archives, and refuses any member of `libsecp256k1.a`,
+  `liblck_secp.a`, `liblck_http.a`, `libssl.a`, `libcrypto.a`, `libcurl.a` or an archive libcurl
+  used to bring (`libidn2.a`, `libunistring.a`, `libnghttp2.a`, `libnghttp3.a`,
   `libngtcp2*.a`, `libssh2.a`, `libpsl.a`, `libzstd.a`, `libbrotli*.a`, `libz.a`) and any glibc
   path. `nuke-refs` blanks the Nix store paths compiled into the libraries as text (Lean's header
   path in assertion messages, for one); none is read by the commands, and Nix refuses the output
   if it still refers to any store path (`allowedReferences = [ ]`). Then
   `scripts/check-native-deps.sh --static` and `cyberkrill version` run on the installed binary.
-- **`scripts/check-native-deps.sh [--static] <binary>`** passes when the Rust entry points and
-  their Lean shim are each defined once, no symbol of libcurl or OpenSSL (`curl_`, `Curl_`,
-  `SSL_`, `OPENSSL_`, `EVP_`, `CRYPTO_`) is defined, and no `OpenSSL X.Y.Z` or `libcurl/X.Y`
-  string is in the file. With `--static` it also requires `file` to report a statically linked
-  executable, no `INTERP` or `DYNAMIC` header, and `ldd` to refuse it as "not a dynamic
-  executable". Without it, `ldd` must resolve every library and the closure must hold none of
-  libcurl, libssl, libcrypto, libidn2, libunistring, libnghttp2, libnghttp3, libngtcp2, libssh2,
-  libpsl, libzstd, libbrotli or libz; `nix flake check` runs it on the app and on http-rust's
-  test driver.
+- **`scripts/check-native-deps.sh [--static] [--package secp256k1|http-rust] <binary>`** passes when
+  `rust_eh_personality` is defined once, the Rust entry points and their Lean shim functions of
+  both bindings are each defined once (with `--package`, that binding's once and the other's
+  nowhere), no checked symbol of libsecp256k1, libcurl, OpenSSL or libcurl's former dependencies
+  is defined or imported, and no `OpenSSL X.Y.Z` or `libcurl/X.Y` string is in the file. With `--static` it also
+  requires `file` to report a statically linked executable, no `INTERP` or `DYNAMIC` header, and
+  `ldd` to refuse it as "not a dynamic executable". Without it, `ldd` must resolve every library and
+  the closure must hold none of libsecp256k1, libcurl, libssl, libcrypto, libidn2, libunistring,
+  libnghttp2, libnghttp3, libngtcp2, libssh2, libpsl, libzstd, libbrotli or libz; `nix flake check`
+  runs it on the app and, with `--package`, on the two bindings' test drivers.
 - **`scripts/check-static-empty-root.sh <binary>`** runs the binary in an empty root directory,
   under `unshare -rnm` and `chroot`, with no `/nix`, `/lib` or `/usr`. The root holds the binary, a
   throwaway test CA certificate, two input files, and `/dev/urandom` bound from the host, which
@@ -367,8 +377,8 @@ neither script runs in a check.
   fmHttpStatus`); with no CA; and with a CA that did not sign the endpoint (both reject TLS with
   `fmAllGuardiansFailed: fmTls`). The script prints each command (except `generate-mnemonic` output),
   its exit status and the root's file listing.
-- **Differences from the default build.** None in HTTP or TLS: both builds compile the same
-  crates from the same `Cargo.lock`, once for glibc and once for musl.
+- **Differences from the default build.** None in the curve operations, HTTP or TLS: both builds
+  compile the same crates from the same `Cargo.lock`, once for glibc and once for musl.
 
 The link takes members from these archives, all built by the pinned nixpkgs (musl, static) or,
 for Lean's, by `lean-musl`. [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) derives from this list.
@@ -378,8 +388,7 @@ for Lean's, by `lean-musl`. [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) d
 | `libInit.a`, `libStd.a`, `libLean.a`, `libleancpp.a`, `libleanrt.a` | Lean 4.35.0 |
 | `libgmp.a` | GMP 6.3.0 |
 | `libuv.a` | libuv 1.52.1 |
-| `libsecp256k1.a` | libsecp256k1 0.8.0 |
-| `liblck_http.a` | http-rust's Rust crate, built by Rust 1.98.1 with the crates in its `Cargo.lock` and Rust's standard library |
+| `liblck_native.a` | The Rust workspace `rust/` (secp256k1's crate over k256, http-rust's crate), built by Rust 1.98.1 with the crates in its `Cargo.lock` and Rust's standard library |
 | `libc.a` | musl 1.2.6 |
 | `libstdc++.a`, `libgcc.a`, `libgcc_eh.a` | GCC 16.2.0 |
 
@@ -392,7 +401,7 @@ between. There are no stand-in servers, no captured outputs and no committed rec
   180-4 and CAVP, BIP32, BIP39, BIP173, BIP174, BIP340, BIP350, BIP370, BIP371, BOLT #1, BOLT #11,
   and Wycheproof. RIPEMD-160 uses the authors' messages with expected digests from OpenSSL.
   The Lean kernel checks lightweight vectors when the library builds. Heavy vectors and vectors
-  that need C run in `lake test`.
+  that need native code run in `lake test`.
 - **Bitcoin Core commands** are checked by the Local suite on every change
   (`packages/cyberkrill/CyberkrillTests/LocalSuite.lean`). It starts regtest Bitcoin Core twice, once
   with cookie authentication and once with a user and password, and runs the built binary against
@@ -522,9 +531,9 @@ Known limits:
   on those values. `onchain-move-utxos` uses its planned fee (over node-reported input values) for
   `fee_sats` and `feeTooHigh`, and checks PSBT input amounts, when present, against that selected total.
 - `MoveUtxos.accept_conserves` and the check on an LNURL invoice take the parsed PSBT and the
-  decoded invoice as given: `PsbtCli.inspect` and the invoice decoder call libsecp256k1 for the
-  keys and signatures they hold, which no theorem covers. `lake test` shows `ln-generate-invoice`
-  refusing an invoice that fails the check.
+  decoded invoice as given: `PsbtCli.inspect` and the invoice decoder call the `secp256k1` binding
+  (k256) for the keys and signatures they hold, which no theorem covers. `lake test` shows
+  `ln-generate-invoice` refusing an invoice that fails the check.
 - The fee ceiling is measured against the size predicted for P2WPKH inputs and 22-byte output
   scripts, not the size of the signed transaction.
 - Base58Check is proved sound (an accepted string has a matching checksum). It gives no guaranteed
@@ -536,9 +545,9 @@ Known limits:
 - **The Lean compiler and runtime.** Proofs are about definitions; the compiler translates them. Its
   substitutions are limited to the toolchain's own and the three `@[csimp]` theorems in
   `Bitcoin/Base58.lean`, each of which is a proved equation.
-- **The native code**: `packages/secp256k1` over libsecp256k1 (C), `packages/http-rust` over ureq,
-  rustls and ring (Rust, with a C shim that only converts Lean objects), and the private-file
-  writer (Rust). Lean sees their functions as opaque. They have tests, not proofs.
+- **The native code**, all Rust, each binding with a C shim that only converts Lean objects:
+  `packages/secp256k1` over k256, `packages/http-rust` over ureq, rustls and ring, and the
+  private-file writer. Lean sees their functions as opaque. They have tests, not proofs.
 - **The specifications as transcribed**: `Sha256/Spec.lean` for FIPS 180-4, and the polynomial,
   alphabets and tables of the other codecs, which the Published vectors anchor.
 - **The operating system** for entropy, files and the network, and **the services** for their answers.
@@ -709,8 +718,8 @@ or provenance file beside them.
 
 ### Third-party notices and Phase 10b obligations
 
-[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) lists, for the static binary's 13 archives, the
-Rust crates inside `liblck_http.a`, and the third-party code and data compiled into the Lean packages and
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) lists, for the static binary's 12 archives, the
+Rust crates inside `liblck_native.a`, and the third-party code and data compiled into the Lean packages and
 the app, each component's version, licence, copyright notice and licence files. Distributing the static
 binary carries these obligations. Phase 10b's owner decides how a release meets them; nothing is
 published yet. No Rust crate in `Cargo.lock` is under the LGPL or GPL.
@@ -734,10 +743,11 @@ published yet. No Rust crate in `Cargo.lock` is under the LGPL or GPL.
   - **Remove it**: build Lean with `-DUSE_GMP=OFF` (Lean's built-in big numbers, which its CMake
     describes as having "some performance cost"). Not tried; the static link table and the checks
     would change.
-- **Notices.** MIT (mimalloc, libuv, musl, libsecp256k1, lean4-cli, bytes, the copied lean4-hash and
+- **Notices.** MIT (mimalloc, libuv, musl, lean4-cli, bytes, generic-array, the copied lean4-hash and
   lean-miniscript code, the BIP39 wordlist, Bitcoin Core's vectors), the Rust crates taken under MIT
-  from a choice that includes it (Rust's standard library, ureq, ureq-proto, rustls, rustls-pki-types,
-  http, httparse and the others `THIRD-PARTY-NOTICES.md` lists), ISC (rustls-webpki, untrusted,
+  from a choice that includes it (Rust's standard library, k256 and the RustCrypto crates it uses,
+  ureq, ureq-proto, rustls, rustls-pki-types, http, httparse and the others
+  `THIRD-PARTY-NOTICES.md` lists), ISC (rustls-webpki, untrusted,
   ring's own code and its BoringSSL-derived code, libuv's `inet.c`), BSD-2-Clause and BSD-3-Clause
   (subtle, libuv's `tree.h`, the BIP173 and BIP350 vectors): the release carries each copyright
   notice and licence text.

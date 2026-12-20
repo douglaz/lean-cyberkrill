@@ -1,8 +1,8 @@
 // Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 // Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 
-//! The C entry points `../lean_ffi.c` calls. Each takes plain byte slices and integers, never a
-//! Lean object, and catches any panic so none unwinds into C.
+//! The C entry points `packages/http-rust/lean_ffi.c` calls. Each takes plain byte slices and
+//! integers, never a Lean object, and catches any panic so none unwinds into C.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::{ptr, slice};

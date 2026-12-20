@@ -8,32 +8,35 @@ open System (FilePath)
 
 package secp256k1 where
   version := v!"0.1.0"
-  description := "libsecp256k1 bindings: pubkey parsing, ECDSA verify, recovery and signing"
+  description := "secp256k1 over Rust's k256: pubkey parsing, ECDSA verify, recovery and signing"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩,
     ⟨`warningAsError, true⟩, ⟨`linter.extra, true⟩, ⟨`linter.extra.dupNamespace, false⟩]
 
+/-- The marshalling shim between Lean objects and the Rust functions. -/
 target secpShim (pkg) : FilePath := do
   let src ← inputFile (pkg.dir / "link_shim.c") true
   buildO (pkg.buildDir / "c" / "link_shim.o") src
-    #["-I", (← getLeanIncludeDir).toString] #["-fPIC"] (← getLeanCc)
+    #["-I", (← getLeanIncludeDir).toString] #["-fPIC", "-Wall", "-Wextra", "-Werror"] (← getLeanCc)
 
-/-- The shared library, or with `STATIC_LINK=1` the static archive in the same directory, as the
-static build (`nix build .#cyberkrill-static`) links it. -/
-target secpLib : Dynlib := do
-  let some dir ← IO.getEnv "SECP256K1_LIB_DIR"
-    | error "SECP256K1_LIB_DIR is missing; build inside nix develop"
-  let static := (← IO.getEnv "STATIC_LINK") == some "1"
-  let path := System.FilePath.mk dir / (if static then "libsecp256k1.a" else "libsecp256k1.so")
+/-- The Rust static library, from `LCK_NATIVE_LIB_DIR`: `liblck_secp.a`, or `liblck_native.a`
+when the Lake workspace also holds http-rust. An executable links one Rust static library at most,
+so a build with both packages takes the archive that carries both (http-rust's lakefile picks the
+same one). Its hash is part of the trace, so a rebuilt library relinks every executable. -/
+target rustLib : Dynlib := do
+  let some dir ← IO.getEnv "LCK_NATIVE_LIB_DIR"
+    | error "LCK_NATIVE_LIB_DIR is missing; build inside nix develop"
+  let name := if (← findPackageByName? `«http-rust»).isSome then "lck_native" else "lck_secp"
+  let path := FilePath.mk dir / s!"lib{name}.a"
   unless ← path.pathExists do
-    error s!"libsecp256k1 is missing: {path}"
-  return Job.pure { name := "secp256k1", path }
+    error s!"the Rust static library is missing: {path}"
+  return (← inputBinFile path).map fun path => { name, path }
 
 @[default_target]
 lean_lib Secp256k1 where
   moreLinkObjs := #[secpShim]
-  moreLinkLibs := #[secpLib]
+  moreLinkLibs := #[rustLib]
 
 @[test_driver]
 lean_exe Secp256k1Tests

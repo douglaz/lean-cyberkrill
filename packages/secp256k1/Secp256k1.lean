@@ -3,12 +3,15 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 
-/-! Pure, deterministic, thread-safe curve operations over borrowed byte arrays.
-No input is mutated; successful object results are freshly allocated. -/
+/-! Pure, deterministic, thread-safe curve operations over borrowed byte arrays,
+implemented in Rust over k256 (`rust/secp`) with libsecp256k1's accept and refuse
+rules. No input is mutated; successful object results are freshly allocated. -/
 
 namespace Secp256k1
 
-/-- Create and destroy a context without touching any key material. -/
+/-- Always true. The libsecp256k1 binding created and destroyed a context here; the
+Rust implementation keeps no context or other state, so there is nothing to create.
+Kept so the interface does not change. -/
 @[extern "lck_secp_context_round_trip"]
 opaque contextRoundTrip : IO Bool
 
@@ -53,7 +56,7 @@ opaque recover (hash signature : @& ByteArray) (recid : UInt8) : Option ByteArra
 /-- `sign hash secretKey` returns a fresh 65-byte recoverable ECDSA signature:
 64-byte big-endian r ‖ s (low-S), followed by recid (0–3). Uses deterministic
 RFC 6979, without extra entropy. Both inputs must be 32 bytes. Returns none for
-wrong lengths, secret key zero or ≥ the curve order, or signing/context failure.
+wrong lengths, secret key zero or ≥ the curve order, or signing failure.
 Signing is used only with published test vectors in v1. -/
 @[extern "lck_secp_sign"]
 opaque sign (hash secretKey : @& ByteArray) : Option ByteArray

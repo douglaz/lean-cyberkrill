@@ -12,8 +12,8 @@ each pinned source; a release ships them with the binary.
 
 ## 1. The static release binary
 
-`nix build .#cyberkrill-static` links members from the 13 archives in README's static link table.
-Each archive comes from one component below; the Rust crates inside `liblck_http.a` follow in their
+`nix build .#cyberkrill-static` links members from the 12 archives in README's static link table.
+Each archive comes from one component below; the Rust crates inside `liblck_native.a` follow in their
 own table.
 
 | Archives | Component and version | Licence (SPDX) | Copyright notice | Licence files in the source |
@@ -22,20 +22,20 @@ own table.
 | inside `libleanrt.a` | [mimalloc](https://github.com/microsoft/mimalloc) v3.4.5, compiled into Lean's runtime (`mimalloc.cpp.o`) | MIT | Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen | `LICENSE` |
 | `libgmp.a` | [GMP](https://gmplib.org) 6.3.0 | LGPL-3.0-or-later OR GPL-2.0-or-later | Per-file headers: Free Software Foundation, Inc. | `COPYING.LESSERv3`, `COPYINGv3`, `COPYINGv2` |
 | `libuv.a` | [libuv](https://github.com/libuv/libuv) 1.52.1 | MIT; `tree.h` BSD-2-Clause; `inet_pton`/`inet_ntop` ISC | Copyright (c) 2015-present libuv project contributors; Copyright Joyent, Inc. and other Node contributors; `tree.h` Niels Provos; `src/inet.c` Internet Systems Consortium, Inc. | `LICENSE`, `LICENSE-extra` |
-| `libsecp256k1.a` | [libsecp256k1](https://github.com/bitcoin-core/secp256k1) 0.8.0 | MIT | Copyright (c) 2013 Pieter Wuille | `COPYING` |
-| `liblck_http.a` | http-rust's crate `lck-http` 0.1.0 (`packages/http-rust/rust`), with the crates below and Rust 1.98.1's standard library (`std`, `core`, `alloc`, `compiler_builtins`), built by the pinned nixpkgs `pkgsStatic.rustPlatform` | Our crate: MIT OR Apache-2.0. Rust's standard library: MIT OR Apache-2.0, taken under MIT; `compiler_builtins`: MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0) | Our crate: lean-cyberkrill developers; Rust: The Rust Project Developers; compiler-rt: the LLVM Project | `LICENSE-MIT`, `LICENSE-APACHE` in Rust's source; `library/compiler-builtins` licence files |
+| `liblck_native.a` | The repository's Rust workspace (`rust/`): the crates `lck-secp-core`, `lck-http-core` and `lck-native` 0.1.0, with the crates below and Rust 1.98.1's standard library (`std`, `core`, `alloc`, `compiler_builtins`), built by the pinned nixpkgs `pkgsStatic.rustPlatform` | Our crates: MIT OR Apache-2.0. Rust's standard library: MIT OR Apache-2.0, taken under MIT; `compiler_builtins`: MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0) | Our crates: lean-cyberkrill developers; Rust: The Rust Project Developers; compiler-rt: the LLVM Project | `LICENSE-MIT`, `LICENSE-APACHE` in Rust's source; `library/compiler-builtins` licence files |
 | `libc.a` | [musl](https://musl.libc.org) 1.2.6 | MIT | Copyright © 2005-2020 Rich Felker, et al. | `COPYRIGHT` |
 | `libstdc++.a`, `libgcc.a`, `libgcc_eh.a` | [GCC](https://gcc.gnu.org) 16.2.0 runtime libraries | GPL-3.0-or-later WITH GCC-exception-3.1 | Free Software Foundation, Inc. | `COPYING3`, `COPYING.RUNTIME` |
 
 Lean's sources carry one change in this build: `nix/musl/lean-musl.nix` rewrites three link-flag
 lines of `src/CMakeLists.txt`. No file compiled into the binary changes.
 
-### Rust crates in `liblck_http.a`
+### Rust crates in `liblck_native.a`
 
-`packages/http-rust/rust/Cargo.lock` pins every crate. These are the crates compiled into the
-library; `cc`, `shlex` and `find-msvc-tools` only build ring's C and assembly files and are not
-linked. None is under the LGPL or GPL. Crates offered under a choice that includes MIT are taken
-under MIT.
+`rust/Cargo.lock` pins every crate. These are the crates compiled into the library: k256 and the
+crates it uses for the curve operations, ureq, rustls, ring and the crates they use for HTTP(S);
+`cc`, `shlex` and `find-msvc-tools` only build ring's C and assembly files, and `version_check` only
+runs generic-array's build script, so none of those four is linked. None is under the LGPL or GPL.
+Crates offered under a choice that includes MIT are taken under MIT.
 
 | Crate and version | Licence (SPDX) | Copyright notice | Licence files in the crate |
 |---|---|---|---|
@@ -60,8 +60,31 @@ under MIT.
 | [once_cell](https://github.com/matklad/once_cell) 1.21.4 | MIT OR Apache-2.0 | Aleksey Kladov (crate author; the licence file names none) | `LICENSE-MIT`, `LICENSE-APACHE` |
 | [libc](https://github.com/rust-lang/libc) 0.2.191 | MIT OR Apache-2.0 | Copyright (c) The Rust Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
 | [cfg-if](https://github.com/rust-lang/cfg-if) 1.0.5 | MIT OR Apache-2.0 | Copyright (c) 2014 Alex Crichton | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [k256](https://github.com/RustCrypto/elliptic-curves) 0.13.4 | Apache-2.0 OR MIT | Copyright (c) 2020-2024 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [ecdsa](https://github.com/RustCrypto/signatures) 0.16.9 | Apache-2.0 OR MIT | Copyright (c) 2018-2022 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [rfc6979](https://github.com/RustCrypto/signatures) 0.4.0 | Apache-2.0 OR MIT | Copyright (c) 2018-2022 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [elliptic-curve](https://github.com/RustCrypto/traits) 0.13.8 | Apache-2.0 OR MIT | Copyright (c) 2020-2022 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [signature](https://github.com/RustCrypto/traits) 2.2.0 | Apache-2.0 OR MIT | Copyright (c) 2018-2023 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [digest](https://github.com/RustCrypto/traits) 0.10.7 | MIT OR Apache-2.0 | Copyright (c) 2017 Artyom Pavlov | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [crypto-common](https://github.com/RustCrypto/traits) 0.1.6 | MIT OR Apache-2.0 | Copyright (c) 2021 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [sha2](https://github.com/RustCrypto/hashes) 0.10.9 | MIT OR Apache-2.0 | Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2016 Artyom Pavlov | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [hmac](https://github.com/RustCrypto/MACs) 0.12.1 | MIT OR Apache-2.0 | Copyright (c) 2017 Artyom Pavlov | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [crypto-bigint](https://github.com/RustCrypto/crypto-bigint) 0.5.5 | Apache-2.0 OR MIT | Copyright (c) 2021 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [der](https://github.com/RustCrypto/formats) 0.7.10 | Apache-2.0 OR MIT | Copyright (c) 2020-2023 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [sec1](https://github.com/RustCrypto/formats) 0.7.3 | Apache-2.0 OR MIT | Copyright (c) 2021-2022 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [const-oid](https://github.com/RustCrypto/formats) 0.9.6 | Apache-2.0 OR MIT | Copyright (c) 2020-2022 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [base16ct](https://github.com/RustCrypto/formats) 0.2.0 | Apache-2.0 OR MIT | Copyright (c) 2014 Steve "Sc00bz" Thomas; Copyright (c) 2022 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [block-buffer](https://github.com/RustCrypto/utils) 0.10.4 | MIT OR Apache-2.0 | Copyright (c) 2018-2019 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [cpufeatures](https://github.com/RustCrypto/utils) 0.2.17 | MIT OR Apache-2.0 | Copyright (c) 2020-2025 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [ff](https://github.com/zkcrypto/ff) 0.13.1 | MIT OR Apache-2.0 | Copyright (c) 2017 Sean Bowe | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [group](https://github.com/zkcrypto/group) 0.13.0 | MIT OR Apache-2.0 | Sean Bowe, Jack Grigg (crate authors; `COPYRIGHT` says copyrights are retained by the contributors) | `LICENSE-MIT`, `LICENSE-APACHE`, `COPYRIGHT` |
+| [rand_core](https://github.com/rust-random/rand) 0.6.4 | MIT OR Apache-2.0 | Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers | `LICENSE-MIT`, `LICENSE-APACHE`, `COPYRIGHT` |
+| [generic-array](https://github.com/fizyk20/generic-array) 0.14.9 | MIT | Copyright (c) 2015 Bartłomiej Kamiński | `LICENSE` |
+| [typenum](https://github.com/paholg/typenum) 1.20.1 | MIT OR Apache-2.0 | Copyright (c) 2014 Paho Lurie-Gregg | `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE` |
 
-The default `nix build` links the same crates, built for glibc from the same `Cargo.lock`.
+The default `nix build` links the same crates, built for glibc from the same `Cargo.lock`. The
+`secp256k1` and `http-rust` test executables link `liblck_secp.a` and `liblck_http.a`, the same
+code split by package; neither is in a release.
 
 ## 2. Compiled into the Lean packages and the app
 
