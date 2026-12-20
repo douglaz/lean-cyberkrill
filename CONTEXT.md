@@ -24,6 +24,10 @@ _Avoid_: Backend, fake, simulator
 The **End-to-end tests** whose **Real service** is on the public internet. It runs on demand and on a schedule, checks sanity rather than exact output, and never blocks a change.
 _Avoid_: Online tests, smoke tests
 
+**VM suite**:
+The static binary's checks inside virtual machines of distributions that have no Nix, booted from their official cloud images. Its HTTPS checks are **End-to-end tests** against a public **Real service**. It runs on demand, outside `nix flake check`, because it needs KVM and internet access.
+_Avoid_: Distro tests, VM tests
+
 **Local suite**:
 The **End-to-end tests** whose **Real service** runs on the test machine with no internet, such as a regtest Bitcoin Core node. It runs on every change.
 _Avoid_: Offline tests, sandbox tests

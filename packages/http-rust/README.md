@@ -41,9 +41,10 @@ variable:
 --release` in `rust/` writes them to `rust/target/release`.
 
 At run time the library reads `SSL_CERT_FILE`: HTTPS trusts the PEM bundle it names, and only that
-one, even when it cannot be read. When it is unset or empty, the first of
-`/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt` and `/etc/ssl/cert.pem` that
-exists is used. With none of them an HTTPS request fails before connecting. Proxy variables are
+one, even when it cannot be read. When it is unset or empty, the first existing path is used,
+in this order: `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`,
+`/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, `/etc/ssl/cert.pem`.
+With none of them an HTTPS request fails before connecting. Proxy variables are
 ignored and redirects are not followed.
 
 ## Entry points
