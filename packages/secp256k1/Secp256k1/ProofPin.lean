@@ -235,6 +235,19 @@ example : type_of% @compress_refuses_hybrid_parity = (∀ (key : ByteArray)
     (_tag : sec1Tag key = 6 ∨ sec1Tag key = 7) (_wrong : sec1Tag key % 2 ≠ sec1Y key % 2),
     compressPubkey key = none) := rfl
 
+example : type_of% @Jacobian.toAffine_eq_some_iff = (∀ (q : Jacobian) (point : Affine),
+    q.toAffine = some point ↔
+      let zi := inverseCandidate q.z p
+      q.z ≠ 0 ∧ q.z * zi % p = 1 ∧
+        point = ⟨q.x * (zi * zi % p) % p, q.y * ((zi * zi % p) * zi % p) % p⟩ ∧
+        point.onCurve) := rfl
+
+example : type_of% @Jacobian.toAffine_eq_none_iff = (∀ q : Jacobian,
+    q.toAffine = none ↔
+      let zi := inverseCandidate q.z p
+      let point : Affine := ⟨q.x * (zi * zi % p) % p, q.y * ((zi * zi % p) * zi % p) % p⟩
+      ¬(q.z ≠ 0 ∧ q.z * zi % p = 1 ∧ point.onCurve)) := rfl
+
 example : type_of% @Jacobian.toAffine_sound = (∀ (q : Jacobian) (point : Affine) (_h : q.toAffine = some point),
     Jacobian.AffineSpec q point) := rfl
 

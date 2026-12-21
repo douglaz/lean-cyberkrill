@@ -15,18 +15,50 @@ def Jacobian.AffineSpec (q : Jacobian) (point : Affine) : Prop :=
     point.x = q.x * (zi * zi % p) % p ∧
     point.y = q.y * ((zi * zi % p) * zi % p) % p
 
+theorem Jacobian.toAffine_eq_some_iff (q : Jacobian) (point : Affine) :
+    q.toAffine = some point ↔
+      let zi := inverseCandidate q.z p
+      q.z ≠ 0 ∧ q.z * zi % p = 1 ∧
+        point = ⟨q.x * (zi * zi % p) % p, q.y * ((zi * zi % p) * zi % p) % p⟩ ∧
+        point.onCurve := by
+  unfold Jacobian.toAffine
+  dsimp only
+  by_cases zero : q.z = 0
+  · simp [zero]
+  · rw [ite_eq_right zero]
+    constructor
+    · intro h
+      split at h
+      · rename_i checked
+        cases Option.some.inj h
+        exact ⟨zero, checked.1, rfl, checked.2⟩
+      · contradiction
+    · rintro ⟨_, inverse, rfl, onCurve⟩
+      rw [ite_eq_left ⟨inverse, onCurve⟩]
+      rfl
+
+theorem Jacobian.toAffine_eq_none_iff (q : Jacobian) :
+    q.toAffine = none ↔
+      let zi := inverseCandidate q.z p
+      let point : Affine := ⟨q.x * (zi * zi % p) % p, q.y * ((zi * zi % p) * zi % p) % p⟩
+      ¬(q.z ≠ 0 ∧ q.z * zi % p = 1 ∧ point.onCurve) := by
+  dsimp only
+  constructor
+  · intro refused ⟨nonzero, inverse, onCurve⟩
+    have accepted := (Jacobian.toAffine_eq_some_iff q _).mpr ⟨nonzero, inverse, rfl, onCurve⟩
+    rw [refused] at accepted
+    contradiction
+  · intro invalid
+    cases result : q.toAffine with
+    | none => rfl
+    | some point =>
+      obtain ⟨nonzero, inverse, rfl, onCurve⟩ := (Jacobian.toAffine_eq_some_iff q point).mp result
+      exact (invalid ⟨nonzero, inverse, onCurve⟩).elim
+
 theorem Jacobian.toAffine_sound (q : Jacobian) (point : Affine) (h : q.toAffine = some point) :
     Jacobian.AffineSpec q point := by
-  unfold Jacobian.toAffine at h
-  split at h
-  · contradiction
-  · rename_i nonzero
-    dsimp only at h
-    split at h
-    · rename_i checked
-      cases Option.some.inj h
-      exact ⟨nonzero, checked.2, _, checked.1, rfl, rfl⟩
-    · contradiction
+  obtain ⟨nonzero, inverse, rfl, onCurve⟩ := (Jacobian.toAffine_eq_some_iff q point).mp h
+  exact ⟨nonzero, onCurve, _, inverse, rfl, rfl⟩
 
 theorem verify_iff (hash signature key : ByteArray) :
     verify hash signature key = true ↔

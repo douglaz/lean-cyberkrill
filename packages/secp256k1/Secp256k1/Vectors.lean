@@ -4,7 +4,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 
 import Secp256k1.DerProofs
-import Secp256k1.KeyProofs
+import Secp256k1.EcdsaProofs
 
 namespace Secp256k1
 
@@ -70,6 +70,13 @@ example : isValidPubkey (generatorUncompressed.set! 0 6) = false := by decide +k
 example : compressPubkey (generatorUncompressed.set! 0 6) = some (encodeCompressed generator) := by
   decide +kernel
 example : compressPubkey (generatorUncompressed.set! 0 7) = none := by decide +kernel
+
+example : (Jacobian.ofAffine generator).toAffine = some generator :=
+  (Jacobian.toAffine_eq_some_iff _ _).mpr
+    ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+
+example : (⟨0, 0, 1⟩ : Jacobian).toAffine = none :=
+  (Jacobian.toAffine_eq_none_iff _).mpr (by decide +kernel)
 
 -- With z = 0 and r = s = G.x, verification computes 0G + 1G and recovery gives G.
 private def witnessHash : ByteArray := bytes32 0

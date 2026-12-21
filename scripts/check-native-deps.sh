@@ -14,8 +14,9 @@
 #
 # Both modes check that:
 #   (n1) The executable defines `rust_eh_personality` exactly once. The musl link trace checks
-#        which archives contributed members. The set of text symbols with binding prefixes
-#        must match the selected package's expected entry points exactly, each defined once.
+#        which archives contributed members. All defined symbols with binding prefixes
+#        must match the selected package's expected entry points exactly, each defined once
+#        as text. Dynamic exports with these prefixes may only name those entry points.
 #   (n2) no symbol of libsecp256k1, libcurl, OpenSSL or a former libcurl dependency is defined or
 #        imported in the symbol table or (dynamic mode) the dynamic one: libsecp256k1 (secp256k1_, and the
 #        rustsecp256k1_ prefix of its copy in the Rust secp256k1-sys crate), libcurl (curl_,
@@ -49,7 +50,7 @@ fi
 [[ $# == 1 ]] || usage_error "$usage"
 exe=$1
 [[ -f $exe ]] || usage_error "missing file: $exe"
-for tool in file readelf ldd nm grep awk sort; do
+for tool in file readelf ldd nm grep awk sort comm; do
     command -v "$tool" >/dev/null || usage_error "required tool missing: $tool"
 done
 readelf -h "$exe" >/dev/null 2>&1 || usage_error "not an ELF file: $exe"
@@ -67,11 +68,16 @@ case $package in
     http-rust) entries=("${http_entries[@]}") ;;
 esac
 binding_prefix='^(lck_rs_secp_|lck_secp_|lck_rs_http_|lck_http_|lck_rs_private_file_|lck_write_private_file)'
+binding_names() { awk -v re="$binding_prefix" '$NF ~ re {print $NF}' | sort; }
 expected=$(printf '%s\n' "${entries[@]}" | sort)
-actual=$(awk -v re="$binding_prefix" '$(NF-1) ~ /^[Tt]$/ && $NF ~ re {print $NF}' <<<"$symbols" | sort)
+actual=$(binding_names <<<"$symbols")
+text_entries=$(awk 'NF >= 2 && $(NF-1) ~ /^[Tt]$/' <<<"$symbols" | binding_names)
 if [[ $actual != "$expected" ]]; then
     fail "(n1) binding definitions differ from the expected list for $package"
     printf 'expected:\n%s\nactual:\n%s\n' "$expected" "$actual" >&2
+elif [[ $text_entries != "$expected" ]]; then
+    fail "(n1) expected one executable definition of each binding entry point for $package"
+    printf 'expected:\n%s\nexecutable definitions:\n%s\n' "$expected" "$text_entries" >&2
 else
     printf 'binding definitions:\n%s\n' "$actual"
 fi
@@ -86,6 +92,11 @@ imports=$(nm -u -- "$exe" 2>&1) || usage_error "nm -u failed for $exe: $imports"
 forbidden_imports=$(denied_names <<<"$imports")
 if [[ $static == 0 ]]; then
     dynamic=$(nm -D --defined-only -- "$exe" 2>&1) || usage_error "nm -D failed for $exe: $dynamic"
+    unexpected_exports=$(comm -23 <(binding_names <<<"$dynamic") <(printf '%s\n' "$expected"))
+    if [[ -n $unexpected_exports ]]; then
+        fail "(n1) unexpected dynamic binding definitions for $package:"
+        printf '%s\n' "$unexpected_exports" >&2
+    fi
     forbidden+=$'\n'$(denied_names <<<"$dynamic")
     dynamic_imports=$(nm -D -u -- "$exe" 2>&1) || usage_error "nm -D -u failed for $exe: $dynamic_imports"
     forbidden_imports+=$'\n'$(denied_names <<<"$dynamic_imports")
