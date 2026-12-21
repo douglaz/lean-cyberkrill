@@ -147,12 +147,12 @@ def diff_keys(lv, rv):
 
 
 # version ----------------------------------------------------------------------------------
-version_doc = ("Files and flags: version prints the port's own version, 1.0.0-rc1; the Reference at "
+version_doc = ("Files and flags: version prints the port's own version, 1.0.0; the Reference at "
                "this commit prints 0.2.0")
 row("version", "-", *both(["version"]),
     lambda lc, lv, rc, rv: version_doc if (
         lc == 0 and rc == 0 and diff_keys(lv, rv) == {"version"}
-        and "version" in lv[1] and lv[1]["version"] == "1.0.0-rc1"
+        and "version" in lv[1] and lv[1]["version"] == "1.0.0"
         and "version" in rv[1] and rv[1]["version"] == "0.2.0"
     ) else None,
     must_differ=True)

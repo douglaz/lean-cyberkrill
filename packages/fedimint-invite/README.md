@@ -55,5 +55,5 @@ ID, in any order, while a renamed guardian gives another ID and a repeated peer 
 
 ## Stability
 
-`ProofPin` is the stability contract: once released, a pinned statement does not change without a
-version bump. Everything else may change between versions. Current pre-release version: `1.0.0-rc1`.
+`ProofPin` is the stability contract: a pinned statement does not change without a
+version bump. Everything else may change between versions. Current version: `1.0.0`.

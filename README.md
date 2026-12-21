@@ -48,7 +48,7 @@ too, as the app's does, so every executable links exactly one of them.
 Each library package has a README with its entry points, what its `ProofPin` module states, what it
 assumes, and the native libraries and environment variables of the two bindings. For all six library
 packages, changes to released `ProofPin` statements require a version bump. The app keeps its own
-internal `ProofPin`. All seven packages share the `1.0.0-rc1` pre-release version.
+internal `ProofPin`. All seven packages share the `1.0.0` version.
 
 The four pure libraries need no native library and no environment variable.
 [`examples/consumer`](examples/consumer) is a Lake project outside `packages/` that requires them by
@@ -700,7 +700,7 @@ reason is one of these.
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
   that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason.
-- `version` prints the port's own version, `1.0.0-rc1`. The Reference at its pinned commit prints `0.2.0`.
+- `version` prints the port's own version, `1.0.0`. The Reference at its pinned commit prints `0.2.0`.
 
 **Services**
 - Before listing a descriptor's coins, both ask Bitcoin Core to import the descriptor and carry on if
@@ -737,7 +737,7 @@ reason is one of these.
   keeps it on both branches, where it no longer matches, so Core refuses the scan.
 - Prices and figures are exact decimals; a quotient that repeats is printed to 24 places. The
   Reference computes in binary64.
-- A price lookup sends `User-Agent: cyberkrill/1.0.0-rc1`. CoinGecko answers a request without one
+- A price lookup sends `User-Agent: cyberkrill/1.0.0`. CoinGecko answers a request without one
   with status 403, which is read as a day without a price.
   It sends no `Referer` on a redirect.
 - `--currency` is one to sixteen ASCII letters or digits (`invalidCurrency` otherwise), since it
@@ -799,12 +799,12 @@ or provenance file beside them.
 
 ### Third-party notices and Phase 10b obligations
 
-`v1.0.0-rc1` keeps the monorepo layout through 1.1 and uses the LGPL-3.0 §4(d)(0)
+`v1.0.0` keeps the monorepo layout through 1.1 and uses the LGPL-3.0 §4(d)(0)
 source-to-relink route for GNU GMP 6.3.0, which the Lean 4.35.0 runtime links statically.
 Build the release assets with `nix build .#release-bundle`.
 
-- `cyberkrill-v1.0.0-rc1-x86_64-linux-static` is the standalone static binary.
-- `cyberkrill-v1.0.0-rc1-x86_64-linux-static.tar.gz` includes the same binary, `LICENSE-MIT`,
+- `cyberkrill-v1.0.0-x86_64-linux-static` is the standalone static binary.
+- `cyberkrill-v1.0.0-x86_64-linux-static.tar.gz` includes the same binary, `LICENSE-MIT`,
   `LICENSE-APACHE`, [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), the accompanying
   third-party licence texts, and [`RELEASE-NOTICES.txt`](docs/RELEASE-NOTICES.txt). The GMP
   licence files `COPYINGv3` and `COPYING.LESSERv3` are included as `licenses/GPL-3.0.txt`
@@ -814,7 +814,7 @@ Build the release assets with `nix build .#release-bundle`.
 - `SHA256SUMS` covers the standalone binary and both archives. Run `sha256sum -c SHA256SUMS`
   from the bundle directory to verify them.
 
-Distribute the assets together with access to the application source at the `v1.0.0-rc1`
+Distribute the assets together with access to the application source at the `v1.0.0`
 tag. The tag supplies the source, build instructions and `flake.lock`. The release notice
 shows how to override the static GMP source in `flake.nix` and run
 `nix build .#cyberkrill-static` to relink with a modified library.
@@ -850,7 +850,7 @@ beside the binary.
 - `--` passes everything after it to the binary. The wrapper also stops parsing its own flags at the first subcommand or other argument.
 
 Set `CYBERKRILL_INSTALL_DIR` to choose the install directory, `CYBERKRILL_RELEASE_TAG` to
-pin a release such as `v1.0.0-rc1`, or `CYBERKRILL_NO_UPDATE=1` to skip periodic checks.
+pin a release such as `v1.0.0`, or `CYBERKRILL_NO_UPDATE=1` to skip periodic checks.
 `CYBERKRILL_REPO` selects the GitHub release repository. Changing the repository or pinned tag
 requires a matching install. If the update fails, the wrapper can only run a binary already installed
 from the requested repository and, when pinned, the requested tag. The installer reserves

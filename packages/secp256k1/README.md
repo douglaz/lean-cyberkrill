@@ -92,5 +92,5 @@ verification and DER vectors. The signing path relies on k256 and its Rust depen
 
 ## Stability
 
-Once released, changes to the pinned statements and to the public function names or argument
-conventions come with a version bump. Current pre-release version: `1.0.0-rc1`.
+Changes to the pinned statements and to the public function names or argument
+conventions come with a version bump. Current version: `1.0.0`.
