@@ -2,7 +2,7 @@
 # Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 # Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 #
-# What native code an executable carries. The curve operations, HTTP and TLS are Rust (rust/: k256;
+# What native code an executable carries. ECDSA signing, HTTP and TLS are Rust (rust/: k256;
 # ureq, rustls, ring), linked as one Rust static library; no C secp256k1, HTTP or TLS library may
 # be linked, statically or dynamically.
 #
@@ -16,7 +16,7 @@
 #   (n1) The executable defines `rust_eh_personality` exactly once. The musl link trace checks
 #        which archives contributed members. Each Rust entry point and Lean shim function is
 #        defined exactly once: those of
-#        secp256k1 (lck_rs_secp_*, lck_secp_*) and of http-rust (lck_rs_http_*,
+#        secp256k1 (lck_rs_secp_sign, lck_secp_sign) and of http-rust (lck_rs_http_*,
 #        lck_rs_private_file_write, lck_http_*, lck_write_private_file). With --package, the
 #        other package's are defined nowhere;
 #   (n2) no symbol of libsecp256k1, libcurl, OpenSSL or a former libcurl dependency is defined or
@@ -61,10 +61,7 @@ fail() { printf '%s\n' "$*" >&2; failed=1; }
 printf 'native dependency audit (%s, %s): %s\n' "$([[ $static == 1 ]] && echo static || echo dynamic)" "$package" "$exe"
 
 symbols=$(nm --defined-only -- "$exe" 2>&1) || usage_error "nm failed for $exe: $symbols"
-secp_entries=(lck_rs_secp_context_round_trip lck_rs_secp_pubkey_parse lck_rs_secp_xonly_pubkey_parse
-    lck_rs_secp_der_signature_parse lck_rs_secp_compress_pubkey lck_rs_secp_verify lck_rs_secp_recover
-    lck_rs_secp_sign lck_secp_context_round_trip lck_secp_pubkey_parse lck_secp_xonly_pubkey_parse
-    lck_secp_der_signature_parse lck_secp_compress_pubkey lck_secp_verify lck_secp_recover lck_secp_sign)
+secp_entries=(lck_rs_secp_sign lck_secp_sign)
 http_entries=(lck_rs_http_perform lck_rs_http_response_free lck_rs_http_version
     lck_rs_private_file_write lck_http_request lck_http_version lck_write_private_file)
 case $package in

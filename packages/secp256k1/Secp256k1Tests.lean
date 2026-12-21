@@ -323,6 +323,68 @@ private def wycheproofTests : IO Unit := do
   check "compression group total" (compressionCount == 1944)
   IO.println "compression keys: 108/108; compression checks: 1944/1944 (18 per key)"
 
+private def curveBoundaries : IO Unit := do
+  let zero := scalarBytes 0
+  let one := scalarBytes 1
+  let gx := scalarBytes Secp256k1.generator.x
+  let g := (ByteArray.empty.push 2) ++ gx
+  let twice ← hex "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+  let projectiveG := Secp256k1.Jacobian.ofAffine Secp256k1.generator
+  let negativeG := Secp256k1.Jacobian.ofAffine
+    { Secp256k1.generator with y := Secp256k1.p - Secp256k1.generator.y }
+  check "Jacobian equal points double"
+    (((projectiveG.add projectiveG).toAffine.map Secp256k1.encodeCompressed) == some twice)
+  check "Jacobian opposite points cancel" ((projectiveG.add negativeG).toAffine.isNone)
+  check "Jacobian zero z is infinity"
+    ((Secp256k1.Jacobian.toAffine ⟨projectiveG.x, projectiveG.y, 0⟩).isNone)
+  check "recovery identity R = G, s = z = 1" ((Secp256k1.recover one (gx ++ one) 0).isNone)
+  let largeHash := scalarBytes (2^256 - 1)
+  let reducedHash := scalarBytes ((2^256 - 1) % order)
+  let smallSig := scalarBytes 2 ++ one
+  let reducedX : Array (UInt8 × String) := #[
+    (2, "0228d77dd4457b69068542a86df487765b4cb61cd610490695d577f1c7b905209b"),
+    (3, "03543acb47f7a9ce7fe46d647079489c90ef9a96915b0938c936a193556c19ad7c")]
+  for (id, expected) in reducedX do
+    let key ← hex expected
+    check s!"recovery x = n + 2 and unreduced hash, id {id}"
+      (Secp256k1.recover largeHash smallSig id == some key)
+    check s!"recovery x = n + 2 and reduced hash, id {id}"
+      (Secp256k1.recover reducedHash smallSig id == some key)
+    check s!"recovery x exceeds 256 bits, id {id}"
+      ((Secp256k1.recover zero (scalarBytes (2^256 - order + 1) ++ one) id).isNone)
+  let low := gx ++ scalarBytes (order / 2)
+  let high := gx ++ scalarBytes (order / 2 + 1)
+  let some key := Secp256k1.recover zero low 0
+    | throw <| IO.userError "recovery at low-S boundary failed"
+  check "verify accepts s = floor(n / 2)" (Secp256k1.verify zero low key)
+  check "verify refuses s = floor(n / 2) + 1" (!Secp256k1.verify zero high key)
+  check "recover preserves high-S at the boundary" (Secp256k1.recover zero high 1 == some key)
+  check "verify generator witness" (Secp256k1.verify zero (gx ++ gx) g)
+  let p := Secp256k1.p
+  -- At p - 1 the field check passes, but x^3 + 7 = 6 has no square root.
+  check "x = p - 1 has no square root" (!Secp256k1.isValidXOnlyPubkey (scalarBytes (p - 1)))
+  check "x = p is outside the field" (!Secp256k1.isValidXOnlyPubkey (scalarBytes p))
+  check "x = p + 1 cannot be reduced to 1"
+    (Secp256k1.isValidXOnlyPubkey one && !Secp256k1.isValidXOnlyPubkey (scalarBytes (p + 1)))
+  check "recover refuses x = p - 1, off curve"
+    ((Secp256k1.recover zero (scalarBytes (p - 1 - order) ++ one) 2).isNone)
+  check "recover refuses x = p, out of range"
+    ((Secp256k1.recover zero (scalarBytes (p - order) ++ one) 2).isNone)
+
+private def derBoundaries : IO Unit := do
+  let body := ⟨#[0x02, 0x81, 0x80] ++ Array.replicate 128 (1 : UInt8) ++ #[0x02, 0x01, 0x00]⟩
+  let long := (⟨#[0x30, 0x81, 134]⟩ : ByteArray) ++ body
+  check "DER minimal long-form lengths" (Secp256k1.isValidDerSignature long)
+  check "DER trailing byte" (!Secp256k1.isValidDerSignature (long.push 0))
+  for forbidden in [0x80, 0xFF] do
+    check s!"DER forbidden sequence length byte {forbidden}"
+      (!Secp256k1.isValidDerSignature (long.set! 1 forbidden))
+    check s!"DER forbidden integer length byte {forbidden}"
+      (!Secp256k1.isValidDerSignature (long.set! 4 forbidden))
+  for padding in [0x00, 0xFF] do
+    let excess : ByteArray := ⟨#[0x30, 0x07, 0x02, 0x02, padding, padding, 0x02, 0x01, 0x01]⟩
+    check s!"DER excess padding {padding}" (!Secp256k1.isValidDerSignature excess)
+
 def main (args : List String) : IO Unit := do
   let vectors ← fromExcept <| (← fromExcept <| Json.parse (← IO.FS.readFile "bolt11.json")).getArr?
   check "BOLT count" (vectors.size == 16)
@@ -349,4 +411,6 @@ def main (args : List String) : IO Unit := do
   wycheproofTests
   xonlyTests
   derTests
+  curveBoundaries
+  derBoundaries
   IO.println "negative tests: PASS"
