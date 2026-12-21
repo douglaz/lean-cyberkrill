@@ -14,7 +14,10 @@ example : p = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
 example : n = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141 := rfl
 
 example : @readBE = fun bytes start count =>
-    bytes.foldl (fun value byte => value * 256 + byte.toNat) 0 start (start + count) := rfl
+    bytes.data.foldl (fun value byte => value * 256 + byte.toNat) 0 start (start + count) := rfl
+
+example : @bigEndian = fun bytes =>
+    bytes.data.foldl (fun value byte => value * 256 + byte.toNat) 0 := rfl
 
 example : @Der.byte = fun input offset => (input[offset]?.getD 0).toNat := rfl
 
@@ -59,8 +62,9 @@ example : @Affine.onCurve = fun q =>
 
 example : @rootCandidate = fun x => powMod256 (curveRhs x) ((p + 1) / 4) p := rfl
 
-example : @parityRoot = fun x parity =>
-    if rootCandidate x % 2 = parity then rootCandidate x else p - rootCandidate x := rfl
+example : type_of% @parityRoot_spec = (∀ x parity : Nat,
+    if rootCandidate x % 2 = parity then parityRoot x parity = rootCandidate x
+    else parityRoot x parity + rootCandidate x = p) := rfl
 
 example : @scalarR = fun signature => readBE signature 0 32 := rfl
 example : @scalarS = fun signature => readBE signature 32 32 := rfl
@@ -78,11 +82,91 @@ example : @verifyPoint = fun hash signature q si =>
     (Jacobian.jointMul (digestScalar hash * si % n) (scalarR signature * si % n) q).toAffine := rfl
 
 example : @recoverPoint = fun hash signature rPoint ri =>
-    (Jacobian.jointMul ((n - digestScalar hash) * ri % n)
+    (Jacobian.jointMul (negDigestScalar hash * ri % n)
       (scalarS signature * ri % n) rPoint).toAffine := rfl
 
-example : @encodeCompressed = fun q =>
-    (ByteArray.empty.push (2 + (q.y % 2).toUInt8)) ++ bytes32 q.x := rfl
+example : type_of% @inverseCandidate_spec = (∀ (value modulus exponent : Nat),
+    exponent + 2 = modulus →
+    inverseCandidate value modulus = powMod256 value exponent modulus) := rfl
+
+example : type_of% @negDigestScalar_spec = (∀ hash : ByteArray,
+    negDigestScalar hash < n ∧ (negDigestScalar hash + digestScalar hash) % n = 0) := rfl
+
+example : @CompressedEncoding = fun out x y =>
+    out.size = 33 ∧ out[0]! = (if y % 2 = 0 then 2 else 3) ∧
+    bigEndian (out.extract 1 33) = x := rfl
+
+example : type_of% @bytes32_spec = (∀ value : Nat, value < 2 ^ 256 →
+    (bytes32 value).size = 32 ∧ bigEndian (bytes32 value) = value) := rfl
+
+example : type_of% @encodeCompressed_spec = (∀ (q : Affine), q.x < 2 ^ 256 →
+    CompressedEncoding (encodeCompressed q) q.x q.y) := rfl
+
+example : type_of% @CompressedEncoding.unique = (∀ (a b : ByteArray) (x y : Nat),
+    CompressedEncoding a x y → CompressedEncoding b x y → a = b) := rfl
+
+example : @generator =
+    (⟨0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
+      0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8⟩ : Affine) := rfl
+
+example : @Jacobian.DoubleSpec = fun q out =>
+    if q.z = 0 ∨ q.y = 0 then out = ⟨0, 1, 0⟩ else
+      let s := 4 * q.x * q.y * q.y
+      let m := 3 * q.x * q.x
+      out.x < p ∧ out.y < p ∧ out.z = 2 * q.y * q.z % p ∧
+      (out.x + 2 * s) % p = m * m % p ∧
+      (out.y + m * out.x + 8 * (q.y * q.y) ^ 2) % p = m * s % p := rfl
+
+example : @Jacobian.AddSpec = fun a b out =>
+    if a.z = 0 then out = b else if b.z = 0 then out = a else
+      let u := a.x * b.z ^ 2
+      let v := b.x * a.z ^ 2
+      let s := a.y * b.z ^ 3
+      let t := b.y * a.z ^ 3
+      if u % p = v % p then
+        if s % p = t % p then Jacobian.DoubleSpec a out else out = ⟨0, 1, 0⟩
+      else
+        ∃ h r, h < p ∧ r < p ∧ (h + u) % p = v % p ∧ (r + s) % p = t % p ∧
+          out.x < p ∧ out.y < p ∧ out.z = h * a.z * b.z % p ∧
+          (out.x + h ^ 3 + 2 * u * h ^ 2) % p = r ^ 2 % p ∧
+          (out.y + r * out.x + s * h ^ 3) % p = r * (u * h ^ 2) % p := rfl
+
+example : @Jacobian.ScanStep = fun g q both u v i doubled next =>
+    match u.testBit i, v.testBit i with
+    | false, false => next = doubled
+    | true, false => Jacobian.AddSpec doubled g next
+    | false, true => Jacobian.AddSpec doubled q next
+    | true, true => Jacobian.AddSpec doubled both next := rfl
+
+example : type_of% @Jacobian.scanSpec_zero = (∀ (g q both acc out : Jacobian) (u v : Nat),
+    Jacobian.ScanSpec g q both u v 0 acc out ↔ out = acc) := rfl
+
+example : type_of% @Jacobian.scanSpec_succ = (∀ (g q both acc out : Jacobian) (u v i : Nat),
+    Jacobian.ScanSpec g q both u v (i + 1) acc out ↔
+      ∃ doubled next, Jacobian.DoubleSpec acc doubled ∧
+        Jacobian.ScanStep g q both u v i doubled next ∧
+        Jacobian.ScanSpec g q both u v i next out) := rfl
+
+example : @Jacobian.JointSpec = fun u v q out =>
+    let g : Jacobian := ⟨generator.x, generator.y, 1⟩
+    let qp : Jacobian := ⟨q.x, q.y, 1⟩
+    ∃ both, Jacobian.AddSpec g qp both ∧
+      Jacobian.ScanSpec g qp both u v 256 ⟨0, 1, 0⟩ out := rfl
+
+example : @Jacobian.AffineSpec = fun q point =>
+    q.z ≠ 0 ∧ point.onCurve ∧
+    ∃ zi, q.z * zi % p = 1 ∧
+      point.x = q.x * (zi * zi % p) % p ∧
+      point.y = q.y * ((zi * zi % p) * zi % p) % p := rfl
+
+example : type_of% @Jacobian.double_spec = (∀ q : Jacobian,
+    Jacobian.DoubleSpec q (q.double)) := rfl
+
+example : type_of% @Jacobian.add_spec = (∀ a b : Jacobian,
+    Jacobian.AddSpec a b (a.add b)) := rfl
+
+example : type_of% @Jacobian.jointMul_spec = (∀ (u v : Nat) (q : Affine),
+    Jacobian.JointSpec u v q (Jacobian.jointMul u v q)) := rfl
 
 example : type_of% @isValidDerSignature_iff = (∀ (sig : ByteArray),
     isValidDerSignature sig = true ↔ Der.Signature sig) := rfl
@@ -141,12 +225,18 @@ example : type_of% @compress_valid_identity = (∀ (key : ByteArray) (_size : ke
 example : type_of% @compress_sound = (∀ (key out : ByteArray) (_h : compressPubkey key = some out),
     out.size = 33 ∧ isValidPubkey out = true ∧ compressPubkey out = some out) := rfl
 
+example : type_of% @compress_uncompressed_iff = (∀ (key out : ByteArray),
+    key.size = 65 → key[0]! = 4 →
+    (compressPubkey key = some out ↔
+      (⟨sec1X key, sec1Y key⟩ : Affine).onCurve ∧
+      CompressedEncoding out (sec1X key) (sec1Y key) ∧ isValidPubkey out = true)) := rfl
+
 example : type_of% @compress_refuses_hybrid_parity = (∀ (key : ByteArray)
     (_tag : sec1Tag key = 6 ∨ sec1Tag key = 7) (_wrong : sec1Tag key % 2 ≠ sec1Y key % 2),
     compressPubkey key = none) := rfl
 
 example : type_of% @Jacobian.toAffine_sound = (∀ (q : Jacobian) (point : Affine) (_h : q.toAffine = some point),
-    q.z ≠ 0 ∧ q.z * inverseCandidate q.z p % p = 1 ∧ point.onCurve) := rfl
+    Jacobian.AffineSpec q point) := rfl
 
 example : type_of% @verify_iff = (∀ (hash signature key : ByteArray),
     verify hash signature key = true ↔
@@ -163,9 +253,9 @@ example : type_of% @verify_refuses = (∀ (hash signature key : ByteArray)
 
 example : type_of% @verify_sound = (∀ (hash signature key : ByteArray) (_h : verify hash signature key = true),
     compactInputs hash signature ∧ scalarS signature ≤ n / 2 ∧
-    ∃ si q point, scalarS signature * si % n = 1 ∧ parseStrict key = some q ∧
-      (Jacobian.jointMul (digestScalar hash * si % n) (scalarR signature * si % n) q).toAffine =
-        some point ∧ point.onCurve ∧ point.x % n = scalarR signature) := rfl
+    ∃ si q projective point, scalarS signature * si % n = 1 ∧ parseStrict key = some q ∧
+      Jacobian.JointSpec (digestScalar hash * si % n) (scalarR signature * si % n) q projective ∧
+      Jacobian.AffineSpec projective point ∧ point.x % n = scalarR signature) := rfl
 
 example : type_of% @recover_iff = (∀ (hash signature : ByteArray) (recid : UInt8) (out : ByteArray),
     recover hash signature recid = some out ↔
@@ -177,10 +267,12 @@ example : type_of% @recover_iff = (∀ (hash signature : ByteArray) (recid : UIn
 
 example : type_of% @recover_sound = (∀ (hash signature : ByteArray) (recid : UInt8) (out : ByteArray)
     (_h : recover hash signature recid = some out),
-    compactInputs hash signature ∧ recid.toNat ≤ 3 ∧ out.size = 33 ∧ isValidPubkey out = true ∧
-    ∃ ri rPoint q, rPoint.x = recoveryX signature recid ∧ rPoint.onCurve ∧
+    compactInputs hash signature ∧ recid.toNat ≤ 3 ∧ isValidPubkey out = true ∧
+    ∃ ri rPoint negZ projective q, rPoint.x = recoveryX signature recid ∧ rPoint.onCurve ∧
       rPoint.y % 2 = recid.toNat % 2 ∧ scalarR signature * ri % n = 1 ∧
-      recoverPoint hash signature rPoint ri = some q ∧ q.onCurve ∧ out = encodeCompressed q) := rfl
+      negZ < n ∧ (negZ + digestScalar hash) % n = 0 ∧
+      Jacobian.JointSpec (negZ * ri % n) (scalarS signature * ri % n) rPoint projective ∧
+      Jacobian.AffineSpec projective q ∧ CompressedEncoding out q.x q.y) := rfl
 
 example : type_of% @recover_refuses = (∀ (hash signature : ByteArray) (recid : UInt8)
     (_invalid : ¬compactInputs hash signature ∨ 3 < recid.toNat ∨ p ≤ recoveryX signature recid),

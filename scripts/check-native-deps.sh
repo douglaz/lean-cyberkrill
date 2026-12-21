@@ -14,11 +14,8 @@
 #
 # Both modes check that:
 #   (n1) The executable defines `rust_eh_personality` exactly once. The musl link trace checks
-#        which archives contributed members. Each Rust entry point and Lean shim function is
-#        defined exactly once: those of
-#        secp256k1 (lck_rs_secp_sign, lck_secp_sign) and of http-rust (lck_rs_http_*,
-#        lck_rs_private_file_write, lck_http_*, lck_write_private_file). With --package, the
-#        other package's are defined nowhere;
+#        which archives contributed members. The set of text symbols with binding prefixes
+#        must match the selected package's expected entry points exactly, each defined once.
 #   (n2) no symbol of libsecp256k1, libcurl, OpenSSL or a former libcurl dependency is defined or
 #        imported in the symbol table or (dynamic mode) the dynamic one: libsecp256k1 (secp256k1_, and the
 #        rustsecp256k1_ prefix of its copy in the Rust secp256k1-sys crate), libcurl (curl_,
@@ -65,21 +62,22 @@ secp_entries=(lck_rs_secp_sign lck_secp_sign)
 http_entries=(lck_rs_http_perform lck_rs_http_response_free lck_rs_http_version
     lck_rs_private_file_write lck_http_request lck_http_version lck_write_private_file)
 case $package in
-    app) once=(rust_eh_personality "${secp_entries[@]}" "${http_entries[@]}"); none=() ;;
-    secp256k1) once=(rust_eh_personality "${secp_entries[@]}"); none=("${http_entries[@]}") ;;
-    http-rust) once=(rust_eh_personality "${http_entries[@]}"); none=("${secp_entries[@]}") ;;
+    app) entries=("${secp_entries[@]}" "${http_entries[@]}") ;;
+    secp256k1) entries=("${secp_entries[@]}") ;;
+    http-rust) entries=("${http_entries[@]}") ;;
 esac
-definitions() { awk -v name="$1" '$NF == name && $(NF-1) ~ /^[Tt]$/ {n++} END {print n+0}' <<<"$symbols"; }
-for entry in "${once[@]}"; do
-    found=$(definitions "$entry")
-    printf 'definitions of %s: %s\n' "$entry" "$found"
-    [[ $found == 1 ]] || fail "(n1) expected exactly one executable definition of $entry, found $found"
-done
-for entry in "${none[@]}"; do
-    found=$(definitions "$entry")
-    printf 'definitions of %s: %s\n' "$entry" "$found"
-    [[ $found == 0 ]] || fail "(n1) $entry belongs to the other package but is defined $found times"
-done
+binding_prefix='^(lck_rs_secp_|lck_secp_|lck_rs_http_|lck_http_|lck_rs_private_file_|lck_write_private_file)'
+expected=$(printf '%s\n' "${entries[@]}" | sort)
+actual=$(awk -v re="$binding_prefix" '$(NF-1) ~ /^[Tt]$/ && $NF ~ re {print $NF}' <<<"$symbols" | sort)
+if [[ $actual != "$expected" ]]; then
+    fail "(n1) binding definitions differ from the expected list for $package"
+    printf 'expected:\n%s\nactual:\n%s\n' "$expected" "$actual" >&2
+else
+    printf 'binding definitions:\n%s\n' "$actual"
+fi
+personality=$(awk '$(NF-1) ~ /^[Tt]$/ && $NF == "rust_eh_personality" {n++} END {print n+0}' <<<"$symbols")
+printf 'definitions of rust_eh_personality: %s\n' "$personality"
+[[ $personality == 1 ]] || fail "(n1) expected exactly one executable definition of rust_eh_personality"
 
 denied_symbols='^(secp256k1_|rustsecp256k1_|curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|BIO_|X509_|idn2_|unistring_|u8_normalize|u16_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|Brotli|zlibVersion|(inflate|deflate|crc32)($|@)|inflateInit|deflateInit)'
 denied_names() { awk -v re="$denied_symbols" '$NF ~ re {print}'; }

@@ -9,8 +9,14 @@ namespace Secp256k1
 
 attribute [local irreducible] parityRoot inverseCandidate
 
+def Jacobian.AffineSpec (q : Jacobian) (point : Affine) : Prop :=
+  q.z ≠ 0 ∧ point.onCurve ∧
+  ∃ zi, q.z * zi % p = 1 ∧
+    point.x = q.x * (zi * zi % p) % p ∧
+    point.y = q.y * ((zi * zi % p) * zi % p) % p
+
 theorem Jacobian.toAffine_sound (q : Jacobian) (point : Affine) (h : q.toAffine = some point) :
-    q.z ≠ 0 ∧ q.z * inverseCandidate q.z p % p = 1 ∧ point.onCurve := by
+    Jacobian.AffineSpec q point := by
   unfold Jacobian.toAffine at h
   split at h
   · contradiction
@@ -19,7 +25,7 @@ theorem Jacobian.toAffine_sound (q : Jacobian) (point : Affine) (h : q.toAffine 
     split at h
     · rename_i checked
       cases Option.some.inj h
-      exact ⟨nonzero, checked⟩
+      exact ⟨nonzero, checked.2, _, checked.1, rfl, rfl⟩
     · contradiction
 
 theorem verify_iff (hash signature key : ByteArray) :
@@ -56,12 +62,12 @@ theorem verify_refuses (hash signature key : ByteArray)
 
 theorem verify_sound (hash signature key : ByteArray) (h : verify hash signature key = true) :
     compactInputs hash signature ∧ scalarS signature ≤ n / 2 ∧
-    ∃ si q point, scalarS signature * si % n = 1 ∧ parseStrict key = some q ∧
-      (Jacobian.jointMul (digestScalar hash * si % n) (scalarR signature * si % n) q).toAffine =
-        some point ∧ point.onCurve ∧ point.x % n = scalarR signature := by
+    ∃ si q projective point, scalarS signature * si % n = 1 ∧ parseStrict key = some q ∧
+      Jacobian.JointSpec (digestScalar hash * si % n) (scalarR signature * si % n) q projective ∧
+      Jacobian.AffineSpec projective point ∧ point.x % n = scalarR signature := by
   obtain ⟨inputs, low, inverse, q, point, parsed, computed, x⟩ := (verify_iff hash signature key).mp h
-  exact ⟨inputs, low, _, q, point, inverse, parsed, computed,
-    (Jacobian.toAffine_sound _ _ computed).2.2, x⟩
+  exact ⟨inputs, low, _, q, _, point, inverse, parsed, Jacobian.jointMul_spec ..,
+    Jacobian.toAffine_sound _ _ computed, x⟩
 
 theorem recover_iff (hash signature : ByteArray) (recid : UInt8) (out : ByteArray) :
     recover hash signature recid = some out ↔
@@ -91,16 +97,21 @@ theorem recover_iff (hash signature : ByteArray) (recid : UInt8) (out : ByteArra
 
 theorem recover_sound (hash signature : ByteArray) (recid : UInt8) (out : ByteArray)
     (h : recover hash signature recid = some out) :
-    compactInputs hash signature ∧ recid.toNat ≤ 3 ∧ out.size = 33 ∧ isValidPubkey out = true ∧
-    ∃ ri rPoint q, rPoint.x = recoveryX signature recid ∧ rPoint.onCurve ∧
+    compactInputs hash signature ∧ recid.toNat ≤ 3 ∧ isValidPubkey out = true ∧
+    ∃ ri rPoint negZ projective q, rPoint.x = recoveryX signature recid ∧ rPoint.onCurve ∧
       rPoint.y % 2 = recid.toNat % 2 ∧ scalarR signature * ri % n = 1 ∧
-      recoverPoint hash signature rPoint ri = some q ∧ q.onCurve ∧ out = encodeCompressed q := by
+      negZ < n ∧ (negZ + digestScalar hash) % n = 0 ∧
+      Jacobian.JointSpec (negZ * ri % n) (scalarS signature * ri % n) rPoint projective ∧
+      Jacobian.AffineSpec projective q ∧ CompressedEncoding out q.x q.y := by
   obtain ⟨inputs, id, inverse, rPoint, q, lifted, computed, checked⟩ :=
     (recover_iff hash signature recid out).mp h
   obtain ⟨rfl, onCurve, parity⟩ := (liftX_iff _ _ _).mp lifted
-  obtain ⟨size, valid, rfl⟩ := (checkedCompressed_iff _ _).mp checked
-  exact ⟨inputs, id, size, valid, _, _, q, rfl, onCurve, parity, inverse, computed,
-    (Jacobian.toAffine_sound _ _ computed).2.2, rfl⟩
+  obtain ⟨_, valid, rfl⟩ := (checkedCompressed_iff _ _).mp checked
+  obtain ⟨negBound, negSum⟩ := negDigestScalar_spec hash
+  have affine := Jacobian.toAffine_sound _ _ computed
+  have fits : q.x < 2 ^ 256 := Nat.lt_trans affine.2.1.1 (by decide)
+  exact ⟨inputs, id, valid, _, _, _, _, q, rfl, onCurve, parity, inverse, negBound, negSum,
+    Jacobian.jointMul_spec .., affine, encodeCompressed_spec q fits⟩
 
 theorem recover_refuses (hash signature : ByteArray) (recid : UInt8)
     (invalid : ¬compactInputs hash signature ∨ 3 < recid.toNat ∨ p ≤ recoveryX signature recid) :
@@ -108,7 +119,7 @@ theorem recover_refuses (hash signature : ByteArray) (recid : UInt8)
   cases h : recover hash signature recid with
   | none => rfl
   | some out =>
-    obtain ⟨inputs, id, _, _, _, rPoint, _, x, bounds, _, _, _, _, _⟩ :=
+    obtain ⟨inputs, id, _, _, rPoint, _, _, _, x, bounds, _⟩ :=
       recover_sound hash signature recid out h
     rcases invalid with bad | idTooHigh | xTooHigh
     · exact (bad inputs).elim

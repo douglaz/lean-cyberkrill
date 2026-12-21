@@ -99,8 +99,17 @@ def verify (hash signature key : @& ByteArray) : Bool :=
 def recoveryX (signature : @& ByteArray) (recid : UInt8) : Nat :=
   scalarR signature + if recid.toNat / 2 = 1 then n else 0
 
+def negDigestScalar (hash : @& ByteArray) : Nat := (n - digestScalar hash) % n
+
+theorem negDigestScalar_spec (hash : ByteArray) :
+    negDigestScalar hash < n ∧ (negDigestScalar hash + digestScalar hash) % n = 0 := by
+  have positive : 0 < n := by decide
+  have bound : digestScalar hash < n := Nat.mod_lt _ positive
+  have sum : n - digestScalar hash + digestScalar hash = n := by omega
+  exact ⟨Nat.mod_lt _ positive, by rw [negDigestScalar, Nat.mod_add_mod, sum, Nat.mod_self]⟩
+
 def recoverPoint (hash signature : @& ByteArray) (rPoint : Affine) (ri : Nat) : Option Affine :=
-  (Jacobian.jointMul ((n - digestScalar hash) * ri % n)
+  (Jacobian.jointMul (negDigestScalar hash * ri % n)
     (scalarS signature * ri % n) rPoint).toAffine
 
 def encodeCompressed (q : Affine) : ByteArray :=

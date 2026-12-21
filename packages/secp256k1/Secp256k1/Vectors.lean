@@ -3,8 +3,8 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 
-import Secp256k1.Der
-import Secp256k1.Operations
+import Secp256k1.DerProofs
+import Secp256k1.KeyProofs
 
 namespace Secp256k1
 
@@ -21,6 +21,14 @@ private def partialSignature : ByteArray := ⟨#[
 
 example : isValidDerSignature (partialSignature.extract 0 69) = true := by decide +kernel
 example : isValidDerSignature partialSignature = false := by decide +kernel
+
+private def paddedInteger : ByteArray := ⟨#[0x30, 7, 2, 2, 0, 1, 2, 1, 1]⟩
+
+example : isValidDerSignature paddedInteger = false :=
+  der_refuses_integer_padding paddedInteger 7 2 2 2 4
+    (Or.inl ⟨by decide, by decide, rfl, rfl⟩) (Or.inl rfl)
+    (Or.inl ⟨by decide, by decide, rfl, rfl⟩) (by decide)
+    (Or.inl ⟨rfl, by decide⟩)
 
 -- BIP340 public-key indices 0 and 5, extracted and reformatted.
 -- Provenance and licence: ../bip340-public-keys.json.provenance and ../LICENSE-bip340.
@@ -41,6 +49,21 @@ example : compressPubkey (compressed invalidX) = none := by decide +kernel
 
 private def generatorUncompressed : ByteArray :=
   (ByteArray.empty.push 4) ++ bytes32 generator.x ++ bytes32 generator.y
+
+example : compressPubkey generatorUncompressed = some (encodeCompressed generator) :=
+  (compress_uncompressed_iff _ _ (by decide +kernel) rfl).mpr
+    ⟨by decide +kernel, ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩,
+      by decide +kernel⟩
+
+private def offCurveUncompressed : ByteArray :=
+  (ByteArray.empty.push 4) ++ bytes32 0 ++ bytes32 0
+
+example : compressPubkey offCurveUncompressed = none := by
+  cases h : compressPubkey offCurveUncompressed with
+  | none => rfl
+  | some out =>
+    exact ((show ¬(⟨sec1X offCurveUncompressed, sec1Y offCurveUncompressed⟩ : Affine).onCurve
+      from by decide +kernel) ((compress_uncompressed_iff _ _ (by decide +kernel) rfl).mp h).1).elim
 
 example : isValidPubkey generatorUncompressed = true := by decide +kernel
 example : isValidPubkey (generatorUncompressed.set! 0 6) = false := by decide +kernel

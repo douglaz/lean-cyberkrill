@@ -77,10 +77,14 @@ fills from this package.
 ## What is proved and assumed
 
 `ProofPin` fixes the statements for strict DER grammar, SEC1 and x-only key validation,
-compression validity and idempotence, and ECDSA verification and recovery. Verification
-checks the modular inverse and the x-coordinate of the non-identity joint product. Recovery
-checks the inverse, the lifted point's curve equation and parity, and the recovered key.
-The point arithmetic uses a single 256-bit Jacobian scan for each joint product.
+compression validity, idempotence and exact tag-04 output, and ECDSA verification and recovery.
+The ECDSA statements fix the Jacobian scan and affine conversion equations, and recovery fixes the
+compressed key's length, parity byte and x-coordinate.
+
+The Lean proofs leave x-only quadratic-residue completeness unproved. They show that an accepted
+x-only key has a field square root. The converse, that every in-range x with a field square root
+is accepted, remains open here. The proofs also leave elliptic-curve group-law associativity and
+the correspondence of the modular arithmetic with a prime field unproved.
 
 `Vectors` checks published BIP174 and BIP340 inputs in the kernel. `lake test` also checks
 BOLT #11 invoice signatures, all pinned BIP340 public-key vectors, and Wycheproof ECDSA
