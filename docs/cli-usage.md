@@ -1,0 +1,158 @@
+# CLI usage
+
+See the [command list](../README.md#commands) for the full CLI at a glance.
+
+## Bitcoin Core RPC
+
+The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
+directory that holds Core's `.cookie` file (for regtest, the `regtest` directory inside the data
+directory), or `--rpc-user` with `--rpc-password`. To use one wallet of a node that has several
+loaded, end the URL with `/wallet/<name>`. The Local suite runs these five against Bitcoin Core;
+the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice`, `fm-fetch-config`
+and `onchain-dca-report` against public services.
+
+When Core refuses a call, the command fails with Core's error code and message, for example
+`rpcError: Core rejected the request (code -5): Invalid address`. The message is shown on one line:
+escape sequences are removed, other control characters and runs of spaces become one space, and
+it is cut at 200 characters, with `...` marking the cut.
+
+## `onchain-dca-report`
+
+```bash
+cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/<0;1>/*)' \
+  --bitcoin-dir "$HOME/.bitcoin" --cache-dir "$HOME/.cache/cyberkrill-prices" -o report.json
+```
+
+- Bitcoin Core finds the coins: `getblockchaininfo`, then `scantxoutset` (indexes 0 to 200 of a
+  descriptor with `*`), then `getrawtransaction` and `getblock` for each coin, which needs
+  `txindex=1`. When `<0;1>` is the descriptor's only multipath selector, Core validates the original
+  descriptor and each branch is scanned separately. The report retries the scans up to twice if
+  their chain tips differ. Descriptors with other multipath selectors are passed to Core intact.
+- With none of `--bitcoin-dir`, `--rpc-user` and `--rpc-password`, the cookie is read from
+  `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. `--rpc-url` defaults
+  to HTTP on the IPv4 loopback address at port 8332.
+- One price for each day comes from CoinGecko's history
+  (`https://api.coingecko.com/api/v3/coins/bitcoin/history?date=DD-MM-YYYY`), in `--currency`
+  (default `usd`). Lookups are 300 ms apart and follow at most ten redirects.
+- `--cache-dir` keeps each price in `btc_<currency>_<YYYY-MM-DD>.json` with a lowercase currency
+  in the filename. An unreadable file, a missing price, or a mismatched date or currency stops
+  the report (`dcaCache`).
+- Today's price is required (`dcaCurrentPrice`). A coin whose day has no price keeps `null` for
+  `price_at_purchase` and `cost_basis`, with a warning on stderr, and the report still succeeds.
+  CoinGecko's unauthenticated history can refuse dates more than a year old. A matching cache
+  entry supplies the price for such a day. Coins with unknown costs still contribute their full
+  current value to unrealized profit, so missing prices can overstate the gain.
+- `-o` writes the file only once the whole report exists; a failed report leaves none.
+
+## Time limits
+
+Every command that makes a request takes two flags: `convert-amount`, `ln-generate-invoice`,
+`fm-fetch-config`, `onchain-list-utxos`, `onchain-create-psbt`, `onchain-create-funded-psbt`,
+`onchain-move-utxos` and `onchain-dca-report`.
+
+```bash
+cyberkrill convert-amount 100USD --timeout 3s                       # each price feed gets 3 seconds
+cyberkrill fm-fetch-config fed1… --connect-timeout 500ms --timeout 20
+cyberkrill onchain-list-utxos --addresses bc1q… --bitcoin-dir "$HOME/.bitcoin" --timeout 120
+```
+
+- `--connect-timeout <DURATION>` limits connecting, for each request.
+- `--timeout <DURATION>` limits each whole request. LNURL discovery, callback and each redirect hop
+  receive their own budget, as do each guardian's GET, POST fallbacks and redirect hops. Each price
+  feed and Bitcoin Core call also receives its own budget. Each `onchain-dca-report` price lookup
+  shares one budget across its redirects.
+- A duration is whole milliseconds (`500ms`), whole seconds (`10s`) or a bare number of seconds
+  (`10`), from `1ms` to `3600s`. Anything else, zero included, is refused with `invalidTimeout`
+  before any request is made, so the HTTP client is never told "no limit". A flag given twice is
+  refused, like every repeated flag.
+- A flag left out keeps the default below. A price lookup that another command triggers (a fiat
+  amount for `ln-generate-invoice`, `--outputs` or `--max-amount`) takes the flags too, and
+  otherwise keeps the price feeds' own defaults.
+
+| Requests | Connect | Whole request |
+|---|---|---|
+| Price feeds (`convert-amount` and fiat amounts elsewhere), each feed | none of its own | 8 s |
+| Invoice requests (`ln-generate-invoice`), each hop | 1 s | 2 s |
+| Federation configuration (`fm-fetch-config`), each request | 10 s | 60 s |
+| Bitcoin Core RPC (the five `onchain-` commands above), each call | 5 s, the HTTP client's default | 30 s |
+| Price history (`onchain-dca-report`), each lookup with its redirects | none of its own | 30 s |
+
+A request that runs out of time fails by name: `rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or a
+`timeout` in the transport error of an invoice request or a price feed.
+
+## Signing
+
+The on-chain commands hold no keys. They build an unsigned PSBT through Bitcoin Core and decode
+PSBTs; signing happens elsewhere, on the device or in the wallet that holds the keys. The only
+private key the program ever reads is the one `ln-encode-invoice` signs a Lightning invoice with,
+never a transaction. It comes from `-k <hex>`, or from `--private-key-file <path>`, `-` for stdin,
+which keeps it out of the process arguments: surrounding whitespace is trimmed, `-k` and
+`--private-key-file` together are refused with `privateKeyConflict`, the key and the invoice JSON
+both from stdin with `stdinConflict`, and a file that cannot be read with `keyReadFailure`. No error
+message repeats the key.
+
+A hand-off to a signer goes like this:
+
+1. **Create** the PSBT with `onchain-create-psbt`, `onchain-create-funded-psbt` or
+   `onchain-move-utxos`. Pass `--network` for the network the addresses belong to; it is `mainnet`
+   unless given. Save `fee_sats` from the creation JSON along with the PSBT.
+2. **Decode** it with `onchain-decode-psbt` and review `locktime`, the inputs (including each
+   input's `sequence`), outputs and addresses. For a bare PSBT from `onchain-create-psbt` or
+   `onchain-move-utxos`, the decoder prints `"fee": null`. Use the saved `fee_sats` in that case.
+   When the PSBT carries the input values, read the decoder's `fee` and check that it agrees with
+   `fee_sats`.
+3. **Sign** it on the device, checking the same outputs and fee in satoshis on its screen.
+4. **Decode** what the device returns and compare `locktime`, the inputs (including each input's
+   `sequence`), and the outputs with step 2. If the returned PSBT carries the input values,
+   compare its decoded fee with the saved `fee_sats` before anything is broadcast.
+
+Before a PSBT is printed or written, the three commands that create one check what Bitcoin Core
+sent back against what was asked. When a check fails, no result is printed and the
+`--psbt-output` file is not written; an `-o` file, opened before the checks, is left empty.
+
+| Refusal | When |
+|---|---|
+| `psbtRequestMismatch` | All three commands require locktime zero. `onchain-create-psbt` and `onchain-move-utxos` require the requested inputs in order with final sequences (`0xffffffff`) and the requested output scripts and amounts. `onchain-create-funded-psbt` requires distinct outpoints containing every requested input and allows the wallet to choose sequences. It requires the requested outputs and either an integer change position of `-1` for no change or an in-range index identifying the single additional output. When the command chose the change address, that output must pay it. Addresses must belong to the network given by `--network`. |
+| `psbtFeeMismatch` | The PSBT carries unjustified input UTXO records (a previous transaction whose hash does not match the outpoint, an out-of-range index, or disagreeing witness and non-witness outputs), carries UTXO records on only some inputs, lacks input values on `onchain-create-funded-psbt`, or has input values that disagree with the reported fee (Core's `fee` for `onchain-create-funded-psbt`, or the selected total for `onchain-move-utxos` when UTXO records are present). |
+| `duplicateInput` | An outpoint is given twice, or once and again through a descriptor in `--inputs`. |
+| `insufficientFunds` | The outputs are worth more than the inputs. |
+| `wholeSatRequired` | An input amount or a funded fee that Core reports, or an amount in `--outputs`, is not in whole satoshis. |
+| `feeTooHigh` | The fee is above 10,000 sat/vB, Bitcoin Core's own default ceiling, for the size predicted from the number of inputs and outputs. `--allow-high-fee` accepts such a fee. |
+
+What `fee_sats` reports (subject to the witness-only and node-value caveat below):
+
+- `onchain-create-psbt`: inputs less outputs, from the PSBT's input values when present, or—since
+  Core's `createpsbt` puts no values in a PSBT—by asking the node what each input is worth:
+  `gettxout` for an unspent output, the mempool included, and otherwise `getrawtransaction`,
+  which for a spent output needs a node that indexes transactions (`-txindex`). When the node
+  knows neither, the command fails with the node's error. Each input amount must be in whole
+  satoshis. `--fee-rate` is accepted and changes nothing.
+- `onchain-create-funded-psbt`: the fee Core reports, checked against the input values the PSBT
+  carries (for a witness-only input, the amount declared in its `witness_utxo` field). One that
+  lacks a justified value on any input is refused.
+- `onchain-move-utxos`: the planned fee given by `--fee` or predicted from `--fee-rate` (which
+  also drives `feeTooHigh`); the single output is the node-reported selected total less that fee,
+  and any input values carried in the PSBT must match that selected total. Each node-reported
+  input amount must be in whole satoshis.
+
+`onchain-decode-psbt` shows an input's value only when the PSBT justifies it: a previous
+transaction must hash to the identifier the input names, and a witness output given beside it must
+agree with it. `total_input_value` is `null` when any input has no value, and `fee` is `null`
+unless every input has one and the inputs cover the outputs.
+
+When an input has `witness_utxo` without `non_witness_utxo`, `inputValue?` uses the amount
+declared in `witness_utxo`: `onchain-decode-psbt`, `onchain-create-psbt` (when the PSBT carries
+input values; bare inputs use node RPC answers), and `onchain-create-funded-psbt` rely on those
+declared amounts for `fee_sats`, the funded fee check, and the `feeTooHigh` ceiling.
+`onchain-move-utxos` sets `fee_sats` and checks `feeTooHigh` from the planned fee (built from
+node-reported input values) and checks PSBT input values, when present, against that selected
+total. For SegWit inputs, a `witness_utxo` amount comes from the PSBT's creator, so the signer's
+own verification and display remain the check that counts.
+
+## HTTPS certificates
+
+HTTPS requests trust the bundle named by `SSL_CERT_FILE`. When it is unset or empty, the first of these
+that exists is used, in this order: `/etc/ssl/certs/ca-certificates.crt`,
+`/etc/pki/tls/certs/ca-bundle.crt`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`,
+`/etc/ssl/cert.pem`. With none of them a request fails before connecting. Environment proxies are
+ignored.

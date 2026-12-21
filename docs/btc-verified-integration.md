@@ -139,7 +139,7 @@ This could be mutually beneficial:
 
 Keep your Base58, Bech32, address, amount and PSBT modules for now.
 
-In particular, btc-verified doesn't solve the deferred Bech32 four-error detection theorem described in your README. That's a separate algebraic proof problem.
+The deferred [Bech32 four-error detection theorem](verification-and-proofs.md#what-is-proved) remains a separate algebraic proof problem.
 
 Likewise, it doesn't currently implement PSBT semantics, BOLT11, LNURL or Fedimint invitation handling. It also lacks a complete verified Script interpreter, so adopting it would not make PSBT signing or Bitcoin spending authorization fully verified.
 
@@ -262,7 +262,7 @@ claim holds as written; anything else is a correction or an addition the plan re
     reader is the `TxBody` codec, not `Tx`.
     One BIP174 test vector carries such a transaction: `bip174Valid[9]`, with 0 inputs and 2
     outputs. It is the only one of 136 embedded transactions that fails `Transaction.WellFormed`
-    (README, Phase 4a (3 of 3)).
+    (the "PSBT with 0 inputs" vector in [Reference differences](reference-differences.md#differences-from-the-reference)).
 - **N18. SHA-256 attribution: addition.** `sha256_spec` and the specification it targets come from
     [`pure-algebra/lean4-hash`](https://github.com/pure-algebra/lean4-hash) @ `ab7eda4` (MIT), which
     this repository ported to v4.35.0 (plan §1). Any contribution to btc-verified carries lean4-hash's

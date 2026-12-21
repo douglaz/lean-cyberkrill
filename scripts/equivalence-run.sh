@@ -4,7 +4,7 @@
 #
 # Runs the offline commands of the port and of the Reference on the same inputs and compares
 # them: parsed JSON values (or the printed text when a command prints no JSON) and success or
-# refusal (rejecting signal deaths). Every row is EQUAL, DOCUMENTED_DIFF (a difference README.md "Differences from the
+# refusal (rejecting signal deaths). Every row is EQUAL, DOCUMENTED_DIFF (a difference the docs/reference-differences.md section "Differences from the
 # Reference" lists, named in the row) or MISMATCH. The script exits 1 on any MISMATCH.
 #
 #   bash scripts/equivalence-run.sh [<lean-binary> [<rust-binary>]]
