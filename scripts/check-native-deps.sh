@@ -67,11 +67,34 @@ case $package in
     secp256k1) entries=("${secp_entries[@]}") ;;
     http-rust) entries=("${http_entries[@]}") ;;
 esac
+symbol_type_and_name() {
+    awk '
+        /^[0-9a-fA-F]+ [A-Za-z?] / {
+            line = $0
+            sub(/^[0-9a-fA-F]+ /, "", line)
+            print substr(line, 1, 1) " " substr(line, 3)
+            next
+        }
+        /^[[:space:]]+[A-Za-z?] / {
+            line = $0
+            sub(/^[[:space:]]+/, "", line)
+            print substr(line, 1, 1) " " substr(line, 3)
+        }
+    '
+}
 binding_prefix='^(lck_rs_secp_|lck_secp_|lck_rs_http_|lck_http_|lck_rs_private_file_|lck_write_private_file)'
-binding_names() { awk -v re="$binding_prefix" '$NF ~ re {print $NF}' | sort; }
+binding_names() {
+    symbol_type_and_name | awk -v re="$binding_prefix" -v text_only="${1:-0}" '
+        {
+            type = substr($0, 1, 1)
+            name = substr($0, 3)
+            if ((!text_only || type ~ /^[Tt]$/) && name ~ re) print name
+        }
+    ' | sort
+}
 expected=$(printf '%s\n' "${entries[@]}" | sort)
-actual=$(binding_names <<<"$symbols")
-text_entries=$(awk 'NF >= 2 && $(NF-1) ~ /^[Tt]$/' <<<"$symbols" | binding_names)
+actual=$(binding_names 0 <<<"$symbols")
+text_entries=$(binding_names 1 <<<"$symbols")
 if [[ $actual != "$expected" ]]; then
     fail "(n1) binding definitions differ from the expected list for $package"
     printf 'expected:\n%s\nactual:\n%s\n' "$expected" "$actual" >&2
@@ -81,12 +104,26 @@ elif [[ $text_entries != "$expected" ]]; then
 else
     printf 'binding definitions:\n%s\n' "$actual"
 fi
-personality=$(awk '$(NF-1) ~ /^[Tt]$/ && $NF == "rust_eh_personality" {n++} END {print n+0}' <<<"$symbols")
+personality=$(symbol_type_and_name <<<"$symbols" | awk 'substr($0, 1, 1) ~ /^[Tt]$/ && substr($0, 3) == "rust_eh_personality" {n++} END {print n+0}')
 printf 'definitions of rust_eh_personality: %s\n' "$personality"
 [[ $personality == 1 ]] || fail "(n1) expected exactly one executable definition of rust_eh_personality"
 
 denied_symbols='^(secp256k1_|rustsecp256k1_|curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|BIO_|X509_|idn2_|unistring_|u8_normalize|u16_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|Brotli|zlibVersion|(inflate|deflate|crc32)($|@)|inflateInit|deflateInit)'
-denied_names() { awk -v re="$denied_symbols" '$NF ~ re {print}'; }
+denied_names() {
+    awk -v re="$denied_symbols" '
+        /^[0-9a-fA-F]+ [A-Za-z?] / {
+            line = $0
+            sub(/^[0-9a-fA-F]+ [A-Za-z?] /, "", line)
+            if (line ~ re) print $0
+            next
+        }
+        /^[[:space:]]+[A-Za-z?] / {
+            line = $0
+            sub(/^[[:space:]]+[A-Za-z?] /, "", line)
+            if (line ~ re) print $0
+        }
+    '
+}
 forbidden=$(denied_names <<<"$symbols")
 imports=$(nm -u -- "$exe" 2>&1) || usage_error "nm -u failed for $exe: $imports"
 forbidden_imports=$(denied_names <<<"$imports")
