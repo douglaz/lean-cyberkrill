@@ -4,7 +4,8 @@ This guide is for people and scripts that use
 [cyberkrill](https://github.com/douglaz/cyberkrill) at commit
 `27cad1faba86260b06665a89f0af5134d23525c2`, the Reference this port follows. The port keeps the
 command names, flags, defaults and JSON field names. What it adds, refuses or does differently is
-below. [README.md](../README.md#differences-from-the-reference) gives the reasons in full, and
+below. [Differences from the Reference](reference-differences.md#differences-from-the-reference)
+gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence) describes how
 `scripts/equivalence-run.sh` compares the two programs' offline commands on published vectors.
 
 ## The 16 ported commands
@@ -104,7 +105,7 @@ below. [README.md](../README.md#differences-from-the-reference) gives the reason
 - `fee_sats` of `onchain-create-psbt` is inputs less outputs, from the PSBT's input values or the
   node's answer for each input. The Reference prints 0, or with `--fee-rate` a prediction the PSBT
   need not pay. `--fee-rate` is still accepted there and changes nothing.
-- See [Signing](../README.md#signing) for the hand-off to a signer.
+- See [Signing](cli-usage.md#signing) for the hand-off to a signer.
 
 ### Lightning and LNURL
 
@@ -134,7 +135,7 @@ Every command that makes a request takes `--connect-timeout <DURATION>` and `--t
 A duration is `500ms`, `10s` or a bare number of seconds, from `1ms` to `3600s`; anything else, zero
 included, is refused with `invalidTimeout` before any request. The Reference has no such flags, sets
 no limit on invoice and guardian requests, and 30 seconds on a DCA price lookup. The port's defaults
-are in [README.md](../README.md#time-limits): for example 2 seconds per invoice request and
+are under [Time limits](cli-usage.md#time-limits). They include 2 seconds per invoice request and
 60 seconds per guardian request. A slow service that the Reference waited for can now time out
 (`rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or `timeout` in a transport error); raise
 `--timeout` if needed. A reply to an invoice, guardian, Bitcoin Core or price-history request may
@@ -142,10 +143,10 @@ be at most 1 MiB.
 
 ### HTTPS certificates and the static binary
 
-- HTTPS requests trust the bundle `SSL_CERT_FILE` names. When it is unset or empty, the first of
-  `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt` and `/etc/ssl/cert.pem`
-  that exists is used. With none of them an HTTPS request fails before connecting. On a system that
-  keeps its bundle elsewhere, set `SSL_CERT_FILE`.
+- HTTPS requests trust the bundle `SSL_CERT_FILE` names. When it is unset or empty, the first
+  existing path in the [certificate search order](cli-usage.md#https-certificates) is used.
+  With none of them an HTTPS request fails before connecting. On a system that keeps its
+  bundle elsewhere, set `SSL_CERT_FILE`.
 - Proxy environment variables are ignored.
 - HTTP and TLS are Rust (ureq with rustls and ring) in both the default and the static binary.
   Requests use HTTP/1.1 only.
@@ -153,8 +154,8 @@ be at most 1 MiB.
 ### `onchain-dca-report`
 
 - Bitcoin Core only (see "Not ported"). It also takes `--rpc-url`, `--rpc-user` and
-  `--rpc-password`; the Reference takes only `--bitcoin-dir` and always asks
-  `http://127.0.0.1:8332`. With none of the credentials flags the cookie is read from
+  `--rpc-password`. The Reference takes only `--bitcoin-dir` and always uses HTTP on the IPv4
+  loopback address at port 8332. With none of the credentials flags the cookie is read from
   `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. Core needs
   `txindex=1`.
 - Prices come from CoinGecko's history, one lookup per purchase day, 300 ms apart, with at most ten

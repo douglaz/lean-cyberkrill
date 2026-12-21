@@ -101,7 +101,7 @@ the libraries stay Mathlib-free.
 | `bitcoin` | hex; CompactSize and consensus serialization; base58 and Base58Check (own); bech32/bech32m (own); RIPEMD-160 and HASH160 (own, for the PSBT preimage checks); scriptPubKey ↔ address (P2PKH, P2SH, P2WPKH, P2WSH, P2TR) per network; exact `Amount` in msat with BTC/sats/msats parse and print; BIP39 entropy ↔ English words; tx and PSBT codec subset from lean-miniscript, with `validPublicKey` (`Psbt/Fields.lean:206`, which called `ECDSA.parsePublicKey`) taking the supplied curve checks (the strict one for `partial_sigs` keys and global xpub points, `compressPubkey` for bip32 keys, x-only validation for Taproot internal, BIP32 and script-signature keys and the control-block internal key, DER validation for partial signatures) and `Psbt.checkBip32SamePoint` on bip32 maps (section 3); SLIP-132 version-byte table and conversion (see defaults, section 6); P2WPKH weight and fee estimation ported from cyberkrill (section 3). | BIP173/BIP350 valid/invalid strings and segwit addresses; lean-miniscript's base58 vectors; the RIPEMD-160 authors' 9 test messages (digests generated with nix openssl); BIP174/370/371 vectors; Trezor BIP39 `vectors.json` (English); BIP32 test vectors 1 and 2's public `xpub` strings converted to each SLIP-132 prefix, with cyberkrill-core's conversion back as goldens (SLIP-0132 is CC-BY-SA and cited only); cyberkrill's weight test (`cyberkrill-core/src/bitcoin_rpc.rs:1928`). | bech32/m: `decode (encode hrp data v) = some (hrp, data, v)` for each variant `v`; `decode s = some _ → checksum s verifies`; for a string valid under variant v (bech32 or bech32m) whose data part is at most 89 characters, any substitution of 1 to 4 data characters yields a string that variant v's checksum verification rejects (BIP173 "Checksum", BIP350); cross-variant acceptance and the segwit address decoder's witness-version rules are not covered. Base58: bytes ↔ string round-trip including leading zeros. Base58Check: round-trip plus soundness (decode succeeds only when the 4-byte SHA-256d checksum matches). It gives no error-detection guarantee, so none is claimed. CompactSize and serialization: round-trip; non-canonical CompactSize rejected. Address ↔ script round-trip per type. Amounts: parse/print round-trip; BTC ↔ sats ↔ msats exact; sub-msat precision rejected. PSBT: `parse (serialize p) = .ok p` for valid `p`; parser rejects duplicate keys and trailing data (upstream `Psbt/ParseProofs.lean` already proves `parse (serialize p) = .ok p` for well-formed PSBTs that decode; it is copied and built on). BIP39: words ↔ entropy round-trip; decode rejects a bad checksum. SLIP-132: conversion round-trip. |
 | `lightning` | BOLT11 decode and encode: hrp (currency, amount multiplier), timestamp, tagged fields, signing hash (SHA-256 over the hrp bytes plus the data part as written, BOLT #11 L117-119; section 3), named errors for non-canonical padding and for leading zero symbols in `x`/`c`/`9`, with a leading-zero hrp amount accepted (section 3), 65-byte recoverable signature as bytes (recover, verify and sign through the supplied capability; with a valid `n` field the signature is verified against it and high-S is rejected); LNURL bech32 decode (LUD-01); Lightning address → LNURL-pay URL (LUD-16); LNURL-pay response models (LUD-06). | BOLT #11 spec examples (published key and invoices); cyberkrill's own LNURL test string, LNURLs a committed script encodes from our own URLs, and our own LUD-06/LUD-16 JSON (the LUDs carry no licence and are cited only). | Tagged-field round-trip; hrp amount ↔ msat exact round-trip with rejection of invalid pico amounts; signing hash equals its spec definition; bech32 round-trip and checksum soundness. Invoices exceed 90 characters, so the 4-error theorem does not apply. |
 | `fedimint-invite` | `fed1…` bech32m invite codes with Fedimint consensus encoding (peers, API URLs, federation id, optional API secret; `--skip-api-secret` compatibility with fedimint-cli). | The one `fed1…` string in `fedimint-lite/src/lib.rs` tests (`:659`), plus its with-secret and three-guardian struct cases (`:710-777`) encoded by cyberkrill's own `fm-encode-invite` (review each before committing). | Invite encode/decode round-trip; consensus-encoding round-trip. |
-| `http-rust` | A Rust static library over ureq 3, rustls and ring (until December 2026, `http-curl`: a C wrapper over nix libcurl) plus a Lean interface: GET/POST, headers, basic auth, bounded response size, connect and total timeouts, structured errors. CA fix: probe a fixed list of common CA bundle paths, listed in the README (Lean 4.35 core has no such list), and always honour `SSL_CERT_FILE`; no roots are compiled in. | A localhost endpoint that exercises the native binding only (plain HTTP plus TLS with a self-signed cert via `SSL_CERT_FILE`); no internet in `lake test`. | None for the FFI. `parseFinalHeaders`, which picks the fields of the final response head out of the header text: the same fields for CRLF and bare LF, nothing from 1xx interim heads, nothing from trailers. |
+| `http-rust` | A Rust static library over ureq 3, rustls and ring (until December 2026, `http-curl`: a C wrapper over nix libcurl) plus a Lean interface: GET/POST, headers, basic auth, bounded response size, connect and total timeouts, structured errors. CA fix: probe a fixed list of common CA bundle paths, listed in [docs/cli-usage.md](docs/cli-usage.md#https-certificates) (Lean 4.35 core has no such list), and always honour `SSL_CERT_FILE`; no roots are compiled in. | A localhost endpoint that exercises the native binding only (plain HTTP plus TLS with a self-signed cert via `SSL_CERT_FILE`); no internet in `lake test`. | None for the FFI. `parseFinalHeaders`, which picks the fields of the final response head out of the header text: the same fields for CRLF and bare LF, nothing from 1xx interim heads, nothing from trailers. |
 | `cyberkrill` | CLI (lean4-cli if it has a v4.35-compatible release, else a small hand-written parser); entropy; capability wiring; Core JSON-RPC client (cookie or user/password); price feeds and median; DCA report; LNURL-pay flow; Fedimint config fetch (rewrites guardian `wss://` to `https://`, GET/POST); frozenkrill reader; JSON output. | Published vectors through the offline commands; the Local suite for Core RPC commands and the Live suite for HTTPS commands. | The app proofs required for v1 (section 1): `MoveUtxos`, `Fee`, `Fiat` and four total parsers. Also the time-limit parser, the figures of the DCA report as exact rationals, and the limits on service JSON. |
 
 v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-invoice`,
@@ -123,7 +123,7 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   a wallet that did not already watch the descriptor lists nothing. This is the Reference's bug, which
   Equivalent does not cover: the port sends the range only with a ranged descriptor and the label
   only with a single one, and imports each branch of a `<0;1>` descriptor, since Core's
-  `getdescriptorinfo` names only the first of the two. README lists it.
+  `getdescriptorinfo` names only the first of the two. See [Reference differences](docs/reference-differences.md#differences-from-the-reference).
 - **Guardian API.** `fm-fetch-config` requests `/config` from each guardian, by GET and then by POST
   (`fedimint-lite/src/lib.rs:469-526`). The Live suite found that the public fedimintd guardians it
   reaches answer GET with 405 and POST as a JSON-RPC server, so the Reference's command fails on
@@ -132,14 +132,15 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   endpoints (URL and name) and consensus version (`major.minor`). Every other reply is handled as
   before. The federation ID is recomputed from the reply's `api_endpoints`, the SHA-256 of their
   consensus encoding as Fedimint derives it, and a mismatch with the invite is refused
-  (`lck-avd`); the Live suite checks it against two public federations. README lists it.
+  (`lck-avd`); the Live suite checks it against two public federations. See [Reference differences](docs/reference-differences.md#differences-from-the-reference).
 - **Local weight and fee estimation.** `onchain-create-psbt` and `onchain-move-utxos` compute fees
   locally. The estimate assumes every input is `P2WPKH_MAX` and every output script is 22 bytes
   (`bitcoin_rpc.rs:982-993`), rounded up to vbytes as in `calculate_fee_with_feerate` (`:997`). Port it
   exactly for weight and virtual size. The fee is the exact product of vbytes and rate, rounded half
   up to a whole satoshi. At a half-satoshi boundary, the Reference's binary64 product can give a fee
-  one satoshi lower (README, "Differences from the Reference"). `move_utxos` selects inputs locally,
-  largest first, when `--max-amount` is set (`:1329-1345`).
+  one satoshi lower (see
+  [Differences from the Reference](docs/reference-differences.md#differences-from-the-reference)).
+  `move_utxos` selects inputs locally, largest first, when `--max-amount` is set (`:1329-1345`).
   Only `onchain-create-funded-psbt` leaves coin selection to Core. The port keeps that selection, but its
   single output is the full selected total minus the fee, with no clamp to `--max-amount`. cyberkrill's
   Core path clamps the total (`:1354`) and so pays any excess to the miner (`:1390`, `:1401`); its BDK
@@ -148,7 +149,7 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
 - **Exact amounts vs `f64`.** cyberkrill sorts and sums BTC as `f64` (`bitcoin_rpc.rs:1330-1345`), and
   `onchain-decode-psbt` prints `value_btc` from `f64` (`main.rs` `decode_psbt`, from `:2293`). The port
   parses Core's JSON numbers exactly and uses msat `Amount` throughout. Golden tests compare parsed
-  JSON values, not bytes, and any edge-case difference from cyberkrill is listed in the README.
+  JSON values, not bytes, and any edge-case difference from cyberkrill is listed in [docs/reference-differences.md](docs/reference-differences.md#differences-from-the-reference).
 - **BIP370 v2 PSBTs.** cyberkrill's rust-bitcoin 0.32.8 rejects PSBT version > 0, but the port's
   `onchain-decode-psbt` decodes v2 (owner decision, 2026-10-19). This and the `move-utxos` output above
   are documented, tested exceptions to golden parity, the BOLT11 signing hash below is a third, and
@@ -170,9 +171,9 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   at the declared length), so the port reads the body the library delivers where cyberkrill
   frames it from the last Transfer-Encoding field; a new case belongs to this kind only when
   the library is shown to decide it before delivery, every rule applied to what the port does
-  see matches cyberkrill, and the README lists each pinned case; otherwise the port exits
+  see matches cyberkrill, and [docs/reference-differences.md](docs/reference-differences.md#differences-from-the-reference) lists each pinned case; otherwise the port exits
   non-zero wherever cyberkrill does.
-  Goldens cover v0; v2 gets its own tests from the BIP370 vectors; the README lists each delta.
+  Goldens cover v0; v2 gets its own tests from the BIP370 vectors; [docs/reference-differences.md](docs/reference-differences.md#differences-from-the-reference) lists each delta.
 - **BOLT11 signing hash.** The port hashes the invoice's own lower-cased hrp and its data part as
   written (BOLT #11 L117-119; owner decision, 2026-10-21), as LND and Core Lightning do.
   cyberkrill's lightning-invoice 0.34.0 hashes a re-encoding of the parsed fields (`de.rs:395`,
@@ -188,7 +189,7 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   different payee keys (no `n` field), or only one of them verifies (a valid `n`). Both are this
   third documented, tested exception to golden parity: Phase 5 tests the rejected classes as negative
   vectors and the leading-zero amount as positive ones, Phase 7b captures cyberkrill's output on
-  each, and the README lists it.
+  each. See [Reference differences](docs/reference-differences.md#differences-from-the-reference).
 - **LNURL URL subset.** Phase 5b follows cyberkrill's `url` 2.5.7 behaviour exactly for http/https
   URLs with ASCII domain names or plain dotted IPv4 and an optional port (owner decision,
   2026-10-25). Other schemes are refused with `unsupportedScheme`. Plain dotted IPv4 means four
@@ -203,7 +204,8 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   tests both boundaries, and Phase 7b captures cyberkrill's outputs on those vectors. Its LNURL
   "decodes identically" criterion applies within the subset; for accepted reference URLs outside
   it, assert cyberkrill's zero exit and the port's named refusal instead. This exception governs
-  that criterion, and README lists the delta. IDNA / non-ASCII host support and any widening to
+  that criterion (see [Reference differences](docs/reference-differences.md#differences-from-the-reference)).
+  IDNA / non-ASCII host support and any widening to
   userinfo, IPv6 or other IPv4 forms remain deferred in `lck-x37`; Phase 9b reuses the subset parser
   for callback serialisation.
 - **Explicit fee units.** The CLI refuses `--fee-rate` or `--fee` values without a unit, with a
@@ -217,7 +219,7 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   tested parity exception. Phase 7a provides the shared fee parser and golden-harness support;
   when fee commands land, goldens on safe offline fixtures assert the reference's zero exit and
   the port's named refusal instead of matching output. Tests never contact a real node to obtain
-  those goldens. README lists the delta; the parity reference remains pinned.
+  those goldens. See [Reference differences](docs/reference-differences.md#differences-from-the-reference). The parity reference remains pinned.
 - **Private mnemonic output.** `generate-mnemonic -o/--output FILE` creates a new file with mode
   `0600` at creation (a stricter caller umask may remove owner permissions). An existing destination
   leaf, including a regular file, symlink, device, directory or FIFO, is refused with the named
@@ -233,7 +235,8 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   `O_CREAT|O_EXCL|O_NOFOLLOW` and mode `0600` atomically, checks every write and final close, and
   reports other IO failures as `outputFailure`. No chmod-after-create security step, new package or
   crypto/network FFI change is involved. A failed write can leave a partial private file; no fsync
-  durability guarantee is made. README records the behavior and fixture provenance.
+  durability guarantee is made. See [Reference differences](docs/reference-differences.md#differences-from-the-reference) and
+  [Third-party notices](THIRD-PARTY-NOTICES.md) for behaviour and vector provenance.
 - **Hybrid public keys.** rust-bitcoin 0.32.8's `PublicKey::from_slice` rejects a 65-byte hybrid key
   (prefix 06/07), but cyberkrill parses two v1 inputs with libsecp256k1's own `ec_pubkey_parse`,
   which accepts one whose prefix matches y's parity: PSBT `bip32_derivation` keys (input and output
@@ -244,7 +247,7 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   keeps each key's raw bytes, where rust-bitcoin rewrites bip32 keys to 33-byte compressed (no v1
   command shows the rewrite), and `Psbt.checkBip32SamePoint`, which the app runs on every PSBT it
   parses, rejects two encodings of one point in one bip32 map, as rust-bitcoin does. So this is no
-  delta: the port exits non-zero wherever cyberkrill does, and the README notes the raw-bytes choice.
+  delta: the port exits non-zero wherever cyberkrill does.
 - **BDK route on `--descriptor` + `--bitcoin-dir`.** cyberkrill sends that combination to BDK on
   `onchain-list-utxos` (`main.rs:1506-1508`) and on the three PSBT commands (`:1628-1630`, `:1738-1740`,
   `:1871-1873`). v1 rejects it with a clear message (section 6) and does not quietly run Core.

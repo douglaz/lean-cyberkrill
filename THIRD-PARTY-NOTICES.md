@@ -14,7 +14,7 @@ The GCC runtime licence and exception from the pinned GCC source are included as
 
 ## 1. The static release binary
 
-`nix build .#cyberkrill-static` links members from the 12 archives in README's static link table.
+`nix build .#cyberkrill-static` links members from the [12 archives in the static build guide](docs/static-build.md#linked-archives).
 Each archive comes from one component below; the Rust crates inside `liblck_native.a` follow in their
 own table.
 

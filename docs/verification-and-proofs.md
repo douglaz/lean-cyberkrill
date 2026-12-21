@@ -1,0 +1,176 @@
+# Verification and proofs
+
+## How behaviour is checked
+
+A behaviour is checked by a Proof or by an End-to-end test against a Real service, and by nothing in
+between. There are no stand-in servers, no captured outputs and no committed records of past runs.
+
+- **Offline commands** rest on the library proofs and on Published vectors, valid and invalid: FIPS
+  180-4 and CAVP, BIP32, BIP39, BIP173, BIP174, BIP340, BIP350, BIP370, BIP371, BOLT #1, BOLT #11,
+  and Wycheproof. RIPEMD-160 uses the authors' messages with expected digests from OpenSSL.
+  The Lean kernel checks lightweight vectors when the library builds. Heavy vectors and vectors
+  that need native code run in `lake test`.
+- **Bitcoin Core commands** are checked by the Local suite on every change
+  (`packages/cyberkrill/CyberkrillTests/LocalSuite.lean`). It starts regtest Bitcoin Core twice, once
+  with cookie authentication and once with a user and password, and runs the built binary against
+  it. The node makes every wallet, key and address during the run, and the wallet exports for
+  `--wallet-file` are written from its public keys; nothing is committed. Bitcoin Core judges the
+  result: each PSBT from `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`
+  is decoded, signed, finalized, accepted and mined by Core, and the suite checks the fee Core
+  measures against the fee the command reported. It also checks the refusals that write no PSBT:
+  addresses of another network, an input given twice, outputs above the inputs and a fee above the
+  ceiling, with `--allow-high-fee` accepting the last. PSBTs that differ from the request cannot
+  come from an honest node, so `lake test` builds them with the library and hands them to the
+  functions that judge Core's answer. `onchain-list-utxos` is checked by address, by descriptor and by
+  wallet export against coins the suite paid. The refusals are checked too: wrong credentials, a
+  port with nothing behind it, `--wallet-file` on the PSBT commands, and `--descriptor` with
+  `--bitcoin-dir`.
+  - `onchain-dca-report` runs there against coins of known days: before any other block the suite
+    mines three, each with the node's clock set to a day in 2024. Every price the report needs is
+    already in `--cache-dir`, so it reaches nothing but the node. The suite checks the exact cost
+    basis, profit and loss for one address and for both branches of a descriptor, both ways of
+    authenticating, the order of Core's RPC calls as the node's own log records them, `-o`, and
+    the refusals, which leave no output file.
+  - The warning for a day without a price cannot be shown there: without a cache file the price
+    must be looked up, and the Local suite reaches no service. `lake test` shows it against the
+    localhost endpoint answering 404.
+- **Internet commands** are checked by the Live suite, daily and on demand
+  (`packages/cyberkrill/CyberkrillTests/LiveSuite.lean`). It converts fiat amounts through the public
+  price feeds and accepts any price between 100 and 10,000,000 per bitcoin, asks an LNURL-pay
+  service for an invoice of 1000 satoshis and decodes it, and fetches a federation's configuration
+  from a guardian whose invite names it by a `wss://` URL. It runs `onchain-dca-report` on a coin
+  that a throwaway regtest node mined a moment before and accepts any price CoinGecko's history
+  gives for today between 100 and 10,000,000, with one purchase and a cache file written. It checks
+  sanity, not exact output, sends no funds, never pays the invoice, and never blocks a change: a
+  failed scheduled run opens one issue, and later failures comment on it.
+- The localhost endpoint in `packages/http-rust/test` exercises the native binding (timeouts, size
+  limits, TLS, certificate selection, proxy variables, interim response heads, bare line feeds,
+  trailers, repeated and non-UTF-8 fields, bodies cut short). It stands for no
+  service: it echoes the request, and a path can ask it to wait, to answer with a status or to
+  redirect. The app's `lake test` uses those controls to show that each command's time limits hold
+  and that a price lookup follows only the final response head.
+
+### Equivalence
+
+Someone who works with the Reference can work with the port: the same commands, flags and defaults, the
+same JSON field names and values for valid input, and the same success or failure. Wording, layout, key
+order, behaviour on malformed input and the Reference's bugs are not part of it. See
+[Differences from the Reference](reference-differences.md#differences-from-the-reference).
+
+`scripts/equivalence-run.sh [<lean-binary> [<rust-binary>]]` runs both programs' offline commands
+(`version`, `convert-amount` without fiat, `ln-decode-invoice`, `ln-encode-invoice` with the BOLT #11
+example key, `ln-decode-lnurl`, `fm-decode-invite`, `fm-encode-invite`, `onchain-decode-psbt` and
+`generate-mnemonic`) on the published vectors in this repository and on inputs it writes out, inside
+a network namespace with only the loopback interface and a temporary `HOME`. It builds whichever
+binary it is not given: `.#default` and the Reference's own flake. It compares parsed JSON values
+and success or failure, labels each row `EQUAL` or `DOCUMENTED_DIFF` (naming the documented difference)
+or `MISMATCH`, and exits 1 on any `MISMATCH`. For `generate-mnemonic` it prints only exit statuses
+and word counts. No check runs it, and nothing records its output.
+
+### The proof bar
+
+A theorem is written only when it rules out a wrong answer a command could give. Reviewers ask ten
+questions of the elaborated statement; [`AGENTS.md`](../AGENTS.md) says what passes each one.
+
+1. What wrong answer does this rule out, and in which command?
+2. Does the statement name the function the command calls?
+3. Is that function what the compiler runs?
+4. Has the command already established every hypothesis?
+5. What does it say about refused input?
+6. Does the arithmetic mean what it looks like?
+7. Does exactly one answer satisfy the conclusion?
+8. What outside the code anchors it?
+9. What does it trust?
+10. What changed?
+
+Seven checks are mechanical and block a change:
+
+| Check | Where |
+|---|---|
+| Warning-free build | `lake build --wfail`, and `warningAsError` in every lakefile |
+| Standard axioms only, and kernel replay | `lake check` from the app. Lean resolves the import closure during the source checks. |
+| No unlisted `partial`, `unsafe`, `extern`, `csimp`, `native_decide`, `sorry` and the like | `scripts/check-proof-bar.sh` against `scripts/proof-bar-allowlist.txt` |
+| Witnesses that conditional theorems apply, and that refusals refuse | `Vectors` module of each library (`ProofPin` in `sha256`); beside the theorems in the app |
+| Published vectors in the kernel | `Vectors` module of each library (`ProofPin` in `sha256`) |
+| Exact statements of headline theorems | `ProofPin` module of all six libraries and of the app |
+| Core lints | `lake lint --builtin-lint`, with `linter.extra` on |
+
+`lake check` runs without its own sandbox, because that sandbox hides the neighbouring packages a
+package depends on. The sandbox protects against hostile sources; these are our own, and the Nix build
+has a sandbox around the whole check.
+
+## What is proved
+
+The `ProofPin` module of each library and of the app states its headline theorems in full.
+
+| Library | Headline theorems |
+|---|---|
+| `sha256` | The compiled `hash` equals the FIPS 180-4 specification, digests are 32 bytes, and `sha256d` is the specification applied twice. |
+| `bitcoin` | Hex, Base64, CompactSize, Base58Check, bech32/bech32m, address, transaction, PSBT, BIP39 and SLIP-132 round trips. Accepted Base64 strings and CompactSize values are canonical. Accepted Base58Check and bech32 strings carry a valid checksum. Amounts convert exactly, and precision below one millisatoshi is refused. A PSBT parse is unique and leaves no trailing data. A PSBT input has a value exactly when the PSBT justifies one: a witness output alone gives its declared amount (`inputValue?_witnessUtxo`), while a previous transaction counts only when it hashes to the identifier the input names, and a witness output beside it must agree with it (`inputValue?_nonWitnessUtxo`). A PSBT has a fee exactly when every input has a justified value and the inputs cover the outputs, and the fee plus the outputs is then the exact sum of those values, with no 64-bit wrap (`fee?_spec`). `noInputUtxos` holds exactly when the field-map count matches the inputs and every input omits both `witness_utxo` and `non_witness_utxo` (`noInputUtxos_spec`). `matchesRequest` holds exactly when the locktime is zero and the transaction follows the request. In exact mode this means final input sequences, the same outpoints in order and the same scripts and amounts as a multiset. For a funded request this means distinct input outpoints containing every requested outpoint and the requested outputs after setting aside any change output at its reported position, with the requested change script when specified (`matchesRequest_spec`). A predicted fee is the P2WPKH size, rounded up to virtual bytes, times the rate, rounded half up to a whole satoshi. |
+| `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
+| `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
+| `http-rust` | `HttpRust.parseFinalHeaders` reads a header text that may hold every response head of an exchange. A head ended by CRLF and the same head ended by bare line feeds give the same fields when no line holds a carriage return. Any number of 1xx interim heads before the final head (a 103 Early Hints with its own `Location`, for one) contribute nothing; 101 is final. Lines after the final head's blank line, such as trailers, are ignored. `HttpRust.request` returns the fields `parseFinalHeaders` reads from the final head the native side hands over. |
+| `secp256k1` | Strict DER grammar, SEC1 and x-only key checks, compression validity, idempotence and exact tag-04 output, and the refusal and result conditions for ECDSA verification and recovery. `Vectors` checks BIP174 and BIP340 inputs in the kernel. |
+| `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. A PSBT the command hands on has locktime zero, spends exactly the chosen whole-satoshi inputs in order with final sequences and distinct outpoints, and its one output and the reported fee add up to exactly what those inputs are worth (`MoveUtxos.accept_conserves`). The check `ln-generate-invoice` runs on a service's invoice passes exactly when its amount is the amount asked for and its description hash is the SHA-256 of the service's metadata (`GenerateInvoice.verifyInvoice_spec`). Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient once, to the precision asked for: half up to a millisatoshi or to a satoshi, or down to a satoshi. The nearest millisatoshi and the result must fit in 64 bits, and nonzero fiat must produce a positive result. No function the app defines is `partial`. A frozenkrill export, an invoice file and an invite file pass only as one JSON value with no trailing data, no known field written twice and no lone surrogate where a string is read; an unsigned field passes only when written in digits. `Frozenkrill.parseValue` refuses an export under another wallet name, and `CoreRpc.decodeValue` returns the `result` field of a JSON object if and only if `result` is present and `error` is absent or null. An `error` that is present and not null is refused with the code and message it carries (`CoreRpc.decodeValue_rpc`). A change position counts only when written as an integer, never as `1.0`, `1e0` or `-0`. `CoreRpc.amount` reads a Core JSON amount exactly or refuses it, and `CoreRpc.amountJson` writes one that `CoreRpc.amount` reads back unchanged. Before a request is printed `CoreRpc.wireJson` canonicalizes zero `JsonNumber` values and preserves every nonzero `JsonNumber` value, string, boolean, and null. Only `changepos` is ever cleared in a funded-PSBT result. `TimeoutFlags.parseTimeoutMs` accepts a text if and only if it is digits followed by nothing, `s` or `ms` and comes to between 1 and 3,600,000 milliseconds; what it accepts is never zero and fits the HTTP client's 32-bit limit unchanged. In `onchain-dca-report` a price or an amount is exactly the JSON number read and lies strictly inside binary64's finite range; the profit is the value today less what was invested, and equals the sum of every coin's own gain; the average cost times the bitcoin with a known price is what was invested, and the percentage times what was invested is the profit times one hundred, each being zero instead of a division when its divisor is not positive. Through `JsonBounds.parse` (used for `onchain-dca-report` price-history replies and cache files), JSON reaches the parser only as at most one mebibyte of UTF-8 in which the reader is below 128 levels of nesting after every prefix and every number is within the limits on length, digits and exponent. `DcaReport.cachedPrice` accepts a cache entry only when its `date` and case-insensitive `currency` match the requested key, and `DcaReport.encodeCache` produces only buffers accepted back by `cachedPrice` with a price within `10^-24` of the original. `DcaReport.scanResult` accepts a `scantxoutset` reply if and only if `success` is true with a `bestblock` string and an `unspents` array, and `DcaReport.mergeScans` never combines branches scanned at different `bestblock` tips. |
+
+The Lean proofs leave x-only quadratic-residue completeness unproved. They show that an accepted
+x-only key has a field square root. The converse, that every in-range x with a field square root
+is accepted, remains open here. The proofs also leave elliptic-curve group-law associativity and
+the correspondence of the modular arithmetic with a prime field unproved.
+
+The PSBT commands check the transaction against the request and reject fractional-satoshi
+input replies. Each recipient appears once in the destination map (`collapseOutputs_nodup`).
+Looking up any recipient gives its last-occurring amount, or no entry if it was absent
+(`collapseOutputs_last`). When all recipients are distinct, the array preserves their exact order
+and amounts (`collapseOutputs_distinct_eq`). Funded creation
+checks the change index and the reported fee against the inspected PSBT. Price aggregation
+requires three positive quotes, uses the exact median, and stays between the second-lowest and
+second-highest prices. When federation endpoints imply an ID, `FetchConfig.validate` requires
+it to match the invite and refuses duplicate peer IDs.
+
+Known limits:
+
+- The BIP173 guarantee that up to four substituted characters are always detected is not proved;
+  [`packages/bitcoin/docs/bech32-4-error-plan.md`](../packages/bitcoin/docs/bech32-4-error-plan.md) has
+  the plan.
+- The parsing of a fiat amount or a quote before conversion remains outside these proofs.
+- The figures of `onchain-dca-report` are proved as exact rationals. How a rational is printed
+  (`Exact.json`: every digit of a terminating decimal, 24 places of a repeating one) is tested, not
+  proved, and so is the day a block time falls on, which `lake test` compares with the standard
+  library's calendar on 8000 times up to year 9999.
+- `Lean.Json.parse` delegates to the toolchain's `partial` parser (`Lean.Json.Parser.anyCore`), so
+  no theorem reasons about its internals. The app's theorems say what its own total functions do
+  with the text and with each value the parser can return: `Frozenkrill.parseValue` and
+  `CoreRpc.decodeValue` take parsed values (`Frozenkrill.parse` and `CoreRpc.decodeResponse` with
+  its HTTP status check are not proved), while `JsonBounds.parse_spec`, `cachedPrice_key`, and `encodeCache_valid` treat
+  `Lean.Json.parse` as an opaque step. A
+  test in `lake test` checks that the app's scanner and that parser accept the same texts.
+- The checks `onchain-create-psbt` and `onchain-create-funded-psbt` run on Core's PSBT call the
+  proved `matchesRequest`, `totalIn?`, `noInputUtxos` and `totalOut`; the functions that combine them
+  (`PsbtCommands.exact`, `PsbtCommands.funded`, `PsbtCommands.checkedTotalIn?`) are tested, not proved.
+  For `onchain-create-psbt` and `onchain-create-funded-psbt`, a witness-only input uses the
+  `witness_utxo` amount declared in the PSBT (and bare inputs on `onchain-create-psbt` rest on what
+  the node says each input is worth), so `fee_sats`, the funded fee check, and the fee ceiling rely
+  on those values. `onchain-move-utxos` uses its planned fee (over node-reported input values) for
+  `fee_sats` and `feeTooHigh`, and checks PSBT input amounts, when present, against that selected total.
+- `MoveUtxos.accept_conserves` and the check on an LNURL invoice take the parsed PSBT and the
+  decoded invoice as given. `PsbtCli.inspect` and the invoice decoder use the `secp256k1` library
+  for key and signature checks. `lake test` shows `ln-generate-invoice` refusing an invoice that
+  fails the check.
+- The fee ceiling is measured against the size predicted for P2WPKH inputs and 22-byte output
+  scripts, not the size of the signed transaction.
+- Base58Check is proved sound (an accepted string has a matching checksum). It gives no guaranteed
+  detection of typing errors, so none is claimed.
+
+## What is assumed
+
+- **The Lean kernel** and the three standard axioms, `propext`, `Classical.choice` and `Quot.sound`.
+- **The Lean compiler and runtime.** Proofs are about definitions; the compiler translates them. Its
+  substitutions are limited to the toolchain's own and the three `@[csimp]` theorems in
+  `Bitcoin/Base58.lean`, each of which is a proved equation.
+- **The native code**, all Rust, each binding with a C shim that only converts Lean objects:
+  signing in `packages/secp256k1` over k256, `packages/http-rust` over ureq, rustls and ring, and the
+  private-file writer. Lean sees their functions as opaque. They have tests, not proofs.
+- **The specifications as transcribed**: `Sha256/Spec.lean` for FIPS 180-4, and the polynomial,
+  alphabets and tables of the other codecs, which the Published vectors anchor.
+- **The operating system** for entropy, files and the network, and **the services** for their answers.

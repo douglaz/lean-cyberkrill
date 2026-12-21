@@ -1,0 +1,133 @@
+# Reference differences
+
+## Differences from the Reference
+
+Where the port gives a different answer from the Reference for input a person might really use, the
+reason is one of these.
+
+**Amounts and JSON numbers**
+- Amounts are exact integers of millisatoshi and prices are exact decimals. The Reference rounds
+  through binary64 and saturates at 64 bits, so its last digits can differ.
+- A fee from `--fee-rate` is the exact product of size and rate, rounded half up to a whole satoshi. The
+  Reference can land one satoshi lower: 110 vB at 1.15 sat/vB is 126.5, which is 127 here and 126 there.
+- Precision below one millisatoshi is refused, as are exponent forms and `inf`, `nan` and `infinity` in
+  amounts.
+- `--fee-rate` and `--fee` need a unit, such as `15sats`; a bare number is refused with
+  `feeUnitRequired`. The Reference reads it as BTC.
+- The help for price conversion says nine feeds with a quorum of three, which is what both do.
+- A fiat amount for an output is rounded once, half up to a whole satoshi, from the exact quotient,
+  and a fiat `--max-amount` once, down to a whole satoshi.
+
+**BOLT #11**
+- The signing hash covers the invoice as written, as BOLT #11 says. The Reference hashes a re-encoding,
+  so on an invoice whose amount has leading zeros the two recover different payee keys.
+- Non-canonical padding in a byte-valued field (`nonCanonicalPadding`) and leading zeros in `x`, `c` or
+  `9` (`leadingZero`) are refused.
+
+**PSBT**
+- Version 2 PSBTs (BIP370) are decoded; the Reference fails on them.
+- Refused, where the Reference accepts: non-canonical CompactSize key types and proprietary subtypes, a
+  global extended key whose path length differs from its depth, and version 2 fields in a version 0
+  PSBT.
+- `onchain-decode-psbt` gives an input a value only when the PSBT justifies it: a previous
+  transaction under another identifier, or one that disagrees with the witness output beside it,
+  gives none. Totals are exact sums that never wrap at 64 bits. `total_input_value` is `null` when
+  an input has no value, and `fee` is `null` unless every input has one and the inputs cover the
+  outputs; the Reference prints 0 when the outputs exceed the inputs. Among the published BIP174,
+  BIP370 and BIP371 valid vectors this changes one output: the fee of "PSBT with 0 inputs" is `null`.
+
+**Creating PSBTs** (see [Signing](cli-usage.md#signing))
+- `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos` refuse a PSBT from
+  Bitcoin Core that is not the transaction requested (`psbtRequestMismatch`) or whose own input
+  values do not give the fee reported (`psbtFeeMismatch`); a funded PSBT with an input whose value
+  it does not carry is refused the same way. The Reference makes neither check.
+- The addresses are read for the network given by `--network`, which the Reference ignores on these
+  commands. A regtest, testnet or signet address now needs its `--network`; without it the command
+  is refused with `psbtRequestMismatch` after Core has answered.
+- `fee_sats` of `onchain-create-psbt` is inputs less outputs computed from the PSBT's input values
+  (when present, trusting `witness_utxo` on witness-only inputs) or from the node's UTXO/transaction
+  lookup. The Reference prints 0, or with `--fee-rate` a prediction that the PSBT need not pay.
+  `--fee-rate` is still accepted there and changes nothing. Outputs worth more than the inputs are
+  refused with `insufficientFunds`, and an input whose value the node cannot give fails with the
+  node's error.
+- An outpoint given twice, or once and again through a descriptor, is refused with
+  `duplicateInput`. Without the refusal Core builds a PSBT that spends it twice, which no node
+  accepts, and `onchain-move-utxos` would count its value twice.
+- A fee above 10,000 sat/vB is refused with `feeTooHigh` unless `--allow-high-fee` is given.
+
+**LNURL**
+- URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,
+  IPv6, other IPv4 spellings, non-ASCII hosts and `xn--` hosts are refused with `unsupportedUrlForm`,
+  and other schemes with `unsupportedScheme`.
+- `ln-generate-invoice` refuses an invoice that is not for the amount asked, or whose description
+  hash is not the SHA-256 of the metadata the service sent, with `lnurlInvoiceMismatch` (LUD-06).
+  The Reference does not make this check.
+
+**Files and flags**
+- `generate-mnemonic -o FILE` creates a new file with mode `0600` and refuses an existing path with
+  `outputPathExists`. The Reference overwrites the file with default permissions.
+- `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
+  that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason.
+- `version` prints the port's own version, `1.0.0`. The Reference at its pinned commit prints `0.2.0`.
+
+**Services**
+- Before listing a descriptor's coins, both ask Bitcoin Core to import the descriptor and carry on if
+  Core refuses. The Reference's request has a range and a label together, which Core 31.1 refuses for
+  every descriptor, so it lists only coins the wallet already watched. The port sends the range with
+  a ranged descriptor and the label with a single one, and imports each branch of a `<0;1>`
+  descriptor.
+- `fm-fetch-config` asks each guardian for `/config`, as the Reference does. The public fedimintd
+  guardians the Live suite reaches have no such page: they answer `GET` with status 405 and `POST`
+  as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
+  or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTP(S) and reads
+  guardian names and the consensus version from that reply.
+- `fm-fetch-config` checks the configuration against the invite's federation ID. Fedimint derives
+  that ID from `api_endpoints`: the SHA-256 of their consensus encoding (peer id, URL and name of
+  each guardian, in peer order). A `client_config` reply states no ID, so the port recomputes it and
+  refuses a mismatch with `fmFederationIdMismatch`, malformed endpoints with `fmInvalidApiEndpoints`
+  or `fmInvalidPeerId`. A `/config` reply is checked the same way when its endpoints hold URL and
+  name; a stated `federation_id` must match too. The Reference compares only a stated
+  `federation_id` and otherwise trusts the invite with a warning, which the port still prints for a
+  `/config` reply that holds URLs alone and states no ID.
+
+**`onchain-dca-report`**
+- Only Bitcoin Core is read. `--electrum` and `--esplora` are refused with `unsupportedBackend`.
+- `--rpc-url`, `--rpc-user` and `--rpc-password` are accepted, as on the other Core commands; the
+  Reference takes only `--bitcoin-dir` and uses HTTP on the IPv4 loopback address at port 8332.
+- The `backend` field is the Reference's: Rust's debug form of its backend,
+  `BitcoinCore { bitcoin_dir: "…" }`. The port writes the directory with the ASCII escapes of that
+  form (`\n`, `\r`, `\t`, `\0`, `\\`, `\"`, and `\u{…}` for the other control characters) and
+  leaves every other character as it is. Rust also escapes some non-ASCII characters, by a Unicode
+  table the port does not carry, so a directory name with such a character prints differently.
+  With `--rpc-user` and `--rpc-password` the field is `BitcoinCore { rpc_credentials }`.
+- When `<0;1>` is the only multipath selector, Core validates the original descriptor and its
+  checksum if present. The port omits that checksum when scanning each branch. The Reference
+  keeps it on both branches, where it no longer matches, so Core refuses the scan.
+- Prices and figures are exact decimals; a quotient that repeats is printed to 24 places. The
+  Reference computes in binary64.
+- A price lookup sends `User-Agent: cyberkrill/1.0.0`. CoinGecko answers a request without one
+  with status 403, which is read as a day without a price.
+  It sends no `Referer` on a redirect.
+- `--currency` is one to sixteen ASCII letters or digits (`invalidCurrency` otherwise), since it
+  becomes part of a cache file's name.
+- A cache file is at most 1 MiB and holds `date` and `currency` strings and a `price` number.
+- A block time from year 10000 on gives the date `unknown`.
+
+**Network limits.** The Reference sets no time limits on invoice and guardian requests, and 30
+seconds on a price lookup of `onchain-dca-report`. The port's defaults and the flags that change
+them are under [Time limits](cli-usage.md#time-limits). A reply to an invoice request, a guardian request, a
+Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB.
+
+- JSON replies to `ln-generate-invoice`, `fm-fetch-config`, Bitcoin Core calls and
+  `onchain-dca-report` price history, its cache files, and the invoice, invite and wallet-export
+  files the commands read may hold numbers of at most 2048 characters, 1024 digits and an exponent
+  of at most 1024, and nesting of at most 127 levels (fiat price-feed replies enforce nesting up
+  to 127 levels, exact decimal bounds on selected quotes, and binary64 finite range on
+  non-selected numbers). A URL or redirect target in `fm-fetch-config` may be at most 8192 bytes.
+- ureq reads each reply to `fm-fetch-config` before the port sees it. It parses the response head
+  with httparse's default rules, as the Reference's client does, and decodes chunked bodies by its
+  own rules. ureq drops the trailer lines of a chunked body; http-rust keeps them and the port
+  checks them with the field grammar it applies to the head and the Reference client's limits, so
+  a trailer that is not a valid field, 100 trailer fields or a 16 KiB trailer section makes the
+  reply a failed read, as in the Reference. A field name repeated around other fields reaches the
+  port with its values together, in the order received. Conforming servers send none of these.
