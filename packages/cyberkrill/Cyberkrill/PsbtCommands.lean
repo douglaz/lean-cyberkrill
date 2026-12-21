@@ -245,6 +245,22 @@ def created (allowHighFee : Bool) (tx : Transaction) (total : Nat) (psbt : Strin
   withinCeiling allowHighFee tx feeSats
   return { psbt, feeSats, changePosition := .null }
 
+def fundedScript (net : Address.Network) : Option String → Except Error (Option ByteArray)
+  | none => .ok none
+  | some address => (Address.decodeScript net address).map some |>.mapError (fun _ => mismatch)
+
+def fundedPosition (size : Nat) (position : Int) : Except Error (Option Nat) :=
+  if position = -1 then .ok none
+  else if 0 ≤ position ∧ position.toNat < size then .ok (some position.toNat)
+  else .error mismatch
+
+def fundedFee (raw : Json) : Except Error Nat := do
+  let rawFee ← (raw.getObjVal? "fee").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
+  let fee ← exactWholeSat (← (CoreRpc.amount rawFee).mapError (fun e => Error.onchain e.message))
+  let feeSats := fee.msat / 1000
+  if feeSats ≤ 18446744073709551615 then return feeSats
+  throw (.onchain "invalidFee: Fee exceeds unsigned 64-bit satoshis")
+
 /-- `onchain-create-funded-psbt`'s answer from the node's reply: the PSBT has locktime zero,
 spends every input asked for, pays exactly the outputs asked for and at most one more, at the
 change position the node names and to the change address when one was asked for. The PSBT
@@ -253,22 +269,11 @@ def funded (net : Option Address.Network) (allowHighFee : Bool) (inputs : Array 
     (outputs : Array (String × Amount)) (change : Option String) (raw : Json) : Except Error Result := do
   let psbt ← (raw.getObjValAs? String "psbt").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
   let (tx, fields) ← inspected psbt
-  let rawFee ← (raw.getObjVal? "fee").mapError (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
-  let fee ← exactWholeSat (← (CoreRpc.amount rawFee).mapError (fun e => Error.onchain e.message))
-  let feeSats := fee.msat / 1000
-  unless feeSats ≤ 18446744073709551615 do
-    throw (.onchain "invalidFee: Fee exceeds unsigned 64-bit satoshis")
+  let feeSats ← fundedFee raw
   let some net := net | throw mismatch
-  let script ← match change with
-    | none => pure none
-    | some address => match Address.decodeScript net address with
-      | .ok script => pure (some script)
-      | .error _ => throw mismatch
+  let script ← fundedScript net change
   let changePosition ← (raw.getObjValAs? Int "changepos").mapError (fun _ => mismatch)
-  let position ← if changePosition = -1 then pure none
-    else if 0 ≤ changePosition && changePosition.toNat < tx.outputs.size then
-      pure (some changePosition.toNat)
-    else throw mismatch
+  let position ← fundedPosition tx.outputs.size changePosition
   matched (.funded script position) (request net inputs outputs) tx
   let some total := Psbt.totalIn? tx fields | throw feeMismatch
   unless Psbt.totalOut tx + feeSats = total do throw feeMismatch
@@ -295,15 +300,17 @@ inductive InputReply where
   | txout (unspent : Json)
   | rawTx (raw : Json) (vout : Nat)
 
-/-- Decode one input's Core RPC reply and add its whole-satoshi value to `total`, refusing
-fractional satoshis individually before they can enter a sum. -/
+/-- Validate each reply before it can enter the input total. -/
+def inputReplyAmount : InputReply → Except Error Amount
+  | .txout unspent => do
+    let value ← (unspent.getObjVal? "value").mapError
+      (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
+    rpcInputAmount value
+  | .rawTx raw vout => requestedValue raw vout
+
+/-- Decode one input's Core RPC reply and add its whole-satoshi value to `total`. -/
 def addInputReply (total : Nat) (reply : InputReply) : Except Error Nat := do
-  let amount ← match reply with
-    | .txout unspent =>
-      let value ← (unspent.getObjVal? "value").mapError
-        (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
-      rpcInputAmount value
-    | .rawTx raw vout => requestedValue raw vout
+  let amount ← inputReplyAmount reply
   return total + amount.msat / 1000
 
 /-- Decode and sum Core input-value replies in whole satoshis, refusing fractional satoshis
@@ -315,7 +322,7 @@ def sumInputReplies (replies : List InputReply) : Except Error Nat :=
 set, the mempool included, or else from the transaction that made it, which a spent output needs
 and only a node that indexes transactions can give. -/
 def inputTotal (client : CoreRpc.Client) (inputs : Array CoreRpc.Input) : IO (Except Error Nat) := do
-  let mut total := 0
+  let mut replies : Array InputReply := #[]
   for input in inputs do
     let unspent ← match ← rpc (client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true]) with
       | .error e => return .error e
@@ -326,10 +333,10 @@ def inputTotal (client : CoreRpc.Client) (inputs : Array CoreRpc.Input) : IO (Ex
         match ← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true]) with
         | .error e => return .error e
         | .ok raw => pure (.rawTx raw input.vout)
-    match addInputReply total reply with
+    match inputReplyAmount reply with
     | .error e => return .error e
-    | .ok next => total := next
-  return .ok total
+    | .ok _ => replies := replies.push reply
+  return sumInputReplies replies.toList
 
 /-- Expand, probe and submit using one supplied client, including its limits. Nothing is handed
 on unless the node's PSBT is the transaction requested. -/

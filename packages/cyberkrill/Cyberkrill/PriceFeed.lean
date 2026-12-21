@@ -239,13 +239,23 @@ def parse (source currency body : String) : Except String (Option Exact) := do
     unless (quoted && used.contains i) || finiteJsonNumber numbers[i]! do throw invalid
   result
 
-def median (values : Array Exact) : Option Exact := do
-  if values.isEmpty then none else do
-    let sorted := values.qsort Exact.lt
-    let middle := sorted.size / 2
-    if sorted.size % 2 == 0 then
-      return ((← sorted[middle - 1]?).add (← sorted[middle]?)).div ⟨2, 1⟩
-    else sorted[middle]?
+/-- The exact arithmetic mean of the two middle prices. -/
+def mean (a b : Exact) : Exact :=
+  Exact.ofRatio (a.numerator * b.denominator + b.numerator * a.denominator)
+    (2 * (a.denominator * b.denominator))
+
+def medianSorted (sorted : List Exact) : Option Exact := do
+  let upper ← sorted[sorted.length / 2]?
+  if sorted.length % 2 == 0 then
+    return mean (← sorted[(sorted.length - 1) / 2]?) upper
+  else
+    return upper
+
+def median (values : Array Exact) : Option Exact :=
+  medianSorted (values.toList.mergeSort Exact.le)
+
+def quoteLE (a b : Quote) : Bool :=
+  a.price.lt b.price || (a.price.equal b.price && a.source ≤ b.source)
 
 def spreadWarning (p : Price) : String := Id.run do
   let some lo := p.sources[0]? | return ""
@@ -260,12 +270,11 @@ def aggregate (currency : String) (quotes : Array Quote) : Except String Price :
   if quotes.size < 3 then
     let word := if quotes.size == 1 then "feed" else "feeds"
     throw s!"Only {quotes.size} BTC price {word} responded for {currency}; need at least 3 to compute a manipulation-resistant median"
-  for q in quotes do
-    if q.price.numerator == 0 || q.price.denominator == 0 then throw "Invalid BTC price"
-  let sources := quotes.qsort fun a b =>
-    a.price.lt b.price || (a.price.equal b.price && a.source < b.source)
-  let some price := median (sources.map (·.price)) | throw "At least one BTC price source is required"
-  return ⟨currency, price, sources⟩
+  unless quotes.toList.all (fun q => q.price.numerator != 0 && q.price.denominator != 0) do
+    throw "Invalid BTC price"
+  let sources := quotes.toList.mergeSort quoteLE
+  let some price := median (sources.map (·.price)).toArray | throw "At least one BTC price source is required"
+  return ⟨currency, price, sources.toArray⟩
 
 def breadcrumb (p : Price) : String :=
   s!"[price-feed] median BTC/{p.currency} = {p.price.fixed 2} from {p.sources.size} feeds: " ++

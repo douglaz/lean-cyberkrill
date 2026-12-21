@@ -1,4 +1,4 @@
--- Copied from febyeji/lean-miniscript @ cb9bc5f2f80987ad18b696a9c660f90f4bc1b6bd, LeanMiniscript/Bitcoin/Base64.lean L1-79; MIT, see LICENSE-miniscript
+-- Adapted from https://github.com/febyeji/lean-miniscript @ cb9bc5f2f80987ad18b696a9c660f90f4bc1b6bd, LeanMiniscript/Bitcoin/Base64.lean L1-79; MIT, see LICENSE-miniscript
 namespace Bitcoin.Base64
 
 /-! RFC4648 section 4 Base64 with mandatory padding. Decoding is strict: the
@@ -13,23 +13,25 @@ and strict rejection vectors in `Base64Examples`.
 def alphabet : Array Char :=
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toList.toArray
 
-private def symbol (value : Nat) : Char := alphabet[value % 64]!
+def symbol (value : Nat) : Char :=
+  let i := value % 64
+  Char.ofNat (if i < 26 then i + 65 else if i < 52 then i + 71
+    else if i < 62 then i - 4 else if i = 62 then 43 else 47)
 
-private def encodeGroup : List UInt8 → List Char
+def encodeGroup : List UInt8 → List Char
   | [a] =>
-      let n := a.toNat * 65536
-      [symbol (n / 262144), symbol (n / 4096), '=', '=']
+    [symbol (a.toNat / 4), symbol (a.toNat % 4 * 16), '=', '=']
   | [a, b] =>
-      let n := a.toNat * 65536 + b.toNat * 256
-      [symbol (n / 262144), symbol (n / 4096), symbol (n / 64), '=']
+    [symbol (a.toNat / 4), symbol (a.toNat % 4 * 16 + b.toNat / 16),
+      symbol (b.toNat % 16 * 4), '=']
   | a :: b :: c :: _ =>
-      let n := a.toNat * 65536 + b.toNat * 256 + c.toNat
-      [symbol (n / 262144), symbol (n / 4096), symbol (n / 64), symbol n]
+    [symbol (a.toNat / 4), symbol (a.toNat % 4 * 16 + b.toNat / 16),
+      symbol (b.toNat % 16 * 4 + c.toNat / 64), symbol (c.toNat % 64)]
   | [] => []
 
 /-- Groups go into an accumulator, so the traversal is tail recursive and
 large inputs do not grow the call stack. -/
-private def encodeList (fuel : Nat) (bytes : List UInt8) : List Char :=
+def encodeList (fuel : Nat) (bytes : List UInt8) : List Char :=
   go fuel bytes #[]
 where
   go : Nat → List UInt8 → Array Char → List Char
@@ -42,32 +44,34 @@ where
 def encode (bytes : ByteArray) : String :=
   String.ofList (encodeList bytes.size bytes.data.toList)
 
-private def value (char : Char) : Option Nat :=
-  if 'A' ≤ char ∧ char ≤ 'Z' then some (char.toNat - 'A'.toNat)
-  else if 'a' ≤ char ∧ char ≤ 'z' then some (char.toNat - 'a'.toNat + 26)
-  else if '0' ≤ char ∧ char ≤ '9' then some (char.toNat - '0'.toNat + 52)
-  else if char = '+' then some 62
-  else if char = '/' then some 63
+def value (char : Char) : Option Nat :=
+  let n := char.toNat
+  if 65 ≤ n ∧ n ≤ 90 then some (n - 65)
+  else if 97 ≤ n ∧ n ≤ 122 then some (n - 71)
+  else if 48 ≤ n ∧ n ≤ 57 then some (n + 4)
+  else if n = 43 then some 62
+  else if n = 47 then some 63
   else none
 
-private def decodeGroup (last : Bool) : List Char → Option (List UInt8)
-  | [a, b, '=', '='] => do
-      guard last
-      let n := (← value a) * 262144 + (← value b) * 4096
-      guard (n % 65536 == 0)
-      return [UInt8.ofNat (n / 65536)]
-  | [a, b, c, '='] => do
-      guard last
-      let n := (← value a) * 262144 + (← value b) * 4096 + (← value c) * 64
-      guard (n % 256 == 0)
-      return [UInt8.ofNat (n / 65536), UInt8.ofNat (n / 256)]
+def decodeGroup (last : Bool) : List Char → Option (List UInt8)
   | [a, b, c, d] => do
-      let n := (← value a) * 262144 + (← value b) * 4096 + (← value c) * 64 + (← value d)
-      return [UInt8.ofNat (n / 65536), UInt8.ofNat (n / 256), UInt8.ofNat n]
+    let x ← value a
+    let y ← value b
+    let first := UInt8.ofNat (x * 4 + y / 16)
+    if c = '=' then
+      if last && d == '=' && y % 16 == 0 then some [first] else none
+    else do
+      let z ← value c
+      let second := UInt8.ofNat (y % 16 * 16 + z / 4)
+      if d = '=' then
+        if last && z % 4 == 0 then some [first, second] else none
+      else do
+        let w ← value d
+        return [first, second, UInt8.ofNat (z % 4 * 64 + w)]
   | _ => none
 
 /-- Tail recursive, like `encodeList`. -/
-private def decodeList (fuel : Nat) (chars : List Char) : Option (List UInt8) :=
+def decodeList (fuel : Nat) (chars : List Char) : Option (List UInt8) :=
   go fuel chars #[]
 where
   go : Nat → List Char → Array UInt8 → Option (List UInt8)
