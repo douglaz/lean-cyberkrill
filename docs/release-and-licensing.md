@@ -17,8 +17,8 @@ or provenance file beside them.
   (`curl -fsS https://api.github.com/repos/douglaz/lean-cyberkrill`).
 - `nix develop -c lake reservoir-config`, run in each of the seven packages, reports
   `"license": "MIT OR Apache-2.0"` and `licenseFiles` naming the root `LICENSE-MIT` and
-  `LICENSE-APACHE` (through `../../`). The six library packages report `"readmeFile": "README.md"`,
-  their own README; the app reports `"readmeFile": null`. Every package reports an empty
+  `LICENSE-APACHE` (through `../../`). All seven packages report `"readmeFile": "README.md"`,
+  their own README. Every package reports an empty
   `homepage`.
 - The docstring of `license` in Lake v4.35.0 (`Lake/Config/PackageConfig.lean`) still says
   Reservoir "currently only supports single identifier SPDX expressions". Reservoir's indexer

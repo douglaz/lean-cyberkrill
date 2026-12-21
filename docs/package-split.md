@@ -37,7 +37,7 @@ the test drivers and scripts (Lean, Python); test data is counted apart.
 - **What a split repository needs**: a root `lakefile.lean`, `lake-manifest.json` and
   `lean-toolchain`; copies of `LICENSE-MIT` and `LICENSE-APACHE` at its root (the lakefiles now name
   them through `../../`); a `README.md` (Reservoir shows it, and `reservoir-config` reports
-  `"readmeFile": null` today); git requires with pinned revisions in place of the path requires;
+  `"readmeFile": "README.md"` when present); git requires with pinned revisions in place of the path requires;
   version tags; its own CI with the proof-bar checks, since `lake check` from the app is what now
   checks axioms and kernel replay for every library module; and the third-party notices beside the
   files they cover.
