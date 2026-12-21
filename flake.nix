@@ -71,7 +71,7 @@
       # Every package, in dependency order; the app comes last.
       lakePackages = [ "sha256" "secp256k1" "bitcoin" "lightning" "fedimint-invite" "http-rust" "cyberkrill" ];
 
-      # The repository's Rust code (rust/, one Cargo workspace): secp256k1's curve operations over
+      # The repository's Rust code (rust/, one Cargo workspace): secp256k1's signing over
       # k256, and http-rust's HTTP(S) over ureq and rustls with ring plus the app's private-file
       # writer. Cargo.lock pins every crate; each is a fixed-output fetch, so the build itself is
       # offline. It installs three static libraries: liblck_secp.a (the secp256k1 package alone),

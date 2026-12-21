@@ -8,13 +8,13 @@ open System (FilePath)
 
 package secp256k1 where
   version := v!"1.0.0-rc1"
-  description := "secp256k1 over Rust's k256: pubkey parsing, ECDSA verify, recovery and signing"
+  description := "Pure Lean secp256k1 validation, ECDSA verification and recovery with k256 signing"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩,
     ⟨`warningAsError, true⟩, ⟨`linter.extra, true⟩, ⟨`linter.extra.dupNamespace, false⟩]
 
-/-- The marshalling shim between Lean objects and the Rust functions. -/
+/-- The marshalling shim between Lean objects and the Rust signer. -/
 target secpShim (pkg) : FilePath := do
   let src ← inputFile (pkg.dir / "link_shim.c") true
   buildO (pkg.buildDir / "c" / "link_shim.o") src
