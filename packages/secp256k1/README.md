@@ -1,17 +1,17 @@
 # secp256k1
 
-Lean bindings for secp256k1: public-key parsing, ECDSA verification, public-key recovery and
-recoverable signing, implemented in Rust over RustCrypto's pure-Rust, constant-time
-[k256](https://github.com/RustCrypto/elliptic-curves/tree/master/k256) with libsecp256k1 0.8.0's
-accept and refuse rules. The binding links no C library (executables still link Lean's runtime libraries). The only Lean dependency is the toolchain; the
-native library comes from the build environment.
+Strict DER parsing, SEC1 and BIP340 public-key validation, compression, ECDSA verification,
+and public-key recovery in pure Lean 4. Constant-time RFC 6979 signing uses RustCrypto's
+[k256](https://github.com/RustCrypto/elliptic-curves/tree/master/k256).
+The public operations follow libsecp256k1 0.8.0's accept and refuse rules.
+The only Lean dependency is the toolchain. The signer links no third-party C library.
 
 ## Native code and environment
 
 - [`rust/secp`](../../rust/secp) (at the repository root): the Rust crate `lck-secp-core`, built
   from the workspace's committed `rust/Cargo.lock` (k256 0.13.4 and the RustCrypto crates it uses).
-  Every length check, parse and curve operation is made here.
-- `link_shim.c`: the shim between Lean objects and the Rust functions. It converts byte arrays to
+  The crate implements recoverable ECDSA signing.
+- `link_shim.c`: the shim between Lean objects and the Rust signing function. It converts byte arrays to
   pointer and length pairs and results back to Lean objects, and holds no other logic.
 
 An executable links one Rust static library at most: two would each carry Rust's standard library
@@ -40,28 +40,24 @@ pins; the library itself reads none of them.
 
 ## Rules kept from libsecp256k1
 
-The functions answer as the earlier libsecp256k1 0.8.0 binding did, where k256's own interface
-would answer differently:
+The functions preserve the acceptance and refusal rules of the earlier libsecp256k1 0.8.0 binding.
 
 - `isValidDerSignature` follows `secp256k1_ecdsa_signature_parse_der`: strict DER encoding, with a
   well-encoded integer that is negative, longer than 32 bytes or at least the group order still
-  accepted (libsecp256k1 reads it as zero, which no verification accepts). k256's
-  `Signature::from_der` refuses those, so the DER rule is written out in `rust/secp/src/der.rs`.
+  accepted (libsecp256k1 reads it as zero, which no verification accepts).
 - `compressPubkey` accepts a 65-byte hybrid key (06 with an even y, 07 with an odd y), as
   `secp256k1_ec_pubkey_parse` does; `isValidPubkey` and `verify` refuse every hybrid key.
 - `verify` refuses a high-S signature without normalising it, and r or s that is zero or at
   least the group order.
-- `recover` keeps a high-S signature as given. k256's `recover_from_prehash` verifies the key it
-  recovers and so refuses high-S, so the recovery arithmetic is written out over k256's points.
+- `recover` keeps high-S and returns the key for the given signature and recovery id.
 - `sign` uses RFC 6979 with SHA-256 and no extra entropy, and emits a low-S signature with its
   recovery id. It reproduces the published low-S BOLT #11 signatures byte for byte and emits the
   low-S equivalent for the high-S vector on line 762, as checked by `Secp256k1Tests.lean`.
-- `contextRoundTrip` has no context left to create: the Rust code keeps no state, and it returns
-  true. It stays so the interface does not change.
+- `contextRoundTrip` returns true in Lean and preserves the existing IO interface.
 
 ## Entry points
 
-All in `Secp256k1`, pure functions over borrowed byte arrays:
+The entry points are in `Secp256k1`.
 
 | Name | What it does |
 |---|---|
@@ -76,17 +72,25 @@ All in `Secp256k1`, pure functions over borrowed byte arrays:
 
 The pure libraries never import this package. They take curve operations as a structure of
 functions (`Bitcoin.Psbt.PubkeyCapability`, `Lightning.Bolt11.Curve`), which the cyberkrill app
-fills from these bindings, so a verified implementation can replace them.
+fills from this package.
 
 ## What is proved and assumed
 
-Nothing is proved here: every function is an `@[extern]` call through the C shim into Rust,
-listed in `scripts/proof-bar-allowlist.txt`. Correctness is k256's, and that of the DER and
-recovery code in `rust/secp`. `lake test` checks the bindings
-against the BOLT #11 specification's signatures, BIP340's public-key vectors and Wycheproof's
-ECDSA verification and DER vectors.
+`ProofPin` fixes the statements for strict DER grammar, SEC1 and x-only key validation,
+compression validity, idempotence and exact tag-04 output, and ECDSA verification and recovery.
+The ECDSA statements fix the Jacobian scan and affine conversion equations, and recovery fixes the
+compressed key's length, parity byte and x-coordinate.
+
+The Lean proofs leave x-only quadratic-residue completeness unproved. They show that an accepted
+x-only key has a field square root. The converse, that every in-range x with a field square root
+is accepted, remains open here. The proofs also leave elliptic-curve group-law associativity and
+the correspondence of the modular arithmetic with a prime field unproved.
+
+`Vectors` checks published BIP174 and BIP340 inputs in the kernel. `lake test` also checks
+BOLT #11 invoice signatures, all pinned BIP340 public-key vectors, and Wycheproof ECDSA
+verification and DER vectors. The signing path relies on k256 and its Rust dependencies.
 
 ## Stability
 
-The package has no `ProofPin`. Once released, any change to the function names and argument
-conventions above comes with a version bump. Current pre-release version: `1.0.0-rc1`.
+Once released, changes to the pinned statements and to the public function names or argument
+conventions come with a version bump. Current pre-release version: `1.0.0-rc1`.

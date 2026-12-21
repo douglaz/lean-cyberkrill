@@ -2,7 +2,7 @@
 # Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 # Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 #
-# What native code an executable carries. The curve operations, HTTP and TLS are Rust (rust/: k256;
+# What native code an executable carries. ECDSA signing, HTTP and TLS are Rust (rust/: k256;
 # ureq, rustls, ring), linked as one Rust static library; no C secp256k1, HTTP or TLS library may
 # be linked, statically or dynamically.
 #
@@ -14,11 +14,9 @@
 #
 # Both modes check that:
 #   (n1) The executable defines `rust_eh_personality` exactly once. The musl link trace checks
-#        which archives contributed members. Each Rust entry point and Lean shim function is
-#        defined exactly once: those of
-#        secp256k1 (lck_rs_secp_*, lck_secp_*) and of http-rust (lck_rs_http_*,
-#        lck_rs_private_file_write, lck_http_*, lck_write_private_file). With --package, the
-#        other package's are defined nowhere;
+#        which archives contributed members. All defined symbols with binding prefixes
+#        must match the selected package's expected entry points exactly, each defined once
+#        as text. Dynamic exports with these prefixes may only name those entry points.
 #   (n2) no symbol of libsecp256k1, libcurl, OpenSSL or a former libcurl dependency is defined or
 #        imported in the symbol table or (dynamic mode) the dynamic one: libsecp256k1 (secp256k1_, and the
 #        rustsecp256k1_ prefix of its copy in the Rust secp256k1-sys crate), libcurl (curl_,
@@ -52,7 +50,7 @@ fi
 [[ $# == 1 ]] || usage_error "$usage"
 exe=$1
 [[ -f $exe ]] || usage_error "missing file: $exe"
-for tool in file readelf ldd nm grep awk sort; do
+for tool in file readelf ldd nm grep awk sort comm; do
     command -v "$tool" >/dev/null || usage_error "required tool missing: $tool"
 done
 readelf -h "$exe" >/dev/null 2>&1 || usage_error "not an ELF file: $exe"
@@ -61,36 +59,81 @@ fail() { printf '%s\n' "$*" >&2; failed=1; }
 printf 'native dependency audit (%s, %s): %s\n' "$([[ $static == 1 ]] && echo static || echo dynamic)" "$package" "$exe"
 
 symbols=$(nm --defined-only -- "$exe" 2>&1) || usage_error "nm failed for $exe: $symbols"
-secp_entries=(lck_rs_secp_context_round_trip lck_rs_secp_pubkey_parse lck_rs_secp_xonly_pubkey_parse
-    lck_rs_secp_der_signature_parse lck_rs_secp_compress_pubkey lck_rs_secp_verify lck_rs_secp_recover
-    lck_rs_secp_sign lck_secp_context_round_trip lck_secp_pubkey_parse lck_secp_xonly_pubkey_parse
-    lck_secp_der_signature_parse lck_secp_compress_pubkey lck_secp_verify lck_secp_recover lck_secp_sign)
+secp_entries=(lck_rs_secp_sign lck_secp_sign)
 http_entries=(lck_rs_http_perform lck_rs_http_response_free lck_rs_http_version
     lck_rs_private_file_write lck_http_request lck_http_version lck_write_private_file)
 case $package in
-    app) once=(rust_eh_personality "${secp_entries[@]}" "${http_entries[@]}"); none=() ;;
-    secp256k1) once=(rust_eh_personality "${secp_entries[@]}"); none=("${http_entries[@]}") ;;
-    http-rust) once=(rust_eh_personality "${http_entries[@]}"); none=("${secp_entries[@]}") ;;
+    app) entries=("${secp_entries[@]}" "${http_entries[@]}") ;;
+    secp256k1) entries=("${secp_entries[@]}") ;;
+    http-rust) entries=("${http_entries[@]}") ;;
 esac
-definitions() { awk -v name="$1" '$NF == name && $(NF-1) ~ /^[Tt]$/ {n++} END {print n+0}' <<<"$symbols"; }
-for entry in "${once[@]}"; do
-    found=$(definitions "$entry")
-    printf 'definitions of %s: %s\n' "$entry" "$found"
-    [[ $found == 1 ]] || fail "(n1) expected exactly one executable definition of $entry, found $found"
-done
-for entry in "${none[@]}"; do
-    found=$(definitions "$entry")
-    printf 'definitions of %s: %s\n' "$entry" "$found"
-    [[ $found == 0 ]] || fail "(n1) $entry belongs to the other package but is defined $found times"
-done
+symbol_type_and_name() {
+    awk '
+        /^[0-9a-fA-F]+ [A-Za-z?] / {
+            line = $0
+            sub(/^[0-9a-fA-F]+ /, "", line)
+            print substr(line, 1, 1) " " substr(line, 3)
+            next
+        }
+        /^[[:space:]]+[A-Za-z?] / {
+            line = $0
+            sub(/^[[:space:]]+/, "", line)
+            print substr(line, 1, 1) " " substr(line, 3)
+        }
+    '
+}
+binding_prefix='^(lck_rs_secp_|lck_secp_|lck_rs_http_|lck_http_|lck_rs_private_file_|lck_write_private_file)'
+binding_names() {
+    symbol_type_and_name | awk -v re="$binding_prefix" -v text_only="${1:-0}" '
+        {
+            type = substr($0, 1, 1)
+            name = substr($0, 3)
+            if ((!text_only || type ~ /^[Tt]$/) && name ~ re) print name
+        }
+    ' | sort
+}
+expected=$(printf '%s\n' "${entries[@]}" | sort)
+actual=$(binding_names 0 <<<"$symbols")
+text_entries=$(binding_names 1 <<<"$symbols")
+if [[ $actual != "$expected" ]]; then
+    fail "(n1) binding definitions differ from the expected list for $package"
+    printf 'expected:\n%s\nactual:\n%s\n' "$expected" "$actual" >&2
+elif [[ $text_entries != "$expected" ]]; then
+    fail "(n1) expected one executable definition of each binding entry point for $package"
+    printf 'expected:\n%s\nexecutable definitions:\n%s\n' "$expected" "$text_entries" >&2
+else
+    printf 'binding definitions:\n%s\n' "$actual"
+fi
+personality=$(symbol_type_and_name <<<"$symbols" | awk 'substr($0, 1, 1) ~ /^[Tt]$/ && substr($0, 3) == "rust_eh_personality" {n++} END {print n+0}')
+printf 'definitions of rust_eh_personality: %s\n' "$personality"
+[[ $personality == 1 ]] || fail "(n1) expected exactly one executable definition of rust_eh_personality"
 
 denied_symbols='^(secp256k1_|rustsecp256k1_|curl_|Curl_|SSL_|OPENSSL_|EVP_|CRYPTO_|BIO_|X509_|idn2_|unistring_|u8_normalize|u16_normalize|u32_normalize|nghttp2_|nghttp3_|ngtcp2_|libssh2_|psl_|ZSTD_|Brotli|zlibVersion|(inflate|deflate|crc32)($|@)|inflateInit|deflateInit)'
-denied_names() { awk -v re="$denied_symbols" '$NF ~ re {print}'; }
+denied_names() {
+    awk -v re="$denied_symbols" '
+        /^[0-9a-fA-F]+ [A-Za-z?] / {
+            line = $0
+            sub(/^[0-9a-fA-F]+ [A-Za-z?] /, "", line)
+            if (line ~ re) print $0
+            next
+        }
+        /^[[:space:]]+[A-Za-z?] / {
+            line = $0
+            sub(/^[[:space:]]+[A-Za-z?] /, "", line)
+            if (line ~ re) print $0
+        }
+    '
+}
 forbidden=$(denied_names <<<"$symbols")
 imports=$(nm -u -- "$exe" 2>&1) || usage_error "nm -u failed for $exe: $imports"
 forbidden_imports=$(denied_names <<<"$imports")
 if [[ $static == 0 ]]; then
     dynamic=$(nm -D --defined-only -- "$exe" 2>&1) || usage_error "nm -D failed for $exe: $dynamic"
+    unexpected_exports=$(comm -23 <(binding_names <<<"$dynamic") <(printf '%s\n' "$expected"))
+    if [[ -n $unexpected_exports ]]; then
+        fail "(n1) unexpected dynamic binding definitions for $package:"
+        printf '%s\n' "$unexpected_exports" >&2
+    fi
     forbidden+=$'\n'$(denied_names <<<"$dynamic")
     dynamic_imports=$(nm -D -u -- "$exe" 2>&1) || usage_error "nm -D -u failed for $exe: $dynamic_imports"
     forbidden_imports+=$'\n'$(denied_names <<<"$dynamic_imports")

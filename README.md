@@ -4,8 +4,9 @@ Bitcoin, Lightning and Fedimint libraries for Lean 4, and a Lean port of the
 [cyberkrill](https://github.com/douglaz/cyberkrill) command-line tool built on them.
 
 The pure Lean libraries contain proofs about the code the commands run. Two packages bind native
-code, both Rust: `secp256k1` does its curve operations with RustCrypto's k256, and `http-rust` is an
-HTTP(S) client over ureq and rustls.
+code, both Rust. `secp256k1` uses RustCrypto's k256 for constant-time RFC 6979 signing. DER parsing,
+public-key validation and compression, ECDSA verification, and recovery run in pure Lean 4.
+`http-rust` is an HTTP(S) client over ureq and rustls.
 
 The port is Equivalent to the Reference, cyberkrill at commit `27cad1faba86260b06665a89f0af5134d23525c2`.
 [`CONTEXT.md`](CONTEXT.md) defines those words, and [`plan.md`](plan.md) holds the scope, the decisions
@@ -17,7 +18,7 @@ binary.
 | Directory | Root module | Contents |
 |---|---|---|
 | `packages/sha256` | `Sha256` | SHA-256 and SHA-256d, proved against a transcription of FIPS 180-4 |
-| `packages/secp256k1` | `Secp256k1` | Public-key parsing, ECDSA verify, recover and sign, over Rust's k256 with libsecp256k1's accept and refuse rules |
+| `packages/secp256k1` | `Secp256k1` | Pure Lean DER and public-key parsing, compression, ECDSA verification and recovery, with RFC 6979 signing over k256 |
 | `packages/bitcoin` | `Bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, addresses, exact amounts, transactions, PSBT, BIP39, SLIP-132, RIPEMD-160, fee estimation |
 | `packages/lightning` | `Lightning` | BOLT #11 invoices, LNURL, Lightning addresses, LNURL-pay messages |
 | `packages/fedimint-invite` | `FedimintInvite` | Fedimint invite codes, and the federation ID a configuration's endpoints imply |
@@ -27,7 +28,7 @@ binary.
 ```
 sha256 ──► bitcoin ──► lightning
                   └──► fedimint-invite
-secp256k1 (Rust)     http-rust (Rust)
+secp256k1 (Lean + Rust signing)     http-rust (Rust)
 all six ──► cyberkrill
 ```
 
@@ -44,12 +45,10 @@ collide on its symbols), so the secp256k1 and HTTP code are library crates (`rus
 Each binding's lakefile takes `liblck_native.a` whenever the Lake workspace holds the other binding
 too, as the app's does, so every executable links exactly one of them.
 
-Each library package has a README with its entry points, what its `ProofPin` module states (for the
-five libraries that have one; `secp256k1` has no `ProofPin`), what it assumes, and the native
-libraries and environment variables of the two bindings. For those library packages, `ProofPin` is the
-stability contract: once released, a library's pinned statement does not change without a version
-bump (the app package `packages/cyberkrill` keeps its own internal `ProofPin`, and all seven packages share
-the `1.0.0-rc1` pre-release version).
+Each library package has a README with its entry points, what its `ProofPin` module states, what it
+assumes, and the native libraries and environment variables of the two bindings. For all six library
+packages, changes to released `ProofPin` statements require a version bump. The app keeps its own
+internal `ProofPin`. All seven packages share the `1.0.0-rc1` pre-release version.
 
 The four pure libraries need no native library and no environment variable.
 [`examples/consumer`](examples/consumer) is a Lake project outside `packages/` that requires them by
@@ -343,7 +342,7 @@ neither script runs in a check.
   The compiler adds `libgcc.a`, `libgcc_eh.a` (which also provides the unwinder Rust's standard
   library calls) and musl's `libc.a` last. The build prints the whole line.
 - **No OpenSSL, no libsecp256k1.** HTTP and TLS are ureq, rustls and ring, all Rust; ring carries
-  its own cryptographic code. The curve operations are k256, also Rust. Lean 4.35's runtime
+  its own cryptographic code. Secp256k1 signing uses Rust's k256. Lean 4.35's runtime
   hooks for OpenSSL are stubs that call nothing, but its baked link flags still name
   `-lssl -lcrypto`, so `musl-static-cc` keeps nixpkgs' `pkgsStatic.openssl` on the search path for
   the link to resolve them. The link takes no member from either archive.
@@ -393,7 +392,7 @@ for Lean's, by `lean-musl`. [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) d
 | `libInit.a`, `libStd.a`, `libLean.a`, `libleancpp.a`, `libleanrt.a` | Lean 4.35.0 |
 | `libgmp.a` | GMP 6.3.0 |
 | `libuv.a` | libuv 1.52.1 |
-| `liblck_native.a` | The Rust workspace `rust/` (secp256k1's crate over k256, http-rust's crate), built by Rust 1.98.1 with the crates in its `Cargo.lock` and Rust's standard library |
+| `liblck_native.a` | The Rust workspace `rust/` (secp256k1 signing over k256, http-rust's crate), built by Rust 1.98.1 with the crates in its `Cargo.lock` and Rust's standard library |
 | `libc.a` | musl 1.2.6 |
 | `libstdc++.a`, `libgcc.a`, `libgcc_eh.a` | GCC 16.2.0 |
 
@@ -550,7 +549,7 @@ Seven checks are mechanical and block a change:
 | No unlisted `partial`, `unsafe`, `extern`, `csimp`, `native_decide`, `sorry` and the like | `scripts/check-proof-bar.sh` against `scripts/proof-bar-allowlist.txt` |
 | Witnesses that conditional theorems apply, and that refusals refuse | `Vectors` module of each library (`ProofPin` in `sha256`); beside the theorems in the app |
 | Published vectors in the kernel | `Vectors` module of each library (`ProofPin` in `sha256`) |
-| Exact statements of headline theorems | `ProofPin` module of each proved library (all except `secp256k1`) and of the app |
+| Exact statements of headline theorems | `ProofPin` module of all six libraries and of the app |
 | Core lints | `lake lint --builtin-lint`, with `linter.extra` on |
 
 `lake check` runs without its own sandbox, because that sandbox hides the neighbouring packages a
@@ -559,7 +558,7 @@ has a sandbox around the whole check.
 
 ## What is proved
 
-The `ProofPin` module of each proved library (all except `secp256k1`, which has none) and of the app states its headline theorems in full.
+The `ProofPin` module of each library and of the app states its headline theorems in full.
 
 | Library | Headline theorems |
 |---|---|
@@ -568,8 +567,13 @@ The `ProofPin` module of each proved library (all except `secp256k1`, which has 
 | `lightning` | Tagged fields, hrp amounts and whole bech32 strings round-trip. Amounts below one millisatoshi and amounts that overflow are refused. The signing hash of a decoded, encoded or signed invoice is the BOLT #11 hash of the text as written. |
 | `fedimint-invite` | Consensus bytes and invite codes round-trip. An accepted invite carries a valid bech32m checksum. |
 | `http-rust` | `HttpRust.parseFinalHeaders` reads a header text that may hold every response head of an exchange. A head ended by CRLF and the same head ended by bare line feeds give the same fields when no line holds a carriage return. Any number of 1xx interim heads before the final head (a 103 Early Hints with its own `Location`, for one) contribute nothing; 101 is final. Lines after the final head's blank line, such as trailers, are ignored. `HttpRust.request` returns the fields `parseFinalHeaders` reads from the final head the native side hands over. |
+| `secp256k1` | Strict DER grammar, SEC1 and x-only key checks, compression validity, idempotence and exact tag-04 output, and the refusal and result conditions for ECDSA verification and recovery. `Vectors` checks BIP174 and BIP340 inputs in the kernel. |
 | `cyberkrill` | `onchain-move-utxos` selects from the offered entries. With `--max-amount` it takes the shortest prefix, largest first, that reaches the threshold, or all entries if the threshold is out of reach. The output plus the fee equals the exact selected total. A fee at or above that total is refused. A PSBT the command hands on has locktime zero, spends exactly the chosen whole-satoshi inputs in order with final sequences and distinct outpoints, and its one output and the reported fee add up to exactly what those inputs are worth (`MoveUtxos.accept_conserves`). The check `ln-generate-invoice` runs on a service's invoice passes exactly when its amount is the amount asked for and its description hash is the SHA-256 of the service's metadata (`GenerateInvoice.verifyInvoice_spec`). Fiat conversion requires a matching currency and a positive price with valid denominators. It rounds the exact quotient once, to the precision asked for: half up to a millisatoshi or to a satoshi, or down to a satoshi. The nearest millisatoshi and the result must fit in 64 bits, and nonzero fiat must produce a positive result. No function the app defines is `partial`. A frozenkrill export, an invoice file and an invite file pass only as one JSON value with no trailing data, no known field written twice and no lone surrogate where a string is read; an unsigned field passes only when written in digits. `Frozenkrill.parseValue` refuses an export under another wallet name, and `CoreRpc.decodeValue` returns the `result` field of a JSON object if and only if `result` is present and `error` is absent or null. An `error` that is present and not null is refused with the code and message it carries (`CoreRpc.decodeValue_rpc`). A change position counts only when written as an integer, never as `1.0`, `1e0` or `-0`. `CoreRpc.amount` reads a Core JSON amount exactly or refuses it, and `CoreRpc.amountJson` writes one that `CoreRpc.amount` reads back unchanged. Before a request is printed `CoreRpc.wireJson` canonicalizes zero `JsonNumber` values and preserves every nonzero `JsonNumber` value, string, boolean, and null. Only `changepos` is ever cleared in a funded-PSBT result. `TimeoutFlags.parseTimeoutMs` accepts a text if and only if it is digits followed by nothing, `s` or `ms` and comes to between 1 and 3,600,000 milliseconds; what it accepts is never zero and fits the HTTP client's 32-bit limit unchanged. In `onchain-dca-report` a price or an amount is exactly the JSON number read and lies strictly inside binary64's finite range; the profit is the value today less what was invested, and equals the sum of every coin's own gain; the average cost times the bitcoin with a known price is what was invested, and the percentage times what was invested is the profit times one hundred, each being zero instead of a division when its divisor is not positive. Through `JsonBounds.parse` (used for `onchain-dca-report` price-history replies and cache files), JSON reaches the parser only as at most one mebibyte of UTF-8 in which the reader is below 128 levels of nesting after every prefix and every number is within the limits on length, digits and exponent. `DcaReport.cachedPrice` accepts a cache entry only when its `date` and case-insensitive `currency` match the requested key, and `DcaReport.encodeCache` produces only buffers accepted back by `cachedPrice` with a price within `10^-24` of the original. `DcaReport.scanResult` accepts a `scantxoutset` reply if and only if `success` is true with a `bestblock` string and an `unspents` array, and `DcaReport.mergeScans` never combines branches scanned at different `bestblock` tips. |
 
+The Lean proofs leave x-only quadratic-residue completeness unproved. They show that an accepted
+x-only key has a field square root. The converse, that every in-range x with a field square root
+is accepted, remains open here. The proofs also leave elliptic-curve group-law associativity and
+the correspondence of the modular arithmetic with a prime field unproved.
 
 The PSBT commands check the transaction against the request and reject fractional-satoshi
 input replies. Each recipient appears once in the destination map (`collapseOutputs_nodup`).
@@ -607,9 +611,9 @@ Known limits:
   on those values. `onchain-move-utxos` uses its planned fee (over node-reported input values) for
   `fee_sats` and `feeTooHigh`, and checks PSBT input amounts, when present, against that selected total.
 - `MoveUtxos.accept_conserves` and the check on an LNURL invoice take the parsed PSBT and the
-  decoded invoice as given: `PsbtCli.inspect` and the invoice decoder call the `secp256k1` binding
-  (k256) for the keys and signatures they hold, which no theorem covers. `lake test` shows
-  `ln-generate-invoice` refusing an invoice that fails the check.
+  decoded invoice as given. `PsbtCli.inspect` and the invoice decoder use the `secp256k1` library
+  for key and signature checks. `lake test` shows `ln-generate-invoice` refusing an invoice that
+  fails the check.
 - The fee ceiling is measured against the size predicted for P2WPKH inputs and 22-byte output
   scripts, not the size of the signed transaction.
 - Base58Check is proved sound (an accepted string has a matching checksum). It gives no guaranteed
@@ -622,7 +626,7 @@ Known limits:
   substitutions are limited to the toolchain's own and the three `@[csimp]` theorems in
   `Bitcoin/Base58.lean`, each of which is a proved equation.
 - **The native code**, all Rust, each binding with a C shim that only converts Lean objects:
-  `packages/secp256k1` over k256, `packages/http-rust` over ureq, rustls and ring, and the
+  signing in `packages/secp256k1` over k256, `packages/http-rust` over ureq, rustls and ring, and the
   private-file writer. Lean sees their functions as opaque. They have tests, not proofs.
 - **The specifications as transcribed**: `Sha256/Spec.lean` for FIPS 180-4, and the polynomial,
   alphabets and tables of the other codecs, which the Published vectors anchor.
