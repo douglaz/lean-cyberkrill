@@ -9,7 +9,7 @@ open Lake DSL
 Lean project would. It needs no C library and no environment variable. -/
 
 package consumer where
-  version := v!"1.0.0-rc1"
+  version := v!"1.0.0"
   license := "MIT OR Apache-2.0"
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩, ⟨`warningAsError, true⟩]
 

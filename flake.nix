@@ -15,7 +15,7 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
-      releaseVersion = "1.0.0-rc1";
+      releaseVersion = "1.0.0";
       # Tools for disposable regtest nodes, separate from the release and default checks.
       recordingPkgs = import nixpkgs {
         inherit system;
