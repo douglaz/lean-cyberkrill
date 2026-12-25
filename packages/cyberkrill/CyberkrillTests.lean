@@ -18,6 +18,7 @@ import CyberkrillTests.PriceFeed
 import CyberkrillTests.GenerateInvoice
 import CyberkrillTests.FetchConfig
 import CyberkrillTests.KeySource
+import CyberkrillTests.PaymentLinks
 import CyberkrillTests.Timeouts
 import CyberkrillTests.DcaReport
 
@@ -62,6 +63,7 @@ def main (args : List String) : IO UInt32 := do
       fetchConfigOrdering
       fetchConfigFederationId
       encodeInvoiceKeySources
+      paymentLinkNetworks
       timeoutDefaults
       timeoutPropagation
       supervisedTimeoutTransfers

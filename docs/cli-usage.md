@@ -7,16 +7,20 @@ See the [command list](../README.md#commands) for the full CLI at a glance.
 `ln-decode-offer [INPUT] [-o FILE]` decodes a BOLT #12 `lno1…` offer to JSON.
 `decode-uri [INPUT] [-o FILE]` decodes a `bitcoin:…` payment link. Omit `INPUT` to read all
 stdin. Both commands take a literal argument, write JSON to stdout by default and accept
-`-o` to write to a file. A repeated flag is refused.
+`-o` to write to a file. A repeated flag is refused. Input is read as written, so a trailing newline
+on stdin is refused, as it is for `ln-decode-invoice`: use `printf %s`, not `echo`.
 
 - An offer reports its supplied fields. Byte fields, chain hashes and public keys are lowercase
   hex. `amount` is an integer in the reported `currency` (`msat` for a Bitcoin amount without
-  a currency field). `absolute_expiry_seconds` and `absolute_expiry` give the same instant as
-  Unix seconds and UTC text. Expiry is reported without a clock check. `unknown_odd` preserves
-  unrecognized odd TLV types and their hex values.
+  a currency field). A `currency` that is not three capital letters is refused.
+  `absolute_expiry_seconds` and `absolute_expiry` give the same instant as Unix seconds and UTC
+  text. Expiry is reported without a clock check. `unknown_odd` preserves
+  unrecognized odd TLV types and their hex values. An offer over 65535 bytes, the largest message
+  BOLT #1 allows, is refused.
 - A link reports `addresses`, exact `amount_sats` and `amount_btc`, `label`, `message`, and
   arrays of decoded `invoices` and `offers`. A malformed instruction or a set of destinations
-  with no shared network refuses the link and names the instruction.
+  with no shared network refuses the link and names the instruction. An `amount` longer than 1000
+  characters is refused.
 - `network` names the chain when the link resolves to one. `networks` lists every compatible
   chain, which can be ambiguous for shared address prefixes and multi-chain offers. Unknown
   chain hashes use the form `chain:<hex>`. `sp` and `pay` appear in `opaque_instructions` with
