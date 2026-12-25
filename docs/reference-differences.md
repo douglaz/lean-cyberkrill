@@ -117,10 +117,12 @@ reason is one of these.
   refuses it. Without a secret the requests are the same as before. A 401 or 403 is reported as
   `fmAccessDenied`. A guardian address with a user name and password is refused before any request, with
   or without a secret.
-- With an API secret, `fm-fetch-config` also refuses an address (`fmInvalidUrl`) when its host holds
-  anything but ASCII letters, digits, `-`, `.` and `_`, or when replacing `wss://` with `https://` and
-  then `ws://` with `http://` everywhere in it, as the Reference does, names another host. With or
-  without a secret, an IPv6 address such as `wss://[::1]/` is refused with `unsupportedUrlForm`.
+- With an API secret, `fm-fetch-config` also refuses an address (`fmInvalidUrl`) when its host, after
+  percent-decoding, holds an ASCII character other than a letter, a digit, `-`, `.` or `_`, or when
+  replacing `wss://` with `https://` and then `ws://` with `http://` everywhere in it, as the Reference
+  does, names another host. So `wss://guardian%2eexample/` is asked, as `guardian.example`. With or
+  without a secret, an IPv6 address such as `wss://[::1]/` and a host with a character outside ASCII,
+  such as `wss://münchen.example/`, are refused with `unsupportedUrlForm`.
 - `fm-fetch-config` skips guardians whose address starts with `iroh://`, and reports `fmIrohOnly` when
   there is no other.
 - `fm-fetch-config` checks the configuration against the invite's federation ID. Fedimint derives
