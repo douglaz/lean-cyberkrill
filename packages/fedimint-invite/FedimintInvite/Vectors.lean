@@ -53,7 +53,7 @@ example (s : String) (success : encode invite = .ok s) : decode s = .ok invite :
   invite_roundTrip invite federation (by decide +kernel) rfl (by decide) (by decide) (by decide)
     (by decide +kernel) (by decide +kernel) (by decide) s success
 
-/-- An invite no reader would take is not written. -/
+/-- An invite without a guardian or a whole federation ID is not written. -/
 example : encode { invite with guardians := [] } = .error (.payload .noGuardian) := by decide +kernel
 example : encode { invite with federationId := "" } = .error (.federationLength 0) := by
   decide +kernel

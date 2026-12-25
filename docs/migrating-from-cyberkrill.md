@@ -174,10 +174,10 @@ be at most 1 MiB.
 ### Invites with an API secret
 
 The Reference, and this port up to version 1.1, wrote the API secret of a `fed1…` invite without the length
-Fedimint puts before it. Fedimint refuses such an invite, and now `fm-decode-invite` and `fm-fetch-config` do
-too. Write it again with `fm-encode-invite` from the original JSON, or ask the federation for a new
-invite. A few of the old invites happen to parse, with another secret, so do not rely on the refusal to
-find them. Invites without a secret are not affected.
+Fedimint puts before it. Fedimint refuses almost every such invite, and now `fm-decode-invite` and
+`fm-fetch-config` do too. Write it again with `fm-encode-invite` from the original JSON, or ask the
+federation for a new invite. A few of the old invites happen to parse, with another secret, so do not
+rely on the refusal to find them. Invites without a secret are not affected.
 
 A damaged `fed1…` invite is refused. The Reference scans it for guardian addresses and can report a
 federation ID nobody wrote.

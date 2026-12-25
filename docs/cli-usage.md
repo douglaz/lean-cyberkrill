@@ -100,8 +100,8 @@ so decoding one does not show that it is good. Invites without a secret are not 
 
 `fm-fetch-config` sends the invite's secret with every request to a guardian, and `--skip-api-secret` leaves
 it out of an invite you encode. A redirect to another scheme, host or port does not get it. A guardian
-named by a `ws://` address gets it unencrypted, as with Fedimint's own client. The secret is never
-printed by `fm-fetch-config`; `fm-decode-invite` shows it. The errors to look for:
+named by a `ws://` or `http://` address gets it unencrypted, and Fedimint's own client does the same with
+`ws://`. `fm-fetch-config` never prints the secret; `fm-decode-invite` shows it. The errors to look for:
 
 - `fmAccessDenied`: a request to a guardian was answered 401 or 403. The federation may want an API secret
   the invite does not hold, or not accept the one it holds. A proxy or firewall can also answer this way.

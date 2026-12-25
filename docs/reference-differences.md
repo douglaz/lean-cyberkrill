@@ -27,9 +27,9 @@ reason is one of these.
   (`fedimint…`), which the Reference refuses, and `fed1…` text in upper case. `fm-encode-invite` writes
   `fed1…`, as the Reference does.
 - An API secret in a `fed1…` invite is written and read as Fedimint does, with its own length inside
-  the part. The Reference leaves that length out: Fedimint refuses the invites with a secret it writes,
-  and so does the port, and it shows a secret Fedimint wrote with a stray first character. Invites
-  without a secret are the same in all three.
+  the part. The Reference leaves that length out: Fedimint refuses almost every invite with a secret it
+  writes, and so does the port, and a few parse with another secret. The Reference shows a secret
+  Fedimint wrote with a stray first character. Invites without a secret are the same in all three.
 - The contents of a `fed1…` invite are read by Fedimint's rules: an unknown part is skipped, the first
   federation ID and the first secret count, the last guardian for a peer id counts, lengths are
   minimal and nothing may follow the last part. The Reference stops at an unknown part, uses the last
@@ -117,9 +117,10 @@ reason is one of these.
   refuses it. Without a secret the requests are the same as before. A 401 or 403 is reported as
   `fmAccessDenied`. A guardian address with a user name and password is refused before any request, with
   or without a secret.
-- With an API secret, `fm-fetch-config` also refuses an address (`fmInvalidUrl`) when its host is not a
-  plain name or IPv4 address, or when changing `wss://` to `https://` everywhere in it, as the Reference
-  does, would name another host.
+- With an API secret, `fm-fetch-config` also refuses an address (`fmInvalidUrl`) when its host holds
+  anything but ASCII letters, digits, `-`, `.` and `_`, or when replacing `wss://` with `https://` and
+  then `ws://` with `http://` everywhere in it, as the Reference does, names another host. With or
+  without a secret, an IPv6 address such as `wss://[::1]/` is refused with `unsupportedUrlForm`.
 - `fm-fetch-config` skips guardians whose address starts with `iroh://`, and reports `fmIrohOnly` when
   there is no other.
 - `fm-fetch-config` checks the configuration against the invite's federation ID. Fedimint derives
