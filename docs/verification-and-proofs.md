@@ -148,8 +148,10 @@ it to match the invite and refuses duplicate peer IDs.
 The scan of a damaged `fed1…` invite for guardian addresses never runs on prefixed text
 (`InviteCli.decode_prefixed`).
 
-`fm-decode-ecash` refuses a report path exactly when it shares sixteen characters in a row with the
-ecash, ignoring white space, letter case and the choice of Base64 alphabet (`EcashCli.sharesRun_iff`).
+`fm-decode-ecash` refuses a report path that shares sixteen characters in a row with the ecash, ignoring
+white space, letter case and the choice of Base64 alphabet, and the comparison finds every such run and
+nothing else (`EcashCli.sharesRun_iff`). That every command also refuses a path that holds a whole piece
+of ecash is tested, not proved.
 
 Known limits:
 
