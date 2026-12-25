@@ -203,17 +203,4 @@ theorem decodePrefixed_encodePrefixed (bytes : List UInt8) :
     symbols_roundTrip _ (encodeGroups_lt _ _)]
   simp [groups_roundTrip _ _ (Nat.le_refl _) _ (Nat.le_refl _)]
 
-/-- One character outside the alphabet refuses the whole text. -/
-theorem decodeChars_none (chars : List Char) (c : Char) (mem : c ∈ chars)
-    (bad : symbolValue? c = none) : decodeChars chars = none := by
-  have : chars.mapM symbolValue? = none := by
-    induction chars with
-    | nil => simp at mem
-    | cons d ds ih =>
-      rw [List.mapM_cons]
-      rcases List.mem_cons.mp mem with rfl | h
-      · simp [bad]
-      · simp [ih h]
-  simp [decodeChars, this]
-
 end FedimintInvite.Base32

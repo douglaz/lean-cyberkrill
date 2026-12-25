@@ -19,7 +19,7 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 | `ln-encode-invoice` | Signs the invoice JSON with `-k`, as the Reference does, or with a key read from `--private-key-file` (a path, or `-` for stdin). |
 | `ln-generate-invoice` | Checks the invoice the service returns. Takes the time-limit flags. |
 | `ln-decode-lnurl` | Stricter URL checks. Never fetches the URL. |
-| `fm-decode-invite`, `fm-encode-invite` | Same as the Reference, `--skip-api-secret` included. |
+| `fm-decode-invite`, `fm-encode-invite` | Same as the Reference, `--skip-api-secret` included. `fm-decode-invite` also reads `fedimint…` invites. |
 | `fm-fetch-config` | Falls back to JSON-RPC for guardians that do not serve `/config`, and checks the federation ID against the guardians' `api_endpoints`. Takes the time-limit flags. |
 | `onchain-decode-psbt` | Also decodes version 2 PSBTs; shows only values the PSBT justifies. |
 | `onchain-list-utxos` | Bitcoin Core only; `--wallet-file` works. |

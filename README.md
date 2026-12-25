@@ -80,7 +80,7 @@ section maps the dependencies and explains how the app links a single Rust archi
 | `ln-generate-invoice` | Request an invoice from a Lightning address |
 | `ln-decode-lnurl` | Decode an LNURL without fetching it |
 | `fm-decode-invite`, `fm-encode-invite` | Decode and encode Fedimint invite codes |
-| `fm-decode-ecash` | Show the federation, total and denominations of [Fedimint ecash](docs/cli-usage.md#fedimint-ecash-and-invites) without printing any of it |
+| `fm-decode-ecash` | Show the federation, total and denominations of [Fedimint ecash](docs/cli-usage.md#fedimint-ecash-and-invites) without printing anything that can spend it |
 | `fm-fetch-config` | Fetch a federation's configuration from its guardians |
 
 ### Bitcoin on-chain

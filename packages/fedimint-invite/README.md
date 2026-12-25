@@ -52,13 +52,16 @@ Where it differs from Fedimint:
 
 - a signature is not checked to be a point on its curve, and a guardian's address is not checked to
   be a URL, so some payloads Fedimint refuses are accepted;
+- a guardian's address is given as the invite writes it, where Fedimint puts it in normal form, and
+  when two guardians have the same peer id both are kept, where Fedimint keeps the last;
 - a sum or a v2 denomination that does not fit in 64 bits is refused;
 - v2 ecash needs a note and a federation, and its invite must be for that federation. Fedimint's
   decoder leaves these to its caller;
 - white space is dropped from v2 too, and trimmed from the ends of a prefixed invite.
 
-When a part is repeated, the first one counts, as in Fedimint: notes in a second v1 notes part are
-checked but not added to the total.
+Each v2 note and each guardian of a prefixed invite is a part of its own, and all of them count. When
+any other part is repeated, the first one counts, as in Fedimint (for v2, the first invite that lists a
+guardian): notes in a second v1 notes part are checked but not added to the total.
 
 `federationIdOf` takes a configuration's `api_endpoints` (peer id, API URL and guardian name for
 each guardian) and returns the SHA-256 of their consensus encoding, in lower-case hex: the ID

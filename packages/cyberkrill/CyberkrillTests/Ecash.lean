@@ -89,6 +89,7 @@ private def ecashArguments : IO Unit := do
   let untouched := { productionServices with
     readStdin := throw (IO.userError "read"), readFile := fun _ => throw (IO.userError "read") }
   for args in [[input], ["--", input], ["--file", "x", input], ["-o", "x", input], ["--ecash", input],
+      ["-o", input], [s!"--output={base64 v1}"],
       [s!"--ecash={input}"], ["-" ++ input], ["--file"], ["--file", "x", "--file", input]] do
     let (code, out, err) ← runCase untouched ("fm-decode-ecash" :: args)
     check "ecash argument" (code == 1 && out.isEmpty && quiet input err &&
@@ -153,10 +154,13 @@ private def prefixedInvites : IO Unit := do
   check "prefixed invite fields" (code == 0 && out == InviteCli.render invite)
   let damaged := Base32.encodePrefixed ((writeParts raw).dropLast)
   check "the scan would find an address" ((InviteCli.fallback ⟨(writeParts raw).dropLast.toArray⟩).isOk)
-  for command in ["fm-decode-invite", "fm-fetch-config"] do
-    let (code, out, err) ← runCase productionServices [command, damaged]
-    check s!"damaged prefixed invite {command}" (code == 1 && out.isEmpty &&
-      err == "invalidInvite: Invalid offline input\n")
+  -- Ecash starts with the same prefix, so it can end up here by mistake.
+  for (name, input) in [("damaged prefixed invite", damaged), ("v1 ecash", prefixed v1),
+      ("v2 ecash", prefixed v2)] do
+    for command in ["fm-decode-invite", "fm-fetch-config"] do
+      let (code, out, err) ← runCase productionServices [command, input]
+      check s!"{name} {command}" (code == 1 && out.isEmpty &&
+        err == "invalidInvite: Invalid offline input\n")
 
 def ecash : IO Unit := do
   ecashReports; ecashRefusals; ecashArguments; ecashFiles; ecashLongest; prefixedInvites

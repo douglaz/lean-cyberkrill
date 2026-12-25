@@ -39,9 +39,10 @@ cyberkrill fm-decode-ecash --file ecash.txt -o report.json
 
 **Ecash text is money: whoever holds it can spend it.** `fm-decode-ecash [--file PATH] [-o FILE]`
 reads it from stdin, or from `--file` (`-` is stdin), and never from an argument, because other users
-of the machine can see arguments. Ecash given as an argument is refused, but by then it was visible
-and may stay in the shell's history. The report holds no spend key, signature, API secret or raw
-payload, and an error quotes nothing from the input. One warning goes to stderr each time.
+of the machine can see arguments. Ecash given as an argument, or as the file name for `-o`, is refused,
+but by then it was visible and may stay in the shell's history. The report holds no spend key,
+signature, API secret or raw payload, and an error quotes nothing from the input. One warning goes to
+stderr each time.
 
 Decoding is offline. It does **not** show that the notes are genuine, that they are unspent, or that
 the federation named in them issued them. Only that federation can tell.

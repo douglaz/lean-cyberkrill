@@ -484,7 +484,10 @@ def parseCommand (args : List String) : Except Error Command := do
   | "generate-mnemonic" =>
     let some words := wordCount? ((flag "words").getD "24") | throw .invalidWordCount
     return .mnemonic words (flag "output")
-  | "fm-decode-ecash" => return .decodeEcash (flag "file") (flag "output")
+  | "fm-decode-ecash" =>
+    -- A report file named after the ecash would show it to everyone who can list the folder.
+    if (flag "output").any fun path => (EcashCli.decode path).isOk then throw .ecashArguments
+    return .decodeEcash (flag "file") (flag "output")
   | "fm-encode-invite" =>
     let some input := p.positionalArg? "input" | throw .invalidArguments
     return .encodeInvite input.value (p.hasFlag "skip-api-secret") (flag "output")
