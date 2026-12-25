@@ -98,6 +98,16 @@ way Fedimint does not read. An invite with a secret that they wrote must be writ
 `fm-encode-invite`, from the original JSON. Some of those old invites also parse, with a different secret,
 so decoding one does not show that it is good. Invites without a secret are not affected.
 
+`fm-fetch-config` sends the invite's secret with every request to a guardian, and `--skip-api-secret` leaves
+it out of an invite you encode. A redirect to another scheme, host or port does not get it. A guardian
+named by a `ws://` address gets it unencrypted, as with Fedimint's own client. The secret is never
+printed by `fm-fetch-config`; `fm-decode-invite` shows it. The errors to look for:
+
+- `fmApiSecretRequired`: a guardian answered 401 or 403 and the invite has no secret.
+- `fmApiSecretRefused`: a guardian answered 401 or 403 although the invite has one.
+- `fmIrohOnly`: every guardian address starts with `iroh://`. This version cannot reach those, and skips
+  them when the invite has others. `fm-decode-invite` shows them.
+
 ## Bitcoin Core RPC
 
 The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the

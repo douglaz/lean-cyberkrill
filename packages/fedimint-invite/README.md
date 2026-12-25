@@ -36,8 +36,9 @@ The formats follow [Fedimint at `46f40f4`](https://github.com/fedimint/fedimint/
 (MIT); no code was copied. Prefixed text is `fedimint`, in either case, and base32hex digits that take
 the least significant bits of each byte first. It has no checksum. Bits left over at the end are
 dropped whatever they hold, even a whole extra digit, as Fedimint does. The payload is read strictly:
-minimal lengths, every part used up, nothing after the last part. An unknown part is skipped. An invite uses the first federation ID, the first
-API secret and the last guardian for each peer id, as Fedimint does.
+minimal lengths, every part used up, nothing after the last part. An unknown part is skipped. An
+invite uses the first federation ID, the first API secret and the last guardian for each peer id, as
+Fedimint does.
 
 `Ecash.decode` reads both ecash formats: v1 (`OOBNotes`), prefixed or in URL-safe or standard Base64,
 and v2 (`ECash`), prefixed only. White space is dropped wherever it is. **Ecash is money**: whoever
@@ -66,9 +67,9 @@ Where it differs from Fedimint:
 - white space is dropped from v2 too, and trimmed from the ends of an invite.
 
 Each v2 note and each guardian of an invite is a part of its own, and all of them count, but for
-guardians that share a peer id. When
-any other part is repeated, the first one counts, as in Fedimint (for v2, the first invite that lists a
-guardian): notes in a second v1 notes part are checked but not added to the total.
+guardians that share a peer id. When any other part is repeated, the first one counts, as in Fedimint
+(for v2, the first invite that lists a guardian): notes in a second v1 notes part are checked but not
+added to the total.
 
 `federationIdOf` takes a configuration's `api_endpoints` (peer id, API URL and guardian name for
 each guardian) and returns the SHA-256 of their consensus encoding, in lower-case hex: the ID

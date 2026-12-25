@@ -111,6 +111,14 @@ reason is one of these.
   as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
   or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTP(S) and reads
   guardian names and the consensus version from that reply.
+- When the invite holds an API secret, `fm-fetch-config` sends it to the guardian as Fedimint's own client
+  does, as `Authorization: Basic` credentials with the user name `fedimint`. A redirect to another
+  scheme, host or port drops it for good. The Reference never sends it, so a federation that needs one
+  refuses it. Without a secret the requests are the same as before. A 401 or 403 is reported as
+  `fmApiSecretRequired` or `fmApiSecretRefused`. A guardian address with a user name and password is
+  refused before any request, with or without a secret.
+- `fm-fetch-config` skips guardians whose address starts with `iroh://`, and reports `fmIrohOnly` when
+  there is no other.
 - `fm-fetch-config` checks the configuration against the invite's federation ID. Fedimint derives
   that ID from `api_endpoints`: the SHA-256 of their consensus encoding (peer id, URL and name of
   each guardian, in peer order). A `client_config` reply states no ID, so the port recomputes it and

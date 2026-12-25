@@ -3,9 +3,10 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import CyberkrillTests.Support
+import HttpRustTestSupport
 
 namespace CyberkrillTests
-open Cyberkrill Lean
+open Cyberkrill Lean HttpRustTestSupport
 
 def fetchConfigOrdering : IO Unit := do
   let events ← IO.mkRef ([] : List String)
@@ -117,5 +118,58 @@ def fetchConfigFederationId : IO Unit := do
   for (name, rpc, config, id, expected) in cases do
     check s!"config federation ID: {name}" (expected (FetchConfig.validate config id rpc))
   counted "config federation ID checks" cases.length 20
+
+/-- Where an invite's API secret goes, against the loopback endpoint: with every request to the
+guardian, through redirects within its origin, and never to another origin or back from one. -/
+def fetchConfigSecret : IO Unit := withEndpoint false fun endpoint => do
+  let seen ← IO.mkRef (#[] : Array HttpRust.Request)
+  let services := { productionServices with configRequest := fun req => do
+    seen.modify (·.push req)
+    HttpRust.requestDetailed req }
+  let secret := "synthetic secret"
+  let header := FetchConfig.authorization secret
+  let run := fun (urls : List String) (secret : Option String) => do
+    seen.set #[]
+    let guardians := urls.zipIdx.map fun (url, id) => ⟨UInt16.ofNat id, url⟩
+    let invite ← getOk "invite with a secret"
+      (FedimintInvite.encode ⟨String.ofList (List.replicate 64 '0'), guardians, secret⟩)
+    let (code, out, err) ← runCase services ["fm-fetch-config", invite]
+    check s!"no secret in the output: {err}" (code == 1 && out.isEmpty &&
+      [secret.getD "synthetic", (header.2.drop 6).toString, invite].all fun s => (err.splitOn s).length == 1)
+    check "no secret outside its header" ((← seen.get).all fun req =>
+      req.headers.all fun h => h == header || (h.2.splitOn "synthetic").length == 1)
+    return (err, (← seen.get).map fun req => ((req.url.drop endpoint.url.length).toString, req.headers.contains header))
+  let guardian := fun (path : String) => (endpoint.url ++ path).replace "http://" "ws://"
+  let within := "/redirect-1/status-401"
+  let (err, sent) ← run [guardian within] (some secret)
+  check s!"refused secret: {err}" (err.startsWith "fmAllGuardiansFailed: fmApiSecretRefused:")
+  let within0 := "/redirect-0/status-401"
+  check s!"every request to the guardian carries the secret: {sent}" (sent == #[
+    (within ++ "/config", true), (within0 ++ "/config", true),
+    (within ++ "/config", true), (within0 ++ "/config", true), (within, true), (within0, true)])
+  let withSecret ← seen.get
+  let (err, _) ← run [guardian within] none
+  check s!"secret wanted: {err}" (err.startsWith "fmAllGuardiansFailed: fmApiSecretRequired:")
+  check "without a secret only that header is missing" ((← seen.get).map (·.headers) ==
+    withSecret.map (·.headers.filter (· != header)))
+  let (err, sent) ← run [guardian "/away/status-401"] (some secret)
+  check s!"redirect to another origin: {err}" (err.startsWith "fmAllGuardiansFailed: fmApiSecretRefused:")
+  check s!"the secret stops at another origin and does not come back: {sent}"
+    (sent.map (·.2) == (Array.replicate 3 #[true, false, false]).flatten &&
+      (← seen.get).map (·.url.startsWith endpoint.url) == (Array.replicate 3 #[true, false, true]).flatten)
+  -- A refusal explains more than a guardian that cannot be reached.
+  let closed := s!"ws://127.0.0.1:{endpoint.closedPort}/"
+  for urls in [[closed, guardian "/status-403"], [guardian "/status-403", closed]] do
+    let (err, _) ← run urls none
+    check s!"a refusal among other failures: {err}"
+      (err.startsWith "fmAllGuardiansFailed: fmApiSecretRequired:")
+  -- Guardians reached over Iroh are never asked.
+  let iroh := "iroh://" ++ String.ofList (List.replicate 64 'a')
+  let (err, sent) ← run [iroh, "IROH://b"] none
+  check s!"Iroh only: {err}" (err.startsWith "fmIrohOnly:" && sent.isEmpty)
+  let (err, sent) ← run [iroh, guardian "/status-404"] none
+  check s!"Iroh beside another guardian: {err}"
+    (err.startsWith "fmAllGuardiansFailed: fmHttpStatus" && sent.size == 3)
+  IO.println "config API secret and Iroh: 7 fetches"
 
 end CyberkrillTests

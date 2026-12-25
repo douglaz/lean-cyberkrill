@@ -264,4 +264,52 @@ example : validate (config (("01", Json.mkObj [
     "b21068c84f5b12ca4fdf93f3e443d3bd7c27e8642d0d52ea2e4dce6fdbbee9df" true =
     .error (.onchain "fmInvalidPeerId") := rfl
 
+theorem sameOrigin_iff (a b : String) :
+    sameOrigin a b = true ↔ ∃ origin, origin? a = some origin ∧ origin? b = some origin := by
+  unfold sameOrigin
+  cases origin? a <;> simp [eq_comm]
+
+/-- After a redirect the API secret is still there exactly when the next URL has the origin of the
+last one. Once dropped it stays dropped, whatever the later hops are. -/
+theorem redirected_authorization (req : HttpRust.Request) (status : Nat) (next : String) :
+    (redirected req status next).headers.filter isAuthorization =
+      if sameOrigin req.url next then req.headers.filter isAuthorization else #[] := by
+  have referer (value : String) : isAuthorization ("Referer", value) = false := by
+    simp only [isAuthorization]
+    decide +kernel
+  have kept (fields : Array (String × String)) (value : String) (down : Bool) :
+      (if down then fields else fields.push ("Referer", value)).filter isAuthorization =
+        fields.filter isAuthorization := by
+    cases down <;> simp [referer]
+  simp only [redirected]
+  rw [kept, Array.filter_filter]
+  cases same : sameOrigin req.url next with
+  | true =>
+    simp only [Bool.true_or, Bool.and_true, ↓reduceIte]
+    refine congrArg (fun p => req.headers.filter p) (funext fun h => ?_)
+    cases auth : isAuthorization h with
+    | false => simp
+    | true =>
+      have name : h.1.toLower = "authorization" := by simpa [isAuthorization] using auth
+      simp [name]
+  | false =>
+    simp only [Bool.false_or, Bool.false_eq_true, ↓reduceIte, Array.filter_eq_empty_iff]
+    intro h _
+    cases isAuthorization h <;> simp
+
+private def asked : HttpRust.Request :=
+  { url := "https://guardian.example/config", headers := #[authorization "key"] }
+
+/-- What Fedimint's own client sends for the secret `key`, and what is left of it after a redirect
+within the guardian's origin and to another one. -/
+example : authorization "key" = ("Authorization", "Basic ZmVkaW1pbnQ6a2V5") := by decide +kernel
+example : sameOrigin asked.url "https://GUARDIAN.example:443/v2/config" = true ∧
+    sameOrigin "http://a:80/" "http://a/?q" = true := by decide +kernel
+example : ∀ next ∈ ["http://guardian.example/config", "https://guardian.example:8443/config",
+    "https://guardian.example.evil.example/", "https://evil.example/guardian.example",
+    "https://guardian.example@evil.example/", "https://guardian%2eexample/", "https:///", ""],
+    sameOrigin asked.url next = false := by decide +kernel
+/-- A URL with no known origin matches nothing, not even itself. -/
+example : sameOrigin "https://a b/" "https://a b/" = false := by decide +kernel
+
 end Cyberkrill.FetchConfig

@@ -20,7 +20,7 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 | `ln-generate-invoice` | Checks the invoice the service returns. Takes the time-limit flags. |
 | `ln-decode-lnurl` | Stricter URL checks. Never fetches the URL. |
 | `fm-decode-invite`, `fm-encode-invite` | Follow Fedimint's format; `--skip-api-secret` works as in the Reference. An invite with an API secret that the Reference or cyberkrill 1.1 or earlier wrote [must be written again](#invites-with-an-api-secret). `fm-decode-invite` also reads `fedimint…` invites. |
-| `fm-fetch-config` | Falls back to JSON-RPC for guardians that do not serve `/config`, and checks the federation ID against the guardians' `api_endpoints`. Takes the time-limit flags. |
+| `fm-fetch-config` | Falls back to JSON-RPC for guardians that do not serve `/config`, and checks the federation ID against the guardians' `api_endpoints`. Sends the invite's API secret to its guardians. Takes the time-limit flags. |
 | `onchain-decode-psbt` | Also decodes version 2 PSBTs; shows only values the PSBT justifies. |
 | `onchain-list-utxos` | Bitcoin Core only; `--wallet-file` works. |
 | `onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos` | Check Core's PSBT against the request before printing it; fee units are required; high fees are refused. |

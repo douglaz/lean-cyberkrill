@@ -152,6 +152,11 @@ choice of Base64 alphabet, and nothing else (`EcashCli.sharesRun_iff`). Tested, 
 command makes these checks before it creates a file, that ecash without its end is found, and that
 ordinary names are not refused.
 
+After a redirect, `fm-fetch-config`'s next request still holds the `Authorization` header with the
+invite's API secret exactly when the new URL has the scheme, host and port of the last one
+(`FetchConfig.redirected_authorization`). `lake test` checks against a loopback endpoint that the
+requests are the ones this function builds.
+
 Known limits:
 
 - No theorem says that `fm-decode-ecash` prints no secret. The decoder's result and error types have

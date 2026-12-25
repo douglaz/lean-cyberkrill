@@ -5,7 +5,8 @@
 
 Path segments ask for transport behaviour, in any combination: `delay-<ms>` waits before replying,
 `status-<code>` replies with that status, and `redirect-<n>` answers 302 to the same path with
-`n` one lower until it is zero."""
+`n` one lower until it is zero. `away` redirects to this server under another host name, which is
+another origin, and from there `back` to the first one."""
 import argparse
 import base64
 import http.server
@@ -102,6 +103,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        for segment, host, following in ("away", "localhost", "back"), ("back", "127.0.0.1", "home"):
+            if segment in segments:
+                path = "/".join(following if s == segment else s for s in segments)
+                self.send_response(302)
+                self.send_header("Location", f"http://{host}:{self.server.server_port}{path}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
         if self.path == "/empty-reply":
             self.close_connection = True
             return

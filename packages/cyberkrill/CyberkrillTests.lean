@@ -63,6 +63,7 @@ def main (args : List String) : IO UInt32 := do
       generateInvoiceVerified
       fetchConfigOrdering
       fetchConfigFederationId
+      fetchConfigSecret
       encodeInvoiceKeySources
       offerReport
       paymentLinkReport

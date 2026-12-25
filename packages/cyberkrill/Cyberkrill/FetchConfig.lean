@@ -2,6 +2,7 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
+import Bitcoin.Base64
 import Cyberkrill.Invite
 import FedimintInvite.FederationId
 import Lightning.Lnurl.Url
@@ -16,9 +17,15 @@ parsing use the outer Error channel and never enter this channel. -/
 inductive FetchError where
   | transport (code : String)
   | decode (code : String)
+  /-- The guardian answered 401 or 403. `secret`: the invite holds an API secret. -/
+  | unauthorized (secret : Bool)
 
 def FetchError.message : FetchError → String
   | .transport code | .decode code => code
+  | .unauthorized false => "fmApiSecretRequired: a guardian answered 401 or 403: this federation " ++
+      "wants an API secret, and the invite has none"
+  | .unauthorized true => "fmApiSecretRefused: a guardian answered 401 or 403: it did not get or did " ++
+      "not accept the invite's API secret, which is never sent to another server after a redirect"
 
 private def failure (code : String) : Error := .onchain code
 
@@ -134,9 +141,50 @@ private def transportError : HttpRust.Error → FetchError
   | .tls _ _ => .transport "fmTls"
   | .transport _ _ => .transport "fmTransport"
 
-/-- Each hop reaches the supplied capability, so tests guard every destination.
-POST switches to GET on 301/302/303, dropping its body and content headers;
-307/308 retain them, as in tower-http 0.6.8. -/
+/-- How Fedimint sends an invite's API secret: basic credentials with the user name `fedimint`. -/
+def authorization (secret : String) : String × String :=
+  ("Authorization", "Basic " ++ Bitcoin.Base64.encode ("fedimint:" ++ secret).toUTF8)
+
+/-- The origin of a request URL: whether it is HTTPS, its host in lower case, and its port. `none`
+when the authority is spelled in any way but a plain host with an optional decimal port. -/
+def origin? (url : String) : Option (Bool × List Char × Nat) := do
+  let chars := url.toList
+  let (secure, rest) ← if chars.take 8 = "https://".toList then some (true, chars.drop 8)
+    else if chars.take 7 = "http://".toList then some (false, chars.drop 7)
+    else none
+  let authority := rest.takeWhile fun c => c != '/' && c != '?' && c != '#'
+  let host := (authority.takeWhile (· != ':')).map Char.toLower
+  let port := (authority.dropWhile (· != ':')).drop 1
+  if host.isEmpty || !host.all (fun c => c.isAlphanum || "-._".toList.contains c) ||
+      !port.all Char.isDigit then none
+  else some (secure, host,
+    if port.isEmpty then (if secure then 443 else 80)
+    else port.foldl (fun n c => n * 10 + (c.toNat - 48)) 0)
+
+/-- Both URLs have a known origin and it is the same one. -/
+def sameOrigin (a b : String) : Bool := (origin? a).isSome && origin? a = origin? b
+
+def isAuthorization (field : String × String) : Bool := field.1.toLower == "authorization"
+
+/-- The request that follows a redirect to `next`. POST switches to GET on 301/302/303, dropping its
+body and content headers; 307/308 retain them, as in tower-http 0.6.8. The API secret stays with the
+guardian it is for: a redirect to another origin drops it, and nothing puts it back on a later hop. -/
+def redirected (req : HttpRust.Request) (status : Nat) (next : String) : HttpRust.Request :=
+  let previous := req.url
+  let toGet := [301, 302, 303].contains status
+  let fields := req.headers.filter fun h =>
+    !(toGet && ["content-type", "content-length", "content-encoding",
+      "transfer-encoding"].contains h.1.toLower) && h.1.toLower != "referer" &&
+    (sameOrigin previous next || !isAuthorization h)
+  let referer := ((Lightning.Lnurl.normalizeUrl previous).toOption.getD previous).splitOn "#" |>.headD ""
+  { req with
+    url := next
+    method := if toGet then .get else req.method
+    body := if toGet then none else req.body
+    headers := if previous.startsWith "https://" && next.startsWith "http://" then fields
+      else fields.push ("Referer", referer) }
+
+/-- Each hop reaches the supplied capability, so tests guard every destination. -/
 private def response (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.AcquiredResponse))
     (req : HttpRust.Request) (remaining : Nat) : IO (Except FetchError HttpRust.AcquiredResponse) := do
   if req.url.utf8ByteSize > 8192 then return .error (.transport "fmUrlLimit")
@@ -155,20 +203,9 @@ private def response (request : HttpRust.Request → IO (Except HttpRust.Error H
       | .error e => return .error (urlError e)
       | .ok none => pure ()
       | .ok (some next) =>
-        let previous := req.url
-        let req := if [301, 302, 303].contains r.status.toNat then
-            { req with
-              method := .get, body := none
-              headers := req.headers.filter (fun h => !["content-type", "content-length",
-                "content-encoding", "transfer-encoding"].contains h.1.toLower) }
-          else req
-        let referer := ((Lightning.Lnurl.normalizeUrl previous).toOption.getD previous).splitOn "#" |>.headD ""
-        let req := { req with headers := req.headers.filter (fun h => h.1.toLower != "referer") }
-        let req := if previous.startsWith "https://" && next.startsWith "http://" then req else
-          { req with headers := req.headers.push ("Referer", referer) }
         match remaining with
         | 0 => return .error (.transport "fmRedirectLimit")
-        | n + 1 => return ← response request { req with url := next } n
+        | n + 1 => return ← response request (redirected req r.status.toNat next) n
   return .ok r
 
 private def successful (r : HttpRust.AcquiredResponse) : Bool := 200 ≤ r.status.toNat && r.status.toNat < 300
@@ -184,7 +221,8 @@ def Limits.withTimeouts (limits : Limits) (timeouts : TimeoutConfig) : Limits wh
   connectTimeoutMs := timeouts.connect limits.connectTimeoutMs
   totalTimeoutMs := timeouts.total limits.totalTimeoutMs
 
-private def decodeBody (r : HttpRust.AcquiredResponse) : Except FetchError Json := do
+private def decodeBody (secret : Bool) (r : HttpRust.AcquiredResponse) : Except FetchError Json := do
+  if r.status == 401 || r.status == 403 then throw (.unauthorized secret)
   unless successful r do throw (.transport "fmHttpStatus")
   if r.bodyError.isSome then throw (.decode "fmBodyRead")
   let some text := String.fromUTF8? r.body | throw (.decode "fmUtf8Decode")
@@ -207,9 +245,10 @@ def rpcConfig (reply : Json) : Except FetchError Json := do
     ("modules", (result.getObjVal? "modules").toOption.getD (Json.mkObj []))] ++
     ((result.getObjVal? "federation_id").toOption.map fun id => ("federation_id", id)).toList
 
-/-- A guardian's configuration, and whether it came as a reply to `client_config`. -/
+/-- A guardian's configuration, and whether it came as a reply to `client_config`. Every request
+carries the invite's API secret when it has one. -/
 private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.AcquiredResponse))
-    (limits : Limits) (guardian : String) : IO (Except FetchError (Json × Bool)) := do
+    (limits : Limits) (secret : Option String) (guardian : String) : IO (Except FetchError (Json × Bool)) := do
   let normalized := fun (url : String) =>
     (Lightning.Lnurl.normalizeUrl url).map fun url => (url.splitOn "#").headD ""
   let url ← match normalized (configUrl guardian) with
@@ -217,18 +256,18 @@ private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Err
     | .ok url => pure url
   let req : HttpRust.Request := {
     url := url
+    headers := (secret.map authorization).toArray
     connectTimeoutMs := limits.connectTimeoutMs
     totalTimeoutMs := limits.totalTimeoutMs
     maxResponseBytes := 1048576 }
+  let post := fun (url body : String) => response request { req with
+    url, method := .post, body := some body.toUTF8
+    headers := req.headers.push ("Content-Type", "application/json") } 10
+  let decodeBody := decodeBody secret.isSome
   let get ← response request req 10
   let result ← match get with
-    | .ok r => if successful r then pure get else
-        response request { req with
-          method := .post, body := some "{}".toUTF8
-          headers := #[("Content-Type", "application/json")] } 10
-    | .error _ => response request { req with
-        method := .post, body := some "{}".toUTF8
-        headers := #[("Content-Type", "application/json")] } 10
+    | .ok r => if successful r then pure get else post url "{}"
+    | .error _ => post url "{}"
   let config := result >>= decodeBody
   -- A guardian that answers, but with an error status or as a JSON-RPC server, has no
   -- `/config`: fedimintd serves its configuration as the JSON-RPC method `client_config`.
@@ -240,9 +279,7 @@ private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Err
   let api ← match normalized (apiUrl guardian) with
     | .error e => return .error (urlError e)
     | .ok api => pure api
-  let reply ← response request { req with
-    url := api, method := .post, body := some clientConfigRequest.toUTF8
-    headers := #[("Content-Type", "application/json")] } 10
+  let reply ← post api clientConfigRequest
   return (reply >>= decodeBody >>= rpcConfig).map (·, true)
 
 def field (j : Json) (key : String) : Option Json := (j.getObjVal? key).toOption
@@ -348,14 +385,26 @@ private def parseConfig (config : Json) (id : String) : Except Error Json := do
     ("modules", (field config "modules").getD (Json.mkObj [])),
     ("meta", Json.mkObj (metadata.map fun (k, v) => (k, .str v)))]
 
+/-- A guardian reached over Iroh, which this version cannot do. -/
+def isIroh (guardian : FedimintInvite.Guardian) : Bool :=
+  (guardian.url.toList.take 7).map Char.toLower = "iroh://".toList
+
 def fetch (input : String) (request := HttpRust.requestDetailed)
     (warn : String → IO Unit := fun _ => pure ()) (limits : Limits := {}) : IO (Except Error Json) := do
   let invite ← match InviteCli.decode input with
     | .error e => return .error e | .ok invite => pure invite
+  let guardians := invite.guardians.filter (!isIroh ·)
+  if guardians.isEmpty then
+    return .error (failure ("fmIrohOnly: this federation is reachable only over Iroh, which this " ++
+      "version does not support"))
   let mut last := "fmNoGuardian"
-  for guardian in invite.guardians do
-    match ← fromGuardian request limits guardian.url with
-    | .error e => last := e.message
+  let mut refused := false
+  for guardian in guardians do
+    match ← fromGuardian request limits invite.apiSecret guardian.url with
+    | .error e =>
+      -- A guardian that wants a secret explains more than one that cannot be reached.
+      unless refused do last := e.message
+      refused := refused || (e matches .unauthorized _)
     | .ok (config, rpc) =>
       match validate config invite.federationId rpc with
       | .error e => return .error e
