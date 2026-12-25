@@ -20,8 +20,8 @@ on stdin is refused, as it is for `ln-decode-invoice`: use `printf %s`, not `ech
   BOLT #1 allows, is refused.
 - A link reports `addresses`, exact `amount_sats` and `amount_btc`, `label`, `message`, and
   arrays of decoded `invoices` and `offers`. A malformed instruction or a set of destinations
-  with no shared network refuses the link and names the instruction. An `amount` longer than 1000
-  characters is refused.
+  with no shared network refuses the link and names the instruction. A link over 262,144 bytes is
+  refused, as are an address over 90 characters and an `amount` over 1000.
 - `network` names the chain when the link resolves to one. `networks` lists every compatible
   chain, which can be ambiguous for shared address prefixes and multi-chain offers. Unknown
   chain hashes use the form `chain:<hex>`. `sp` and `pay` appear in `opaque_instructions` with

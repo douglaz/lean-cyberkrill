@@ -25,7 +25,7 @@ def run : IO Unit := do
       throw (IO.userError s!"BIP 321: {v.uri}: {error}")
   IO.println "BIP 321: 26/26"
   -- Long values are refused before any quadratic conversion, and errors stay short.
-  let long := fun (c : Char) => String.ofList (List.replicate 2000000 c)
+  let long := fun (c : Char) => String.ofList (List.replicate 250000 c)
   for (uri, expected) in [
       ("bitcoin:" ++ long 'z', "invalid address for URI body"),
       ("bitcoin:?bc=" ++ long 'z', "invalid segwit address for bc"),
@@ -35,5 +35,9 @@ def run : IO Unit := do
     match decode uri with
     | .error e => unless e == expected do throw (IO.userError s!"long value: {e.take 100}")
     | .ok _ => throw (IO.userError s!"accepted a long value: {expected}")
+  let full := "bitcoin:?sp=p".pushn '&' (maxLinkBytes - 13)
+  unless (decode full).isOk do throw (IO.userError "refused a link at the length limit")
+  unless decode (full ++ "&") matches .error "payment link is too long" do
+    throw (IO.userError "accepted a link over the length limit")
 
 end BitcoinTests.PaymentUri

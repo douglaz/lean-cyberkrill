@@ -88,8 +88,13 @@ private def parameter (raw : List Char) : Except String Parameter := do
       pure (some value)
   pure ⟨key, value⟩
 
+/-- The longest link that is read, in bytes. Twice the longest offer the `lightning` package reads
+fits, and a link with a million keys, which would take gigabytes of memory to print, does not. -/
+def maxLinkBytes : Nat := 2 ^ 18
+
 /-- Parse the URI envelope and percent-decode query keys before classifying them. -/
 def parseUri (text : String) : Except String (String × List Parameter) := do
+  if text.utf8ByteSize > maxLinkBytes then throw "payment link is too long"
   if (text.take 8).toString.toLower != "bitcoin:" then throw "expected bitcoin: URI"
   let (body, query) := ((text.drop 8).toString.toList).span (· != '?')
   let params ← match query with
@@ -137,9 +142,12 @@ private def setOnce {α : Type} (p : Parameter) (previous : Option α)
   let some parsed := parse value | throw s!"invalid {p.key}"
   pure (some parsed)
 
+/-- A browser drops spaces and control characters before a URL's scheme, and tabs and line breaks
+inside it, so none of them may hide a forbidden scheme here. -/
 private def callback (required : Bool) (text : String) : Callback :=
-  let scheme := String.ofList (text.toList.takeWhile (· != ':'))
-  let forbidden := text.toList.contains ':' &&
+  let visible := text.toList.filter fun c => 32 < c.toNat
+  let scheme := String.ofList (visible.takeWhile (· != ':'))
+  let forbidden := visible.contains ':' &&
     ["http", "https", "file", "javascript", "mailto"].contains scheme.toLower
   ⟨text, required, forbidden⟩
 

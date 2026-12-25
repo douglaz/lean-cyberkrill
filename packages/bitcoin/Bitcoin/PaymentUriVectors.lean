@@ -37,11 +37,20 @@ example : decode "bitcoin:?bc=tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvp
 example : (decode "bitcoin:?tb=tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7").isOk =
     true := by decide +kernel
 
+-- A segwit key may repeat, unlike `amount` or `label`. The addresses are BIP 173's testnet examples.
+example : (decode ("bitcoin:?tb=tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7&" ++
+    "tb=tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx")).map (·.instructions.length) = .ok 2 := by
+  decide +kernel
+
+example : (["%20https%3a//x", "%09ht%0Atps%3a//x", "x-https%3a//x", "https"].map fun value =>
+    (decode ("bitcoin:?sp=p&pop=" ++ value)).map (·.callback.map (·.forbiddenScheme))) =
+    [.ok (some true), .ok (some true), .ok (some false), .ok (some false)] := by decide +kernel
+
 example : (decode "bitcoin:?sp=p&req-pop=HTTPS%3a%2f%2fexample.test").map Payment.callback =
     .ok (some ⟨"HTTPS://example.test", true, true⟩) := by decide +kernel
 
 -- BIP 321 Appendix, Examples: https://github.com/bitcoin/bips/blob/130b8e0fa7f30fa45532f080b87b8db27a79e46e/bip-0321.mediawiki
--- Matt Corallo, BSD-2-Clause. The example URI was extracted and reformatted.
+-- Matt Corallo, BSD-2-Clause, see LICENSE-bips. The example URI was extracted and reformatted.
 example : (decode "bitcoin:?lightning=lnbc420bogusinvoice&pop=callbackuri%3abody%3fpop=").map
     Payment.callback = .ok (some ⟨"callbackuri:body?pop=", false, false⟩) := by decide +kernel
 
