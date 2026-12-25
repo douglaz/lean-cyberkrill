@@ -2,6 +2,7 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
+import FedimintInvite.EcashSearchProofs
 import FedimintInvite.Proofs
 
 /-! # Statement pins
@@ -88,6 +89,10 @@ example : type_of% @decodeV2_total = (∀ {parts : List RawPart} {decoded : Deco
     decodeV2 parts = .ok decoded →
       decoded.total = (amountsV2 parts).sum ∧ decoded.total < 2 ^ 64 ∧
       noteCount decoded = (dataOf 1 parts).length ∧ noteCount decoded ≠ 0) := rfl
+
+example : type_of% @holdsEcash_of_decode = (∀ {text : String} {decoded : Decoded},
+    decode text = .ok decoded →
+      ∀ before after : String, holdsEcash (before ++ text ++ after) = true) := rfl
 
 end Ecash
 

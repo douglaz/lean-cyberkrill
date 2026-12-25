@@ -96,7 +96,7 @@ private theorem parseTiers_ok {bytes : List UInt8} {tiers : List Tier}
 
 /-! ## Sums -/
 
-private theorem tally_ok {tiers : List Tier} {total : Nat} (ok : tally tiers = .ok total) :
+theorem tally_ok {tiers : List Tier} {total : Nat} (ok : tally tiers = .ok total) :
     total = (tiers.map fun t => t.amount * t.count).sum ∧ total < 2 ^ 64 ∧
       (tiers.map (·.count)).sum ≠ 0 := by
   simp only [tally] at ok
@@ -195,7 +195,7 @@ private theorem tiersOf_sums (exponents : List Nat) (small : ∀ e ∈ exponents
 
 /-! ## What decoding establishes -/
 
-private theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} {P : α → β → Prop}
+theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} {P : α → β → Prop}
     (each : ∀ x y, f x = .ok y → P x y) {xs : List α} {ys : List β} (ok : xs.mapM f = .ok ys) :
     (∀ x ∈ xs, ∃ y, P x y) ∧ ∀ y ys', ys = y :: ys' → ∃ x, xs.head? = some x ∧ P x y := by
   induction xs generalizing ys with
@@ -222,7 +222,7 @@ private theorem readExactly_ok {n : Nat} {data out : List UInt8}
   · exact ⟨by assumption, (Except.ok.inj ok).symm⟩
   · simp at ok
 
-private theorem readNoteV2_ok {data : List UInt8} {exponent : Nat}
+theorem readNoteV2_ok {data : List UInt8} {exponent : Nat}
     (ok : readNoteV2 data = .ok exponent) :
     data.length = 81 ∧ exponent = (data.headD 0).toNat ∧ exponent < 64 := by
   simp only [readNoteV2, bind_ok_iff] at ok

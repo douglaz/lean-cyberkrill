@@ -45,6 +45,11 @@ holds the text can spend it. `Ecash.Decoded` has no field for a spend key, a sig
 secret, and `PartError` names a rule without quoting the input, so neither can leak one. Decoding
 does not show that a note is genuine, unspent or issued by the federation it names.
 
+`Ecash.holdsEcash` says whether ecash begins anywhere in a text, such as the name of a file. It finds
+everything `Ecash.decode` accepts, whatever is around it, and ecash cut off after its first spend key has
+begun. Cut Base64 text counts only in the shape Fedimint writes by default, because random letters and
+digits could pass for a looser one. Text without the beginning of the ecash is not found.
+
 Text over 1,048,576 bytes (`maxTextBytes`) is refused, for ecash and for prefixed invites. White space
 counts, except at the ends of an invite. That is over 7,000 notes; reading takes time linear in the
 length.
@@ -84,6 +89,8 @@ peer give `none`. The cyberkrill app's `fm-fetch-config` compares it with the in
   the payload, each at its own denomination, it is below 2^64, and the note count is theirs;
 - `Ecash.formats_disjoint` and `Ecash.decodeBytes_ok_iff`: no payload is accepted as both formats,
   and choosing between them refuses nothing either would accept;
+- `Ecash.holdsEcash_of_decode`: `holdsEcash` finds every text the decoder accepts, whatever stands
+  before and after it;
 - `bech32m_roundTrip`, `bech32m_fits_iff` (an invite fits the 1023-character limit exactly when
   its payload is at most 632 bytes) and `bech32m_checksumSound`.
 

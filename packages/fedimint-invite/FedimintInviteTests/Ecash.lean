@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import FedimintInvite.EcashProofs
+import FedimintInvite.EcashSearch
 
 /-! Ecash as text, and the size limit. The payload rules are in `FedimintInvite.EcashVectors`. Every
 note here is filler bytes. -/
@@ -85,6 +86,40 @@ private def sizes : IO Unit := do
     (gives · (.error .noNotes))
   timed "no known format" ("fedimint" ++ "".pushn '-' (maxTextBytes - 9) ++ "!") (gives · (.error .encoding))
 
-def run : IO Unit := do forms; sizes
+/-- Ecash is found in other text, whole or cut inside its first spend key, and other text is not taken
+for it. The last texts are as long as a path can be and full of starts that nearly are ecash. -/
+private def search : IO Unit := do
+  let v1 := payloadV1 3
+  let url := urlSafe (base64 v1)
+  for (name, text, start) in [("v1", Base32.encodePrefixed v1, 109), ("v2", Base32.encodePrefixed (payloadV2 3), 71),
+      ("upper case", (Base32.encodePrefixed v1).toUpper, 109), ("standard", base64 v1, 84),
+      ("URL-safe", url, 84), ("unpadded", url.replace "=" "", 84)] do
+    for (before, after) in [("", ""), ("a/b-", ".json"), ("x", "0backup"), ("fedimint", "v")] do
+      check s!"search {name}" (holdsEcash (before ++ text ++ after))
+    for length in [start - 1, start, text.length - 1] do
+      check s!"search {name} cut to {length}" (holdsEcash s!"a-{text.take length}." == decide (start ≤ length))
+  -- Base64 that Fedimint would not write by default has to be whole. Prefixed text may be cut as well.
+  let one := fun (amount : Nat) => (⟨0, writeNotes [⟨amount, [noteV1]⟩]⟩ : RawPart)
+  let tiers := (List.range 65).map fun n => (⟨2 ^ n, if n == 0 then [noteV1] else []⟩ : Held)
+  for (name, parts) in [("odd amount", [fourBytes, one 3]), ("unknown part", [⟨9, []⟩, one 1]),
+      ("five parts", List.replicate 4 fourBytes ++ [one 1]), ("65 amounts", [fourBytes, ⟨0, writeNotes tiers⟩])] do
+    let bytes := writeParts parts
+    let cut := bytes.take (bytes.length - 10)
+    check s!"search {name}" (holdsEcash (Base32.encodePrefixed cut) &&
+      !holdsEcash (base64 cut) && (name == "65 amounts" || holdsEcash (base64 bytes)))
+  let invite := Base32.encodePrefixed (writeParts [⟨0, guardianData ⟨0, "wss://a.example/"⟩⟩, ⟨1, federation⟩])
+  for text in ["", "fedimint", "reports/2026-12-25/fedimint-ecash v2.json", invite, invite.toUpper,
+      (url.drop 4).toString, base64 (payloadV2 3)] do
+    check "search other text" (!holdsEcash text)
+  let near := base64 (writeParts [fourBytes, ⟨0, writeNotes [⟨1024, List.replicate 30 noteV1⟩] ++ [0]⟩])
+  let unknown := base64 ([0xfd, 0xff, 0xff] ++ (List.replicate 1500 [5, 0]).flatten)
+  for (name, text) in [("prefixes", "fedimint"), ("one byte too many", near), ("large counts", "/"),
+      ("unknown parts", unknown), ("small parts", base64 [252, 252, 0])] do
+    let full := String.ofList ((List.replicate 4095 text.toList).flatten.take 4095)
+    let start ← IO.monoMsNow
+    check s!"search {name}" (!holdsEcash full)
+    IO.println s!"ecash search/{name}: {full.length} characters; {(← IO.monoMsNow) - start} ms"
+
+def run : IO Unit := do forms; search; sizes
 
 end FedimintInviteTests.Ecash

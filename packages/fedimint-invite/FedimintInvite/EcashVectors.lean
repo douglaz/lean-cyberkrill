@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.DecideExcept
+import FedimintInvite.EcashSearch
 import FedimintInvite.Proofs
 
 /-! # Witnesses for prefixed text and ecash, checked by the kernel
@@ -122,6 +123,17 @@ example : parseParts [1, 9, 2, 0xaa] = .error .truncated ∧
     parseParts [1, 9, 0, 0xaa] = .error .trailing ∧
     parseParts [0xfd, 0, 1, 9, 0] = .error .nonMinimal ∧
     parseParts [1, 9, 1, 0xaa] = .ok [⟨9, [0xaa]⟩] := by decide +kernel
+
+private def oneNote : List Char :=
+  (Bitcoin.Base64.encode ⟨(writeParts [fourBytes, notes [⟨4, [noteV1]⟩]]).toArray⟩).toList
+
+/-- `holdsEcash_of_decode` applies to this text. -/
+example : (Ecash.decode (String.ofList oneNote)).isOk = true := by decide +kernel
+
+/-- Cut ecash is found once a spend key has begun, here in the 61st byte, and not before. `lake test`
+has the other forms of the text, and text that is not ecash. -/
+example : holdsEcash ("a-" ++ String.ofList (oneNote.take 82)) = true ∧
+    holdsEcash ("a-" ++ String.ofList (oneNote.take 81)) = false := by decide +kernel
 
 private def guardian : Guardian := ⟨300, "wss://a/"⟩
 private def sample (secret : Option String) : Invite :=
