@@ -23,14 +23,14 @@ private def urlError : Lightning.LnurlError → Error
       (reprStr reason).replace "Lightning.UnsupportedUrlForm." "")
   | e => .lightning ((reprStr e).replace "Lightning.LnurlError." "")
 
-private def networkText : Currency → String
+def networkText : Currency → String
   | .bc => "bitcoin" | .tb => "testnet" | .bcrt => "regtest"
   | .tbs => "signet" | .sb => "simnet"
 
 private def addressNetwork : Currency → Bitcoin.Address.Network
   | .bc => .mainnet | .bcrt => .regtest | .tbs => .signet | .tb | .sb => .testnet
 
-private def timestampText (seconds : Nat) : String :=
+def timestampText (seconds : Nat) : String :=
   let time := Std.Time.DateTime.ofTimestampWithZone
     (Std.Time.Timestamp.ofSecondsSinceUnixEpoch (.ofNat seconds)) .UTC
   time.format "uuuu-MM-dd'T'HH:mm:ss'Z'"
@@ -62,11 +62,11 @@ private def hopJson (hop : RouteHop) : Json := Json.mkObj [
 def parseInvoice (input : String) : Except Error Invoice :=
   (decode (bolt11Curve ByteArray.empty) input).mapError invoiceError
 
-def invoiceJson (inv : Invoice) : String :=
+def invoiceJsonValue (inv : Invoice) : Json :=
   let parts := inv.toParts
   let fallbacks := parts.fallbacks.filterMap fun f =>
     (Bitcoin.Address.encodeScript parts.hrp.currency.network f.script).toOption
-  let j := Json.mkObj [
+  Json.mkObj [
     ("network", toJson (networkText parts.hrp.currency)),
     ("amount_msats", toJson (parts.hrp.amount.map (·.msat))),
     ("timestamp", toJson (timestampText parts.timestamp)),
@@ -82,7 +82,8 @@ def invoiceJson (inv : Invoice) : String :=
     ("min_final_cltv_expiry", toJson parts.minFinalCltvExpiryDelta.toNat),
     ("fallback_addresses", toJson fallbacks),
     ("routes", toJson (parts.routeHints.map fun hops => toJson (hops.map hopJson)))]
-  j.pretty
+
+def invoiceJson (inv : Invoice) : String := (invoiceJsonValue inv).pretty
 
 def decodeInvoice (input : String) : Except Error String := (parseInvoice input).map invoiceJson
 

@@ -101,9 +101,11 @@ the files in the tree, except lean4-cli, which the flake fetches.
 | CompactSize, transaction, Base64 and PSBT code and proofs in `packages/bitcoin/Bitcoin/`, and the Base58 vectors | [febyeji/lean-miniscript](https://github.com/febyeji/lean-miniscript) @ `cb9bc5f2f80987ad18b696a9c660f90f4bc1b6bd` | MIT, Copyright (c) 2026 Yeji Han | `packages/bitcoin/Bitcoin/LICENSE-miniscript` |
 | The command-line parser (`Cli`) | [leanprover/lean4-cli](https://github.com/leanprover/lean4-cli) @ `c24fe6078c630e89b489bffe59b3e20ac30d12c8`, a flake input | MIT, Copyright (c) 2021 mhuisi | `LICENSE` in that source; not in this tree |
 | The BIP39 English wordlist (`Bitcoin/Bip39Wordlist.lean`, from `Bitcoin/bip39-english.txt`) | [bitcoin/bips](https://github.com/bitcoin/bips) @ `130b8e0fa7f30fa45532f080b87b8db27a79e46e`, `bip-0039/english.txt` | MIT, per BIP39's `License:` header | `packages/bitcoin/Bitcoin/LICENSE-bip39`, `bip39-english.txt.provenance` |
-| BIP32 vector 1 master xpub (`Bitcoin/Vectors.lean`), and BIP173 and BIP350 vectors (`Bitcoin/AddressVectors.lean`, `Bitcoin/Bech32Vectors.lean`) | bitcoin/bips @ `130b8e0` | BSD-2-Clause | `packages/bitcoin/Bitcoin/LICENSE-bips`, `packages/bitcoin/test-data/bip32-public-vectors.json.provenance` |
-| Bitcoin Core address and Base58 vectors (`Bitcoin/CoreAddressVectors.lean`, `Bitcoin/Base58Vectors.lean`) | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin) @ `9be056a8a72b624dae9623b2f7bded92c2a21c91` | MIT, Copyright (c) 2009-2026 The Bitcoin Core developers | `packages/bitcoin/Bitcoin/LICENSE-bitcoin-core` |
-| BOLT #11 examples (`Lightning/Vectors.lean`) and BOLT #1 BigSize values (`FedimintInvite/Vectors.lean`) | [lightning/bolts](https://github.com/lightning/bolts) @ `191462825ae341f0a27098765c075f01ca9bc6c2` | CC-BY-4.0, lightning/bolts contributors; extracted and reformatted | Attribution in each module's docstring |
+| BIP32 vector 1 master xpub (`Bitcoin/Vectors.lean`), BIP173 and BIP350 vectors (`Bitcoin/AddressVectors.lean`, `Bitcoin/Bech32Vectors.lean`, `Bitcoin/PaymentUriVectors.lean`), and a BIP321 example URI (`Bitcoin/PaymentUriVectors.lean`) | bitcoin/bips @ `130b8e0` | BSD-2-Clause | `packages/bitcoin/Bitcoin/LICENSE-bips`, `packages/bitcoin/test-data/bip32-public-vectors.json.provenance` |
+| Bitcoin Core address and Base58 vectors (`Bitcoin/CoreAddressVectors.lean`, `Bitcoin/Base58Vectors.lean`), and the five chains' genesis block hashes (`Cyberkrill/PaymentLinks.lean`) | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin) @ `9be056a8a72b624dae9623b2f7bded92c2a21c91` | MIT, Copyright (c) 2009-2026 The Bitcoin Core developers | `packages/bitcoin/Bitcoin/LICENSE-bitcoin-core` |
+| BOLT #11 examples (`Lightning/Vectors.lean`, `Cyberkrill/GenerateInvoiceProofs.lean`), BOLT #12 offers and keys (`Lightning/Bolt12/Vectors.lean`) and BOLT #1 BigSize values (`FedimintInvite/Vectors.lean`) | [lightning/bolts](https://github.com/lightning/bolts) @ `191462825ae341f0a27098765c075f01ca9bc6c2` | CC-BY-4.0, lightning/bolts contributors; extracted and reformatted | Attribution in each module's comments |
+| BIP174 signature excerpt (`Secp256k1/Vectors.lean`) | bitcoin/bips @ `927b6de9915c9262615a6399de51b200f81e5aa4` | BSD-2-Clause | `packages/bitcoin/Bitcoin/LICENSE-psbt-bips` |
+| BIP340 public keys (`Secp256k1/Vectors.lean`) | bitcoin/bips @ `927b6de` | BSD-2-Clause OR MIT OR CC0-1.0, taken under MIT; Pieter Wuille, Jonas Nick, Tim Ruffing | `packages/secp256k1/LICENSE-bip340` |
 | Reference Fedimint invite vector (`FedimintInvite/Vectors.lean`) | [douglaz/cyberkrill](https://github.com/douglaz/cyberkrill) @ `27cad1faba86260b06665a89f0af5134d23525c2`, `fedimint-lite/src/lib.rs` | MIT OR Apache-2.0, taken under MIT | `packages/fedimint-invite/test-data/README.md` |
 
 The static binary's symbol table shows each of these modules linked (`initialize_bitcoin_Bitcoin_AddressVectors`,
@@ -122,14 +124,17 @@ compiled into test executables rather than kept solely as data files:
   BSD-2-Clause, `packages/bitcoin/Bitcoin/LICENSE-psbt-bips`).
 - `CyberkrillTests`: a BOLT #11 example invoice
   (`packages/cyberkrill/CyberkrillTests/GenerateInvoice.lean`, CC-BY-4.0, attribution in the module
-  docstring).
+  docstring). In `packages/cyberkrill/CyberkrillTests/PaymentLinks.lean`, two BOLT #12 keys (CC-BY-4.0),
+  BIP173 and BIP350 addresses (BSD-2-Clause, `packages/bitcoin/Bitcoin/LICENSE-bips`) and Bitcoin's
+  genesis block hash (MIT, `packages/bitcoin/Bitcoin/LICENSE-bitcoin-core`).
 - `Sha256Tests`: three NIST SHA-256 / FIPS 180-2 examples (public domain) and the Bitcoin mainnet
   genesis header from Bitcoin Core v28.0 (MIT; `packages/sha256/Sha256Tests.lean`).
 
 The test-data files below are read at test time and are not compiled into any binary; each keeps its
-notice or provenance file beside it: `packages/bitcoin/test-data/` (BIP32
-and BIP39 vectors, with `LICENSE-python-mnemonic`), `packages/secp256k1/` (BIP340 and BOLT #11
+notice or provenance file beside it: `packages/bitcoin/test-data/` (BIP32, BIP39
+and BIP321 vectors, with `LICENSE-python-mnemonic` and `.provenance` sidecars), `packages/secp256k1/` (BIP340 and BOLT #11
 data files, with `LICENSE-bip340` and `.provenance` sidecars),
-`packages/lightning/test-data/bolt11.json.provenance`, `packages/sha256/testdata/` (NIST CAVP) and
+`packages/lightning/test-data/` (the BOLT #11 examples in `bolt11.json` and the BOLT #12 vector files
+`format-string-test.json` and `offers-test.json`, with `.provenance` sidecars), `packages/sha256/testdata/` (NIST CAVP) and
 `packages/fedimint-invite/test-data/README.md`. The Wycheproof vectors are a flake input read at
 test time and are not in the tree.

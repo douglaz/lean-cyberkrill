@@ -18,6 +18,9 @@ reason is one of these.
 - A fiat amount for an output is rounded once, half up to a whole satoshi, from the exact quotient,
   and a fiat `--max-amount` once, down to a whole satoshi.
 
+**Payment links and offers**
+- `ln-decode-offer` and `decode-uri` are additions to the Lean CLI. The Reference has neither command.
+
 **BOLT #11**
 - The signing hash covers the invoice as written, as BOLT #11 says. The Reference hashes a re-encoding,
   so on an invoice whose amount has leading zeros the two recover different payee keys.

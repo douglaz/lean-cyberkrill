@@ -153,20 +153,22 @@ def decodeLegacy (text : String) : Except Error Value := do
     | 0xc4 => .ok (.p2sh false hash)
     | _ => .error .unknownVersion
 
-/-- Segwit parsing precedes Base58Check, with fallback for failed segwit validation.
-Unknown HRPs are rejected after successful segwit validation. Network validation is last. -/
-def decode (net : Network) (text : String) : Except Error Value := do
-  let a ← match Bitcoin.Bech32.decode 90 text with
-    | .ok (hrp, data, variant) =>
-      match decodeWitness hrp data variant with
+/-- Parse an address and preserve its network class. Segwit parsing precedes
+Base58Check; unknown HRPs are rejected after successful segwit validation. -/
+def decodeAny (text : String) : Except Error Value :=
+  match Bitcoin.Bech32.decode 90 text with
+  | .ok (hrp, data, variant) =>
+    match decodeWitness hrp data variant with
+    | .ok a => .ok a
+    | .error .unknownHrp => .error .unknownHrp
+    | .error reason =>
+      match decodeLegacy text with
       | .ok a => .ok a
-      | .error .unknownHrp => .error .unknownHrp
-      | .error reason =>
-        match decodeLegacy text with
-        | .ok a => .ok a
-        | .error _ => .error reason
-    | .error _ => decodeLegacy text
-  requireNetwork net a
+      | .error _ => .error reason
+  | .error _ => decodeLegacy text
+
+def decode (net : Network) (text : String) : Except Error Value :=
+  (decodeAny text).bind (requireNetwork net)
 
 def decodeScript (net : Network) (text : String) : Except Error ByteArray :=
   (decode net text).map Value.toScript
@@ -277,7 +279,7 @@ private theorem decode_witness_encode (net : Network) (version : Nat) (program :
     (BitVec.ofNat 5 version :: Bitcoin.Bech32.convertbits8to5 program)
     (witnessVariant version) nonempty range noUpper
     (by cases net <;> decide) fits
-  simp only [Value.encode, decode, encoded]
+  simp only [Value.encode, decode, decodeAny, encoded]
   have notHigh : ¬ version > 16 := by have := valid.1; omega
   cases net <;>
     simp [decodeWitness, versionNat, notHigh, valid,
@@ -367,6 +369,6 @@ theorem p2sh_string_roundtrip (net : Network) (hash : ByteArray) (size : hash.si
 theorem decode_of_bech32_error (net : Network) (text : String)
     (reason : Bitcoin.Bech32.DecodeError) (failed : Bitcoin.Bech32.decode 90 text = .error reason) :
     decode net text = (decodeLegacy text).bind (requireNetwork net) := by
-  simp [decode, failed, bind]
+  simp [decode, decodeAny, failed]
 
 end Bitcoin.Address

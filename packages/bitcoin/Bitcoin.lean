@@ -22,6 +22,8 @@ import Bitcoin.TransactionProofs
 import Bitcoin.Bip39
 import Bitcoin.Slip132
 import Bitcoin.FeeProofs
+import Bitcoin.PaymentUri
+import Bitcoin.PaymentUriVectors
 import Bitcoin.ProofPin
 import Bitcoin.Vectors
 

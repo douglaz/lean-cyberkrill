@@ -6,7 +6,7 @@ A behaviour is checked by a Proof or by an End-to-end test against a Real servic
 between. There are no stand-in servers, no captured outputs and no committed records of past runs.
 
 - **Offline commands** rest on the library proofs and on Published vectors, valid and invalid: FIPS
-  180-4 and CAVP, BIP32, BIP39, BIP173, BIP174, BIP340, BIP350, BIP370, BIP371, BOLT #1, BOLT #11,
+  180-4 and CAVP, BIP32, BIP39, BIP173, BIP174, BIP321, BIP340, BIP350, BIP370, BIP371, BOLT #1, BOLT #11, BOLT #12,
   and Wycheproof. RIPEMD-160 uses the authors' messages with expected digests from OpenSSL.
   The Lean kernel checks lightweight vectors when the library builds. Heavy vectors and vectors
   that need native code run in `lake test`.
@@ -100,6 +100,23 @@ package depends on. The sandbox protects against hostile sources; these are our 
 has a sandbox around the whole check.
 
 ## What is proved
+
+**Offers and payment links.** BOLT #12 offer records re-encode to exactly the normalized bytes. The
+offer validator accepts precisely when field parsing succeeds, the cross-field reader rules hold and
+an amount in millisatoshi is at most 21 million BTC. BIP 321 decimal amounts have exactly the
+reported satoshi value and obey the 21-million-BTC bound. An accepted link has no unknown required
+key, including after percent decoding. The Bitcoin and Lightning packages pin those statements and
+check light vectors in the kernel. `lake test` checks all 65 BOLT #12 vectors with the reason for
+each refusal, the 26 BIP 321 example URIs, the whole JSON both commands print for a made-up input,
+and the network agreement between a link's destinations. Seven refused BOLT #12 vectors break up
+before the rule they are named after, so kernel vectors check those rules on inputs of our own. The
+addresses in the BIP 321 examples carry invalid checksums, so kernel vectors check the repeated-key
+and segwit-network rules separately.
+
+The pinned sources are [BOLT #12](https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/12-offer-encoding.md),
+[BOLT #1](https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/01-messaging.md)
+for BigSize and text, [BOLT #4](https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/04-onion-routing.md)
+for blinded paths, and [BIP 321](https://github.com/bitcoin/bips/blob/130b8e0fa7f30fa45532f080b87b8db27a79e46e/bip-0321.mediawiki).
 
 The `ProofPin` module of each library and of the app states its headline theorems in full.
 

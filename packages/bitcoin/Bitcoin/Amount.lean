@@ -25,11 +25,15 @@ def toBtc (a : Amount) : Decimal := ⟨a.msat, 11⟩
 def toSatDecimal (a : Amount) : Decimal := ⟨a.msat, 3⟩
 def toMsatDecimal (a : Amount) : Decimal := ⟨a.msat, 0⟩
 
-/-- Convert only when the exact decimal value is a whole number of msat. -/
-def ofDecimal (d : Decimal) (scale : Nat) : Option Amount :=
+/-- Convert only when the decimal is an exact integer at the destination scale. -/
+def Decimal.exactUnits (d : Decimal) (scale : Nat) : Option Nat :=
   let numerator := d.mantissa * 10^scale
   let denominator := 10^d.exponent
-  if numerator % denominator = 0 then some ⟨numerator / denominator⟩ else none
+  if numerator % denominator = 0 then some (numerator / denominator) else none
+
+/-- Convert only when the exact decimal value is a whole number of msat. -/
+def ofDecimal (d : Decimal) (scale : Nat) : Option Amount :=
+  (d.exactUnits scale).map ofMsat
 
 def ofBtc? (d : Decimal) : Option Amount := ofDecimal d 11
 
@@ -39,31 +43,35 @@ def ofJsonNumber (n : Lean.JsonNumber) : Option Amount :=
 def toSats? (a : Amount) : Option Nat :=
   if a.msat % 1000 = 0 then some (a.msat / 1000) else none
 
-theorem ofDecimal_iff (d : Decimal) (k : Nat) (a : Amount) :
-    ofDecimal d k = some a ↔ a.msat * 10^d.exponent = d.mantissa * 10^k := by
+theorem Decimal.exactUnits_iff (d : Decimal) (k n : Nat) :
+    d.exactUnits k = some n ↔ n * 10^d.exponent = d.mantissa * 10^k := by
   have pos : 0 < 10^d.exponent := Nat.pow_pos (by decide)
-  unfold ofDecimal
+  unfold exactUnits
   dsimp only
   split
   · rename_i h
     simp only [Option.some.injEq]
     constructor
-    · intro ha
-      subst a
+    · rintro rfl
       exact Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero h)
-    · intro ha
-      cases a
-      congr
-      exact Nat.div_eq_of_eq_mul_left pos ha.symm
+    · intro he
+      exact Nat.div_eq_of_eq_mul_left pos he.symm
   · rename_i h
     simp only [reduceCtorEq, false_iff]
-    intro ha
+    intro he
     apply h
-    rw [← ha, Nat.mul_mod_left]
+    rw [← he, Nat.mul_mod_left]
+
+theorem ofDecimal_iff (d : Decimal) (k : Nat) (a : Amount) :
+    ofDecimal d k = some a ↔ a.msat * 10^d.exponent = d.mantissa * 10^k := by
+  cases a with
+  | mk n =>
+    rw [← d.exactUnits_iff]
+    cases h : d.exactUnits k <;> simp [ofDecimal, ofMsat, h]
 
 theorem ofDecimal_submsat (d : Decimal) (k : Nat)
     (h : ¬ 10^d.exponent ∣ d.mantissa * 10^k) : ofDecimal d k = none := by
-  simp [ofDecimal, Nat.dvd_iff_mod_eq_zero] at *
+  simp [ofDecimal, Decimal.exactUnits, Nat.dvd_iff_mod_eq_zero] at *
   exact h
 
 theorem ofJsonNumber_iff (n : Lean.JsonNumber) (a : Amount) :

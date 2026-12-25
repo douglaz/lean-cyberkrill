@@ -76,6 +76,7 @@ section maps the dependencies and explains how the app links a single Rust archi
 | Command | What it does |
 |---|---|
 | `ln-decode-invoice`, `ln-encode-invoice` | Decode a BOLT #11 invoice or sign one from a JSON file |
+| `ln-decode-offer`, `decode-uri` | Inspect a BOLT #12 offer or a [Bitcoin payment link](docs/cli-usage.md#offers-and-payment-links) |
 | `ln-generate-invoice` | Request an invoice from a Lightning address |
 | `ln-decode-lnurl` | Decode an LNURL without fetching it |
 | `fm-decode-invite`, `fm-encode-invite` | Decode and encode Fedimint invite codes |

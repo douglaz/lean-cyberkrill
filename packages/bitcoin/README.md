@@ -1,7 +1,7 @@
 # bitcoin
 
 Bitcoin encodings in pure Lean: hex, CompactSize, Base58 and Base58Check, bech32 and bech32m,
-addresses, exact amounts, transactions, PSBT, BIP39, SLIP-132, RIPEMD-160 and HASH160, and the
+addresses, BIP 321 payment URIs, exact amounts, transactions, PSBT, BIP39, SLIP-132, RIPEMD-160 and HASH160, and the
 fee estimate of cyberkrill. Depends on [`sha256`](../sha256). No C code, no environment
 variables.
 
@@ -20,6 +20,7 @@ require bitcoin from ".." / ".." / "packages" / "bitcoin"
 | `Bitcoin.Base58Check` | `Base58.base58CheckEncode`, `Base58.base58CheckDecode` |
 | `Bitcoin.Bech32Codec` | `Bech32.encode`, `Bech32.decode` (both variants), `Bech32.convertbits8to5` |
 | `Bitcoin.Address` | `Address.decode`, `Address.decodeScript`, `Address.fromScript` for P2PKH, P2SH, P2WPKH, P2WSH and P2TR on each network |
+| `Bitcoin.PaymentUri` | `PaymentUri.decode` for BIP 321 syntax, addresses, and exact BTC amounts. Lightning values stay opaque. |
 | `Bitcoin.Amount`, `Bitcoin.AmountText`, `Bitcoin.AmountCli` | `Amount` (exact millisatoshis), `parseBtc`, `parseSats`, `printBtc`, `printSats`, `parseInput` (an amount with an optional `btc`, `sats` or `msats` unit) |
 | `Bitcoin.Deserialization`, `Bitcoin.Transaction` | `parseTransaction`, `serializeTransaction`, `serializeWitnessTransaction` |
 | `Bitcoin.Psbt.Fields` | `Psbt.parse`, `Psbt.parseBase64` (versions 0 and 2) |
@@ -47,6 +48,7 @@ from [`secp256k1`](../secp256k1).
 - `Base58.base58CheckDecode_sound` and `Bech32.decode_sound`: decoding succeeds only when the
   checksum verifies;
 - exact amounts: `parseBtc` and `printBtc` round trip, sub-millisatoshi input is refused;
+- payment URIs: accepted amounts have exactly the reported satoshi value, and unknown required keys refuse the URI;
 - transactions: `parseTransaction` of a serialized well-formed transaction gives it back;
 - PSBT: `parse (serialize p) = .ok p`, at most one value parses to given bytes, no trailing data
   is accepted, and the input values and fee a PSBT implies;

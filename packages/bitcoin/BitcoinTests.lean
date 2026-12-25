@@ -11,6 +11,7 @@ import BitcoinTests.Ripemd160
 import BitcoinTests.Bip39
 import BitcoinTests.Slip132
 import BitcoinTests.Fee
+import BitcoinTests.PaymentUri
 
 open Bitcoin
 open Bitcoin.Amount
@@ -315,6 +316,7 @@ def main : IO Unit := do
   BitcoinTests.Slip132Tests.run
   BitcoinTests.PsbtTests.run
   BitcoinTests.FeeTests.run
+  BitcoinTests.PaymentUri.run
   let scan ← IO.Process.output { cmd := "grep", args := #["-rEn", "--exclude-dir=.lake",
     "[tuvxyzUVYZ]prv[1-9A-HJ-NP-Za-km-z]{100,}", ".."] }
   unless scan.exitCode == 1 do

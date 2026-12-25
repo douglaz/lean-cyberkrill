@@ -7,7 +7,7 @@ open Lake DSL
 
 package lightning where
   version := v!"1.0.0"
-  description := "BOLT11 invoices and LNURL"
+  description := "BOLT11 invoices, BOLT12 offers and LNURL"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩,
@@ -19,7 +19,7 @@ require bitcoin from ".." / "bitcoin"
 lean_lib Lightning
 
 lean_lib LightningTestSupport where
-  roots := #[`LightningTests.Bolt11, `LightningTests.Lnurl]
+  roots := #[`LightningTests.Bolt11, `LightningTests.Bolt12, `LightningTests.Lnurl]
 
 @[test_driver]
 lean_exe LightningTests

@@ -4,6 +4,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Lightning.Bolt11.AmountProofs
 import Lightning.Bolt11.Proofs
+import Lightning.Bolt12
 import Lightning.Lnurl.Proofs
 
 /-! # Statement pins
@@ -83,5 +84,20 @@ example : type_of% @Lnurl.bech32_checksumSound = (∀ (s : String)
       Bitcoin.Bech32.lower s =
         "lnurl" ++ "1" ++ String.ofList ((data ++ chk).map Bitcoin.Bech32.charOf) ∧
       Bitcoin.Bech32.verifyChecksum v "lnurl" (data ++ chk) = true) := rfl
+
+example : type_of% @Bolt12.decode_reencode = (∀ (curve : Bolt12.Curve) (text : String)
+    (offer : Bolt12.Offer), Bolt12.decode curve text = .ok offer →
+      Bolt12.decodePayload text = .ok (Bolt12.encodeRecords offer.records)) := rfl
+
+example : type_of% @Bolt12.validate_iff = (∀ (curve : Bolt12.Curve) (records : List Bolt12.Record)
+    (offer : Bolt12.Offer), Bolt12.validate curve records = .ok offer ↔
+      records.mapM (Bolt12.parseField curve) = .ok offer.fields ∧ offer.records = records ∧
+      (Bolt12.hasType records 8 = true → Bolt12.hasType records 10 = true) ∧
+      (Bolt12.hasType records 6 = true → Bolt12.hasType records 8 = true) ∧
+      (Bolt12.hasType records 6 = true ∨
+        ∀ value, .amount value ∈ offer.fields → value ≤ Bolt12.maxMsat) ∧
+      (Bolt12.hasType records 22 = true ∨ Bolt12.hasType records 16 = true)) := rfl
+
+example : Bolt12.maxMsat = 21000000 * 100000000 * 1000 := by decide +kernel
 
 end Lightning
