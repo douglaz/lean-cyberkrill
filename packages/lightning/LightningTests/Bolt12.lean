@@ -27,6 +27,42 @@ private structure OfferVector where
   fields : Option (Array RecordVector)
   deriving FromJson
 
+/-- Why each refused Published vector is refused. Seven of them break up before the rule they are
+named after: the five on a malformed blinded path, and the types above 1999999999 and 1000000002,
+whose lengths are written wrongly. `Lightning.Bolt12.Vectors` checks those rules directly. -/
+private def reasons : List (String × String) :=
+  let order := "BOLT12 record types are not strictly increasing"
+  let short := "truncated BOLT12 field"
+  let utf8 := "invalid BOLT12 UTF-8"
+  [("Malformed: fields out of order", order),
+    ("Malformed: unknown even TLV type 78", "unknown even BOLT12 offer field 72"),
+    ("Malformed: empty", "BOLT12 offer requires an issuer id or blinded paths"),
+    ("Malformed: truncated at type", "truncated BOLT12 BigSize"),
+    ("Malformed: truncated in length", short), ("Malformed: truncated after length", short),
+    ("Malformed: truncated in description", short), ("Malformed: invalid offer_chains length", short),
+    ("Malformed: truncated currency UTF-8", utf8), ("Malformed: invalid currency UTF-8", utf8),
+    ("Malformed: truncated description UTF-8", utf8), ("Malformed: invalid description UTF-8", utf8),
+    ("Malformed: truncated offer_paths", short),
+    ("Malformed: zero num_hops in blinded_path", order),
+    ("Malformed: truncated onionmsg_hop in blinded_path", order),
+    ("Malformed: bad first_node_id in blinded_path", order),
+    ("Malformed: bad path_key in blinded_path", order),
+    ("Malformed: bad blinded_node_id in onionmsg_hop", order),
+    ("Malformed: truncated issuer UTF-8", utf8), ("Malformed: invalid issuer UTF-8", utf8),
+    ("Malformed: invalid offer_issuer_id", "invalid BOLT12 compressed point"),
+    ("Contains type >= 80", "BOLT12 offer field 80 outside permitted ranges"),
+    ("Contains type > 1999999999", short), ("Contains unknown even type (1000000002)", short),
+    ("Contains unknown feature 122", "unknown even BOLT12 feature bit 122"),
+    ("Missing offer_description, but has offer_amount", "BOLT12 amount requires a description"),
+    ("Missing offer_amount with offer_currency", "BOLT12 currency requires an amount"),
+    ("Invalid: zero offer_amount", "zero BOLT12 amount"),
+    ("Invalid: zero offer_amount with currency", "zero BOLT12 amount"),
+    ("Missing offer_issuer_id and no offer_path", "BOLT12 offer requires an issuer id or blinded paths"),
+    ("Second offer_path is empty", "empty BOLT12 blinded path"),
+    ("offer_chains with zero entries", "empty BOLT12 chains"),
+    ("Bech32 padding exceeds 4-bit limit",
+      "invalid BOLT12 padding: Bitcoin.Bech32.PaddingError.excessPadding")]
+
 private def load {α : Type} [FromJson α] (name : String) (count : Nat) : IO (Array α) := do
   let text ← IO.FS.readFile ("test-data/" ++ name)
   let vectors : Array α ← IO.ofExcept ((Json.parse text).bind fromJson?)
@@ -42,7 +78,9 @@ def run : IO Unit := do
     | .ok data =>
       unless v.valid && data == canonical do throw (IO.userError v.comment)
     | .error e =>
-      if v.valid then throw (IO.userError s!"{v.comment}: {e}")
+      let reason := if v.comment == "Mixed case is invalid" then "mixed BOLT12 case"
+        else "invalid BOLT12 continuation or character"
+      if v.valid || e != reason then throw (IO.userError s!"{v.comment}: {e}")
   IO.println "BOLT12 format: 12/12"
   let offers : Array OfferVector ← load "offers-test.json" 53
   for v in offers do
@@ -54,7 +92,8 @@ def run : IO Unit := do
       let expected := fields.map fun rec => (rec.type, rec.length, rec.hex)
       unless v.valid && records == expected do throw (IO.userError v.description)
     | .error e =>
-      if v.valid then throw (IO.userError s!"{v.description}: {e}")
+      unless !v.valid && reasons.lookup v.description == some e do
+        throw (IO.userError s!"{v.description}: {e}")
   IO.println "BOLT12 offers: 53/53"
   -- The longest offer the decoder reads, 65535 bytes, must not take quadratic time.
   let symbols := (Bitcoin.Bech32.convertbits8to5 ⟨(encodeRecords
