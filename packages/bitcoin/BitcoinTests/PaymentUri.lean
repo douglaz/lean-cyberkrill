@@ -24,5 +24,16 @@ def run : IO Unit := do
       let error := match result with | .error e => e | .ok _ => "accepted"
       throw (IO.userError s!"BIP 321: {v.uri}: {error}")
   IO.println "BIP 321: 26/26"
+  -- Long values are refused before any quadratic conversion, and errors stay short.
+  let long := fun (c : Char) => String.ofList (List.replicate 2000000 c)
+  for (uri, expected) in [
+      ("bitcoin:" ++ long 'z', "invalid address for URI body"),
+      ("bitcoin:?bc=" ++ long 'z', "invalid segwit address for bc"),
+      ("bitcoin:?sp=p&amount=" ++ long '9', "invalid amount"),
+      ("bitcoin:?sp=p&req-" ++ long 'a', "unknown required key req-" ++
+        String.ofList (List.replicate 60 'a') ++ "...")] do
+    match decode uri with
+    | .error e => unless e == expected do throw (IO.userError s!"long value: {e.take 100}")
+    | .ok _ => throw (IO.userError s!"accepted a long value: {expected}")
 
 end BitcoinTests.PaymentUri

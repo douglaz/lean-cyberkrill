@@ -64,10 +64,12 @@ def percentDecode (s : String) : Option String :=
 private def queryChar (c : Char) : Bool :=
   c.isAlpha || c.isDigit || "-._~!$'()*+,;:@/?%".toList.contains c
 
-/-- Quote bytes outside printable ASCII so decoded keys cannot control a terminal. -/
+/-- Quote bytes outside printable ASCII so decoded keys cannot control a terminal, and print
+at most 64 characters of a key. -/
 private def displayKey (key : String) : String :=
-  if key.toList.all (fun c => 33 ≤ c.toNat && c.toNat ≤ 126) then key
-  else "0x" ++ Hex.encode key.toUTF8
+  let start := (key.take 64).toString
+  (if start.toList.all (fun c => 33 ≤ c.toNat && c.toNat ≤ 126) then start
+    else "0x" ++ Hex.encode start.toUTF8) ++ if start == key then "" else "..."
 
 private def parameter (raw : List Char) : Except String Parameter := do
   let (name, tail) := raw.span (· != '=')
@@ -109,11 +111,21 @@ private def parseAmountAtMost (limit scale : Nat) (text : String) : Option Nat :
 
 def parseAmount (text : String) : Option Nat := parseAmountAtMost maxSats 8 text
 
+/-- No address is longer: bech32 stops at 90 characters, and Base58Check of 21 bytes at 35.
+Checking first keeps a long value away from the quadratic Base58 conversion. -/
+private def maxAddressChars : Nat := 90
+
+/-- An amount needs at most 17 significant characters. The rest is room for zeros, and the limit
+keeps a long value away from quadratic decimal arithmetic. -/
+private def maxAmountChars : Nat := 1000
+
 private def address (key text : String) : Except String Destination := do
+  if text.length > maxAddressChars then throw s!"invalid address for {key}"
   let value ← (Address.decodeAny text).mapError fun _ => s!"invalid address for {key}"
   pure ⟨text, value⟩
 
 private def segwit (key text : String) (net : Address.Network) : Except String Instruction := do
+  if text.length > maxAddressChars then throw s!"invalid segwit address for {key}"
   match Address.decode net text with
   | .ok (value@(.witness ..)) => pure (.segwit key ⟨text, value⟩)
   | _ => throw s!"invalid segwit address for {key}"
@@ -140,7 +152,8 @@ private def addInstruction (payment : Payment) (p : Parameter)
 
 private def readParam (payment : Payment) (p : Parameter) : Except String Payment := do
   match p.key with
-  | "amount" => return { payment with amountSats := ← setOnce p payment.amountSats parseAmount }
+  | "amount" => return { payment with amountSats := ← setOnce p payment.amountSats fun text =>
+      if text.length ≤ maxAmountChars then parseAmount text else none }
   | "label" => return { payment with label := ← setOnce p payment.label some }
   | "message" => return { payment with message := ← setOnce p payment.message some }
   | "pop" | "req-pop" =>

@@ -26,6 +26,17 @@ example : decode "bitcoin:?sp=p&req-%1B%5Bx=y" =
 
 example : decode "bitcoin:?sp=p&label=%C0%AF" = .error "invalid percent encoding for label" := by decide +kernel
 example : decode "bitcoin:?sp=p&amount=1&AmOuNt=1" = .error "repeated amount" := by decide +kernel
+example : decode "bitcoin:?sp=p&label=a&LABEL=a" = .error "repeated label" := by decide +kernel
+example : decode "bitcoin:?sp=p&message=a&message=a" = .error "repeated message" := by decide +kernel
+example : decode "bitcoin:?sp=p&pop=a%3a&req-pop=a%3a" = .error "repeated req-pop" := by decide +kernel
+example : decode "bitcoin:?label=a&tag=b" = .error "no payment instruction" := by decide +kernel
+-- BIP 350 Published addresses, also in `Bitcoin.AddressVectors`. The BIP 321 examples carry invalid
+-- checksums, so only a real address shows that the key's network is checked.
+example : decode "bitcoin:?bc=tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7" =
+    .error "invalid segwit address for bc" := by decide +kernel
+example : (decode "bitcoin:?tb=tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7").isOk =
+    true := by decide +kernel
+
 example : (decode "bitcoin:?sp=p&req-pop=HTTPS%3a%2f%2fexample.test").map Payment.callback =
     .ok (some ⟨"HTTPS://example.test", true, true⟩) := by decide +kernel
 

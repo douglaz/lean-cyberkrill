@@ -46,10 +46,23 @@ decreasing_by
   have : 0 < bits.length := List.length_pos_iff.mpr ‹bits ≠ []›
   omega
 
+/-- The guard looks at `w` bits, not at the whole remaining input, so regrouping stays linear. -/
 private def unpack (w : Nat) (hw : 0 < w) (bits : List Bool) : List (BitVec w) :=
-  if bits.length < w then [] else readBits w bits :: unpack w hw (bits.drop w)
+  if bits.drop (w - 1) = [] then [] else readBits w bits :: unpack w hw (bits.drop w)
 termination_by bits.length
-decreasing_by simp only [List.length_drop]; omega
+decreasing_by
+  have := mt List.drop_eq_nil_iff.mpr ‹bits.drop (w - 1) ≠ []›
+  simp only [List.length_drop]
+  omega
+
+private theorem unpack_eq (w : Nat) (hw : 0 < w) (bits : List Bool) :
+    unpack w hw bits =
+      if bits.length < w then [] else readBits w bits :: unpack w hw (bits.drop w) := by
+  rw [unpack]
+  have guard : bits.drop (w - 1) = [] ↔ bits.length < w := by
+    rw [List.drop_eq_nil_iff]
+    omega
+  simp only [guard]
 
 private theorem pack_flat (w : Nat) (hw : 0 < w) (bits : List Bool) :
     ∃ padding, padding < w ∧
@@ -77,13 +90,13 @@ private theorem unpack_flat {w : Nat} (hw : 0 < w) (xs : List (BitVec w))
     (tail : List Bool) (short : tail.length < w) :
     unpack w hw ((xs.map writeBits).flatten ++ tail) = xs := by
   induction xs with
-  | nil => simp [unpack, short]
+  | nil => simp [unpack_eq, short]
   | cons x xs ih =>
     have len : (writeBits x).length = w := by simp [writeBits]
     have whole : ¬ (writeBits x ++ (xs.map writeBits).flatten ++ tail).length < w := by
       simp only [List.length_append, len]
       omega
-    rw [List.map_cons, List.flatten_cons, unpack, ite_eq_right whole]
+    rw [List.map_cons, List.flatten_cons, unpack_eq, ite_eq_right whole]
     have rd : readBits w (writeBits x ++ (xs.map writeBits).flatten ++ tail) = x := by
       have eq : readBits w (writeBits x ++ (xs.map writeBits).flatten ++ tail) =
           readBits w (writeBits x) := by
@@ -217,7 +230,7 @@ theorem convertbits8to5_length_exact (bs : ByteArray) :
 
 private theorem unpack_length (bits : List Bool) :
     (unpack 8 (by decide) bits).length = bits.length / 8 := by
-  rw [unpack]
+  rw [unpack_eq]
   split
   · simp only [List.length_nil]; omega
   · rw [List.length_cons, unpack_length (bits.drop 8), List.length_drop]
@@ -231,10 +244,10 @@ private theorem unpack_get? (bits : List Bool) (i : Nat)
   have long : ¬ bits.length < 8 := by omega
   induction i generalizing bits with
   | zero =>
-    rw [unpack, ite_eq_right long]
+    rw [unpack_eq, ite_eq_right long]
     simp
   | succ i ih =>
-    rw [unpack, ite_eq_right long]
+    rw [unpack_eq, ite_eq_right long]
     simp only [List.getElem?_cons_succ]
     rw [ih (bits := bits.drop 8) (by simp only [List.length_drop]; omega)
       (by simp only [List.length_drop]; omega), List.drop_drop]
