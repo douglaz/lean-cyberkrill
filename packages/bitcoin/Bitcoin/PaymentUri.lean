@@ -142,13 +142,18 @@ private def setOnce {α : Type} (p : Parameter) (previous : Option α)
   let some parsed := parse value | throw s!"invalid {p.key}"
   pure (some parsed)
 
+/-- The schemes BIP 321 names, and others that a web browser opens itself. The BIP forbids every such
+scheme, and no list of them is complete. -/
+private def browserSchemes : List String :=
+  ["http", "https", "file", "javascript", "mailto", "data", "blob", "filesystem", "about", "view-source", "ftp"]
+
 /-- A browser drops spaces and control characters before a URL's scheme, and tabs and line breaks
 inside it, so none of them may hide a forbidden scheme here. -/
 private def callback (required : Bool) (text : String) : Callback :=
   let visible := text.toList.filter fun c => 32 < c.toNat
   let scheme := String.ofList (visible.takeWhile (· != ':'))
   let forbidden := visible.contains ':' &&
-    ["http", "https", "file", "javascript", "mailto"].contains scheme.toLower
+    browserSchemes.contains scheme.toLower
   ⟨text, required, forbidden⟩
 
 private def addInstruction (payment : Payment) (p : Parameter)
