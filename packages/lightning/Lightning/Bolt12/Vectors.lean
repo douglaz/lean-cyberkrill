@@ -29,6 +29,19 @@ example : decode curve "lno1" = .error "BOLT12 offer requires an issuer id or bl
 
 example : validate curve [⟨8, [1]⟩] = .error "BOLT12 amount requires a description" := by decide +kernel
 
+-- BOLT #1 allows at most 21 million BTC in millisatoshi. Another currency has no such limit.
+private def priced (amount : List UInt8) (currency : List Record) : List Record :=
+  currency ++ [⟨8, amount⟩, ⟨10, [97]⟩, ⟨22, issuer.data.toList⟩]
+
+example : (validate curve (priced [0x1d, 0x24, 0xb2, 0xdf, 0xac, 0x52, 0, 0] [])).map Offer.fields =
+    .ok [.amount 2100000000000000000, .description "a", .issuerId issuer] := by decide +kernel
+
+example : validate curve (priced [0x1d, 0x24, 0xb2, 0xdf, 0xac, 0x52, 0, 1] []) =
+    .error "BOLT12 amount is over 21 million BTC, the BOLT #1 limit" := by decide +kernel
+
+example : (validate curve (priced (List.replicate 8 0xff) [⟨6, "USD".toUTF8.data.toList⟩])).isOk = true := by
+  decide +kernel
+
 example : readBigSize [0xfd, 0, 0xfc] = .error "non-minimal BOLT12 BigSize" := by decide +kernel
 
 example : parseField curve ⟨8, [0, 1]⟩ = .error "invalid BOLT12 tu64" := by decide +kernel

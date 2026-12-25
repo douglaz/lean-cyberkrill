@@ -172,26 +172,47 @@ def parseField (curve : Curve) (record : Record) : Except String Field := do
 def hasType (records : List Record) (type : Nat) : Bool :=
   records.any fun record => record.type == type
 
+/-- BOLT #1 says of fields that encode amounts: "milli-satoshi amounts MUST be at most
+`0x1d24b2dfac520000`", which is 21 million BTC. -/
+def maxMsat : Nat := 0x1d24b2dfac520000
+
+/-- An amount is in millisatoshi unless the offer names a currency. -/
+private def msatInRange (records : List Record) (fields : List Field) : Bool :=
+  hasType records 6 || fields.all fun field => match field with
+    | .amount value => value ≤ maxMsat
+    | _ => true
+
 /-- Validate the parsed fields, including rules that depend on which other fields occur. -/
 def validate (curve : Curve) (records : List Record) : Except String Offer := do
   let fields ← records.mapM (parseField curve)
   let has := hasType records
   if has 8 && !has 10 then throw "BOLT12 amount requires a description"
   if has 6 && !has 8 then throw "BOLT12 currency requires an amount"
+  if !msatInRange records fields then throw "BOLT12 amount is over 21 million BTC, the BOLT #1 limit"
   if !has 22 && !has 16 then throw "BOLT12 offer requires an issuer id or blinded paths"
   pure ⟨records, fields⟩
 
 def decode (curve : Curve) (text : String) : Except String Offer :=
   (decodeRecords text).bind (validate curve)
 
-/-- Decode exactly the fields that satisfy the per-record reader rules and the
-three cross-field presence rules. This specifies the actual validator on both outcomes. -/
+private theorem msatInRange_iff (records : List Record) (fields : List Field) :
+    msatInRange records fields = true ↔
+      (hasType records 6 = true ∨ ∀ value, .amount value ∈ fields → value ≤ maxMsat) := by
+  simp only [msatInRange, Bool.or_eq_true, List.all_eq_true]
+  refine or_congr Iff.rfl ⟨fun h value mem => by simpa using h _ mem, fun h field mem => ?_⟩
+  cases field <;> simp
+  exact h _ mem
+
+/-- Decode exactly the fields that satisfy the per-record reader rules, the three cross-field
+presence rules and the limit on a millisatoshi amount. This specifies the actual validator on both outcomes. -/
 theorem validate_iff (curve : Curve) (records : List Record) (offer : Offer) :
     validate curve records = .ok offer ↔
       records.mapM (parseField curve) = .ok offer.fields ∧ offer.records = records ∧
       (hasType records 8 = true → hasType records 10 = true) ∧
       (hasType records 6 = true → hasType records 8 = true) ∧
+      (hasType records 6 = true ∨ ∀ value, .amount value ∈ offer.fields → value ≤ maxMsat) ∧
       (hasType records 22 = true ∨ hasType records 16 = true) := by
+  rw [← msatInRange_iff]
   cases hm : records.mapM (parseField curve) with
   | error e => simp [validate, hm, bind, Except.bind]
   | ok fields =>
@@ -208,10 +229,18 @@ theorem validate_iff (curve : Curve) (records : List Record) (offer : Offer) :
         cases hasType records 22 <;> cases hasType records 16 <;> decide
       simp only [validate, hm, bind, Except.bind, Except.ok.injEq, Bool.not_eq_true'] at *
       rw [← amount, ← currency, ← recipient]
-      cases hasType records 8 && !hasType records 10 <;>
-        cases hasType records 6 && !hasType records 8 <;>
-        cases !hasType records 22 && !hasType records 16 <;>
-        simp [Except.pure, pure, eq_comm, and_comm]
+      by_cases same : fields = output
+      · subst same
+        cases msatInRange records fields <;>
+          cases hasType records 8 && !hasType records 10 <;>
+          cases hasType records 6 && !hasType records 8 <;>
+          cases !hasType records 22 && !hasType records 16 <;>
+          simp [Except.pure, pure, eq_comm]
+      · cases msatInRange records fields <;>
+          cases hasType records 8 && !hasType records 10 <;>
+          cases hasType records 6 && !hasType records 8 <;>
+          cases !hasType records 22 && !hasType records 16 <;>
+          simp [Except.pure, pure, same]
 
 /-- An accepted offer retains enough to re-encode the entire normalized payload,
 including ignored odd fields. -/

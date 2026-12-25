@@ -94,6 +94,10 @@ example : type_of% @Bolt12.validate_iff = (∀ (curve : Bolt12.Curve) (records :
       records.mapM (Bolt12.parseField curve) = .ok offer.fields ∧ offer.records = records ∧
       (Bolt12.hasType records 8 = true → Bolt12.hasType records 10 = true) ∧
       (Bolt12.hasType records 6 = true → Bolt12.hasType records 8 = true) ∧
+      (Bolt12.hasType records 6 = true ∨
+        ∀ value, .amount value ∈ offer.fields → value ≤ Bolt12.maxMsat) ∧
       (Bolt12.hasType records 22 = true ∨ Bolt12.hasType records 16 = true)) := rfl
+
+example : Bolt12.maxMsat = 21000000 * 100000000 * 1000 := by decide +kernel
 
 end Lightning

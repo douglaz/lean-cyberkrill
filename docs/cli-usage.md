@@ -12,7 +12,8 @@ on stdin is refused, as it is for `ln-decode-invoice`: use `printf %s`, not `ech
 
 - An offer reports its supplied fields. Byte fields, chain hashes and public keys are lowercase
   hex. `amount` is an integer in the reported `currency` (`msat` for a Bitcoin amount without
-  a currency field). A `currency` that is not three capital letters is refused.
+  a currency field). A `currency` that is not three capital letters is refused, and so is an `msat`
+  amount above 21 million BTC, the most BOLT #1 allows.
   `absolute_expiry_seconds` and `absolute_expiry` give the same instant as Unix seconds and UTC
   text. Expiry is reported without a clock check. `unknown_odd` preserves
   unrecognized odd TLV types and their hex values. An offer over 65535 bytes, the largest message

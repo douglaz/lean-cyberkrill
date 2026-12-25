@@ -102,8 +102,8 @@ has a sandbox around the whole check.
 ## What is proved
 
 **Offers and payment links.** BOLT #12 offer records re-encode to exactly the normalized bytes.
-The offer validator accepts precisely when field parsing succeeds and the cross-field reader
-rules hold. BIP 321 decimal amounts have exactly the reported satoshi value and obey the
+The offer validator accepts precisely when field parsing succeeds, the cross-field reader
+rules hold and an amount in millisatoshi is at most 21 million BTC. BIP 321 decimal amounts have exactly the reported satoshi value and obey the
 21-million-BTC bound. An accepted link has no unknown required key, including after percent
 decoding. The Bitcoin and Lightning packages pin those statements and check light vectors in
 the kernel. `lake test` checks all 65 BOLT #12 vectors, the 26 BIP 321 example URIs and the network

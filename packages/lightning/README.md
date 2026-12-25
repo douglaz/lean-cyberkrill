@@ -40,7 +40,8 @@ points and returns every parsed record, including unknown odd types and blinded 
 - invoice and LNURL bech32 round trips, and checksum soundness: decoding succeeds only when the
   checksum verifies;
 - BOLT #12 offer records re-encode to the normalized bytes, and acceptance is equivalent to
-  field parsing and the cross-field reader rules.
+  field parsing, the cross-field reader rules and the BOLT #1 limit of 21 million BTC on an amount in
+  millisatoshi.
 
 `Lightning/Vectors.lean` and `lake test` check the BOLT #11 specification's examples, valid and
 invalid, and all 65 BOLT #12 Published vectors run in `lake test`.
