@@ -28,7 +28,11 @@ on stdin is refused, as it is for `ln-decode-invoice`: use `printf %s`, not `ech
   `decoded: false` and do not constrain the network.
 - `unknown` preserves unrecognized optional query keys in order, including repeats. Unknown
   required keys refuse the link. A `pop` callback is reported with its value, required flag
-  and forbidden-scheme flag. Neither command opens URLs, requests invoices or makes payments.
+  and forbidden-scheme flag. The flag is true for the schemes BIP 321 names and for others that a web
+  browser opens itself, such as `data`. The BIP forbids all of those, and the list may miss one, so
+  `false` does not show that a callback is safe to open. Neither command opens URLs, requests
+  invoices or makes payments.
+- When either command refuses its input, a file that `-o` names is left as it was.
 
 ## Fedimint ecash and invites
 
@@ -48,7 +52,7 @@ file or folder. When one of them refuses the name, nothing is written.
 
 - **The name itself.** Every command refuses `-o`, `--psbt-output` and `--cache-dir` when the path holds
   ecash that `fm-decode-ecash` accepts, whatever text touches it. Ecash that has lost its end is refused
-  too, if a spend key has begun before the cut; as Base64, only with at most four parts, all of them
+  too, if a spend key has begun before the cut; as Base64, only with two to four parts, all of them
   known, and amounts that are powers of two, which is what Fedimint writes by default.
 - **The input.** `fm-decode-ecash` refuses a path that repeats any 16 characters in a row of its input.
   White space, letter case and the choice of Base64 alphabet do not matter. No other command creates a
@@ -84,7 +88,8 @@ the federation named in them issued them. Only that federation can tell.
   file the ecash is in.
 
 `fm-decode-invite` and `fm-fetch-config` read an invite as `fed1…` or as `fedimint…` text, and
-`fm-encode-invite` writes `fed1…`. The `fedimint…` form has no checksum, so a mistyped character can go
+`fm-encode-invite` writes `fed1…`. The JSON holds the invite's API secret, if it has one, as
+`api_secret`, so keep it as private as the invite. The `fedimint…` form has no checksum, so a mistyped character can go
 unnoticed. When a `fed1…` invite has a valid checksum and damaged contents, `fm-decode-invite`
 scans it for guardian addresses, as the Reference does; a damaged `fedimint…` invite is refused.
 
