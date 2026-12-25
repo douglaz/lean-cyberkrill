@@ -2,6 +2,7 @@ Source: https://github.com/bitcoin/bips/blob/130b8e0fa7f30fa45532f080b87b8db27a7
 Commit: 130b8e0fa7f30fa45532f080b87b8db27a79e46e
 Path: bip-0321.mediawiki, Appendix, Examples
 Licence: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html); author: Matt Corallo.
+Licence text: Bitcoin/LICENSE-bips
 Extracted and reformatted, keeping deliberately invalid addresses. Verdicts describe the URI
 syntax and address checks. Lightning and silent payment values are opaque to this decoder.
 The Appendix changes the checksums in its segwit addresses as well as its legacy addresses.
