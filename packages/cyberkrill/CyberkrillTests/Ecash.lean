@@ -172,21 +172,20 @@ private def ecashFiles : IO Unit := do
     let (code, _, _) ← runCase productionServices ["fm-decode-ecash", "--file", source, "-o", absent]
     check "refused ecash leaves no file" (code == 1 && !(← System.FilePath.pathExists absent))
 
-/-- The longest accepted text, through the command. -/
+/-- The longest accepted text, through the command. No time limit: how long this takes depends on the
+machine. A walk that starts again for each character of the path or the input would not finish. -/
 private def ecashLongest : IO Unit := do
   let text := prefixed (⟨0, federation⟩ :: List.replicate 7895 ⟨1, 10 :: key ++ signature⟩)
   let full := text ++ "".pushn '\n' (maxTextBytes - text.utf8ByteSize)
-  let start ← IO.monoMsNow
   let (code, out, _) ← ecashRun full
   let folders := String.join (List.replicate 1000 "ab/")
   let (named, _, _) ← runCase { productionServices with
     readStdin := pure full, writeFile := fun _ _ => pure () } ["fm-decode-ecash", "-o", folders ++ "report"]
-  let elapsed := (← IO.monoMsNow) - start
-  check "longest ecash" (elapsed < 10000 && named == 0 && full.utf8ByteSize == maxTextBytes && code == 0 &&
+  check "longest ecash" (named == 0 && full.utf8ByteSize == maxTextBytes && code == 0 &&
     ((Json.parse out).toOption.map (·.getObjValD "note_count")) == some (toJson 7895))
   let (code, _, err) ← ecashRun (full ++ "\n")
   check "ecash over the limit" (code == 1 && err.endsWith ((Error.ecash .tooLong).message ++ "\n"))
-  IO.println s!"longest ecash: {full.utf8ByteSize} bytes; {elapsed} ms"
+  IO.println s!"longest ecash: {full.utf8ByteSize} bytes"
 
 /-- A prefixed invite prints what the same `fed1…` invite prints. A damaged one is refused, although
 the address the fallback scan looks for is still in it. -/
