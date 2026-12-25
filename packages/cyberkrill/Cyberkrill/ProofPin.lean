@@ -188,7 +188,7 @@ example : FedimintInvite.isPrefixed "Fedimint0" = true ∧ FedimintInvite.isPref
 
 example : @EcashCli.normalized = fun text =>
     (text.toList.filter (!FedimintInvite.whiteSpace ·)).map fun c =>
-      if c = '-' then '+' else if c = '_' then '/' else c.toLower := rfl
+      if c = '-' then '+' else if c = '_' then '/' else if c = '\u212a' then 'k' else c.toLower := rfl
 
 example : type_of% @EcashCli.sharesRun_iff = (∀ (path input : String),
     EcashCli.sharesRun path input = true ↔ ∃ run : List Char, run.length = 16 ∧

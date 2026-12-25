@@ -113,6 +113,11 @@ private def Naming.new : IO Naming := do
     writeOrdinaryFile := fun _ _ => opened.modify (· + 1)
     lnurlRequest := fun _ => pure (.error (.transport 7 ""))
     configRequest := fun _ => pure (.error (.transport 7 ""))
+    dca := {
+      client := fun _ => throw (IO.userError "unexpected Core client")
+      call := fun _ _ _ => throw (IO.userError "unexpected Core call")
+      request := fun _ => throw (IO.userError "unexpected request")
+      home := pure none }
     listUtxos := fun _ _ _ => pure (.error .invalidResult)
     psbt := fun _ _ _ => pure (.error .invalidArguments)
     move := fun _ _ _ => pure (.error .invalidArguments) } }
@@ -168,9 +173,20 @@ private def ecashInPaths : IO Unit := do
     -- The end may be missing, once a spend key has begun.
     for lost in [1, 2, 3, 40] do
       n.refused "cut ecash in a path" "" ["generate-mnemonic", "-o", s!"a{text.dropEnd lost}.json"]
+  -- Other text can stand where the end was. Here it fills the second of two notes with a key that is zero.
+  let twoNotes := base64 [fourBytes, notes [⟨1, [noteV1, noteV1]⟩]]
+  let filled := (twoNotes.take 184).toString.pushn 'A' 46
+  check "a filled note is no ecash" (Ecash.decode filled).toOption.isNone
+  n.refused "cut ecash and more text" "" ["generate-mnemonic", "-o", filled ++ ".json"]
+  -- One part cannot be ecash: nothing names the federation.
+  let onePart := Bitcoin.Base64.encode ⟨((writeParts [notes [⟨1, [noteV1]⟩]]).dropLast).toArray⟩
+  n.allowed "a single part" "" ["generate-mnemonic", "-o", s!"report-{onePart.replace "/" "_"}.json"]
   let longest := "".pushn 'a' (EcashCli.maxPathBytes - 1)
   n.allowed "the longest path" "" ["generate-mnemonic", "-o", longest]
-  for args in writers (longest ++ "a") do n.refused "a path no system opens" "" args (named := false)
+  for args in writers (longest ++ "a") do
+    let (code, out, err) ← runCase n.services args
+    check s!"a path no system opens: {args.head!}" (code == 1 && out.isEmpty &&
+      err == Error.outputFailure.message ++ "\n" && (← n.opened.get) == 0)
 
 /-- No file is named after a piece of an input that its reader refuses, nor of a secret. -/
 private def inputsInPaths : IO Unit := do
