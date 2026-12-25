@@ -148,6 +148,9 @@ it to match the invite and refuses duplicate peer IDs.
 The scan of a damaged `fed1…` invite for guardian addresses never runs on prefixed text
 (`InviteCli.decode_prefixed`).
 
+`fm-decode-ecash` refuses a report path exactly when it shares sixteen characters in a row with the
+ecash, ignoring white space, letter case and the choice of Base64 alphabet (`EcashCli.sharesRun_iff`).
+
 Known limits:
 
 - No theorem says that `fm-decode-ecash` prints no secret. The decoder's result and error types have

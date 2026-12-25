@@ -7,6 +7,7 @@ import Cyberkrill.DcaReportProofs
 import Cyberkrill.FiatProofs
 import Cyberkrill.FrozenkrillProofs
 import Cyberkrill.Invite
+import Cyberkrill.Ecash
 import Cyberkrill.GenerateInvoiceProofs
 import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.MoveUtxosProofs
@@ -182,6 +183,16 @@ example : type_of% @InviteCli.decode_prefixed = (∀ input : String,
 
 example : FedimintInvite.isPrefixed "Fedimint0" = true ∧ FedimintInvite.isPrefixed "fed1" = false := by
   decide +kernel
+
+/-! ## Ecash in the name of the file `fm-decode-ecash` writes -/
+
+example : @EcashCli.normalized = fun text =>
+    (text.toList.filter (!FedimintInvite.whiteSpace ·)).map fun c =>
+      if c = '-' then '+' else if c = '_' then '/' else c.toLower := rfl
+
+example : type_of% @EcashCli.sharesRun_iff = (∀ (path input : String),
+    EcashCli.sharesRun path input = true ↔ ∃ run : List Char, run.length = 16 ∧
+      run <:+: EcashCli.normalized path ∧ run <:+: EcashCli.normalized input) := rfl
 
 /-! ## The invoice file of `ln-encode-invoice` and the invite file of `fm-encode-invite` -/
 

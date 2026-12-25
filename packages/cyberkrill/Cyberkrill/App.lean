@@ -421,6 +421,8 @@ def parseCommand (args : List String) : Except Error Command := do
   if p.variableArgs.size > 1 then throw .invalidArguments
   if p.hasFlag "help" || args.isEmpty then return .help cmd.help
   let flag := fun name => (p.flag? name).map (·.value)
+  -- Whatever the command is, a file named after ecash would show it to everyone who can list the folder.
+  if (["output", "psbt-output"].filterMap flag).any EcashCli.namesEcash then throw .ecashName
   let timeouts ← if networkCommands.contains cmd.meta.name then TimeoutFlags.ofParsed p
     else pure {}
   match cmd.meta.name with
@@ -485,8 +487,6 @@ def parseCommand (args : List String) : Except Error Command := do
     let some words := wordCount? ((flag "words").getD "24") | throw .invalidWordCount
     return .mnemonic words (flag "output")
   | "fm-decode-ecash" =>
-    -- A report file named after the ecash would show it to everyone who can list the folder.
-    if (flag "output").any fun path => (EcashCli.decode path).isOk then throw .ecashArguments
     return .decodeEcash (flag "file") (flag "output")
   | "fm-encode-invite" =>
     let some input := p.positionalArg? "input" | throw .invalidArguments
@@ -685,9 +685,14 @@ private def prepareDecodeOutput (services : Services) (path : Option String) :
     | some path => return .ok (some (← services.openOrdinaryFile path))
   catch _ => return .error .outputFailure
 
+/-- Ecash given to another command by mistake, which would become part of the output file's name. -/
+private def ecashLeaks (text : String) (path : Option String) : Bool :=
+  path.any (EcashCli.sharesRun · text) && EcashCli.isEcash text
+
 private def executeDecoder (services : Services) (input path : Option String)
     (decode : String → Except Error String) : IO (Except Error Output) := do
   let .ok text ← lightningInput services input false | return .error .inputFailure
+  if ecashLeaks text path then return .error .ecashName
   let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
   return (decode text).map (lightningOutput · writer false)
 
@@ -702,6 +707,7 @@ def execute (version : String) (services : Services)
       let .ok writer ← prepareDecodeOutput services args.output | return .error .outputFailure
       return .ok (lightningOutput report.pretty writer false)
   | .fetchConfig invite path timeouts => do
+    if ecashLeaks invite path then return .error .ecashName
     let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
     match ← FetchConfig.fetch invite services.configRequest services.stderr
         (configLimits.withTimeouts timeouts) with
@@ -794,11 +800,13 @@ def execute (version : String) (services : Services)
     let .ok text ← lightningInput services file true | return .error .inputFailure
     -- The report goes to a new file only once it exists, so `-o` cannot overwrite the ecash.
     try services.stderr EcashCli.warning catch _ => pure ()
+    if path.any (EcashCli.sharesRun · text) then return .error .ecashName
     return (EcashCli.decode text).map fun report => match path with
       | none => { stdout := report ++ "\n" }
       | some path => { file := some (path, report ++ "\n") }
   | .decodeInvite input path => do
     let .ok text ← lightningInput services input false | return .error .inputFailure
+    if ecashLeaks text path then return .error .ecashName
     let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
     return (InviteCli.decode text).map (fun invite => lightningOutput (InviteCli.render invite) writer false)
   | .encodeInvite input skipSecret path => do
