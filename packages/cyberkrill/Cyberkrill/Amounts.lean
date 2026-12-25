@@ -47,8 +47,9 @@ def Error.message : Error → String
   | .keyReadFailure => "keyReadFailure: Cannot read the signing key file"
   | .ecashArguments => "invalidArguments: fm-decode-ecash takes only --file PATH and -o FILE; it reads " ++
       "ecash from stdin or that file, never from an argument, which other users of this machine can see"
-  | .ecashName => "invalidArguments: The name of the output file holds ecash, and everyone who can list " ++
-      "the folder could read and spend it. Nothing was written: choose another name"
+  | .ecashName => "invalidArguments: The name of the output file or folder looks like Fedimint ecash or " ++
+      "repeats 16 characters of the input. Everyone who can list the folder could read it. " ++
+      "Nothing was written: choose another name"
   | .ecash reason => "invalidEcash: Not Fedimint ecash: " ++ reason.message
   | .lightning code => code ++ ": Invalid Lightning input"
   | .offline code => code ++ ": Invalid offline input"

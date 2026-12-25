@@ -2,7 +2,7 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
-import FedimintInvite.Ecash
+import FedimintInvite.EcashSearch
 import Cyberkrill.Amounts
 import Lean.Data.Json
 import Std.Data.HashSet.Lemmas
@@ -41,16 +41,11 @@ def decode (text : String) : Except Error String :=
 
 /-! ## Ecash in the name of an output file
 
-Everyone who can list a folder can read the names in it. -/
+Everyone who can list a folder can read the names in it. `Ecash.holdsEcash` looks for ecash in a path
+alone. The comparison here finds pieces of an input, whatever they are. -/
 
-def isEcash (text : String) : Bool := (Ecash.decode text).isOk
-
-/-- Whether a path is ecash, or holds a whole piece of it beside a folder, an extension or other
-words. Prefixed ecash ends where its alphabet does. Base64 has `/` and `-` in its own. -/
-def namesEcash (path : String) : Bool :=
-  let pieces := fun (separator : Char → Bool) => (path.toList.splitOnP separator).map String.ofList
-  (path :: pieces (fun c => (Base32.symbolValue? c).isNone) ++
-    pieces (fun c => c = '/' || c = '.')).any isEcash
+/-- Linux opens no path of this many bytes or more. -/
+def maxPathBytes : Nat := 4096
 
 /-- What a comparison ignores: white space, letter case, and which of the two Base64 alphabets is used. -/
 def normalized (text : String) : List Char :=
@@ -89,8 +84,8 @@ private theorem anyRun_iff (known : Std.HashSet (List Char)) (chars : List Char)
   | nil => simp [anyRun, runs]
   | cons c rest ih => simp [anyRun, runs, ih]
 
-/-- The check `fm-decode-ecash` makes before it creates the report: a path passes exactly when no
-sixteen characters in a row of it are in the input, whatever else is in the path. -/
+/-- The comparison of an output path with an input: they match exactly when sixteen characters in a row
+of the path are in the input, whatever else is in the path. -/
 theorem sharesRun_iff (path input : String) :
     sharesRun path input = true ↔ ∃ run : List Char, run.length = 16 ∧
       run <:+: normalized path ∧ run <:+: normalized input := by

@@ -43,10 +43,24 @@ of the machine can see arguments. Ecash given as an argument is refused, but by 
 may stay in the shell's history. The report holds no spend key, signature, API secret or raw payload,
 and an error quotes nothing from the input. One warning goes to stderr each time.
 
-Everyone who can list a folder can read the names in it, so no file is named after ecash.
-`fm-decode-ecash` refuses an `-o` path that holds any 16 characters in a row of its input, whatever is
-around them: a folder, an extension or other words. Every command refuses an output path that holds a
-whole piece of ecash. Nothing is written in either case.
+Everyone who can list a folder can read the names in it, so two checks run before a command creates a
+file or folder. When one of them refuses the name, nothing is written.
+
+- **The name itself.** Every command refuses `-o`, `--psbt-output` and `--cache-dir` when the path holds
+  ecash that `fm-decode-ecash` accepts, whatever text touches it. Ecash that has lost its end is refused
+  too, if a spend key has begun before the cut; as Base64, only with at most four parts, all of them
+  known, and amounts that are powers of two, which is what Fedimint writes by default.
+- **The input.** `fm-decode-ecash` refuses a path that repeats any 16 characters in a row of its input.
+  White space, letter case and the choice of Base64 alphabet do not matter. No other command creates a
+  file whose name repeats, in the same sense, text that the command was given and could not read. So
+  damaged ecash given to the wrong command does not end up in a name.
+  A name may repeat a valid invite, invoice, LNURL, offer, payment link, Lightning address or amount.
+  It may never repeat the `--comment` of `ln-generate-invoice`, a signing key or an RPC user name or
+  password. When a name repeats text for Bitcoin Core, such as an address, the file is created only once
+  Bitcoin Core has accepted that text.
+
+A piece of ecash without its beginning, or Base64 ecash in changed letter case, looks like any other
+letters and digits. It is noticed only when the command was also given that text and compares it.
 
 Decoding is offline. It does **not** show that the notes are genuine, that they are unspent, or that
 the federation named in them issued them. Only that federation can tell.
@@ -180,7 +194,7 @@ A hand-off to a signer goes like this:
 
 Before a PSBT is printed or written, the three commands that create one check what Bitcoin Core
 sent back against what was asked. When a check fails, no result is printed and the
-`--psbt-output` file is not written; an `-o` file, opened before the checks, is left empty.
+`--psbt-output` file is not written; an `-o` file, as a rule opened before the checks, is left empty.
 
 | Refusal | When |
 |---|---|

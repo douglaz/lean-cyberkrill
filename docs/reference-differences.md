@@ -29,6 +29,12 @@ reason is one of these.
   without the inner length Fedimint gives it. Fedimint refuses such an invite, and a secret in one
   that Fedimint wrote is shown with a stray first character. The prefixed form is read correctly.
 
+**Names of output files**
+- A path for `-o`, `--psbt-output` or `--cache-dir` is refused when it holds Fedimint ecash or repeats 16
+  characters in a row of some inputs, and a file whose name repeats text for Bitcoin Core is created only
+  once that text was accepted ([which inputs](cli-usage.md#fedimint-ecash-and-invites)). The Reference
+  makes no such check.
+
 **BOLT #11**
 - The signing hash covers the invoice as written, as BOLT #11 says. The Reference hashes a re-encoding,
   so on an invoice whose amount has leading zeros the two recover different payee keys.

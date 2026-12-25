@@ -421,8 +421,15 @@ def parseCommand (args : List String) : Except Error Command := do
   if p.variableArgs.size > 1 then throw .invalidArguments
   if p.hasFlag "help" || args.isEmpty then return .help cmd.help
   let flag := fun name => (p.flag? name).map (·.value)
-  -- Whatever the command is, a file named after ecash would show it to everyone who can list the folder.
-  if (["output", "psbt-output"].filterMap flag).any EcashCli.namesEcash then throw .ecashName
+  -- Whatever the command is, everyone who can list a folder can read the names it puts there. No name
+  -- may hold ecash, nor repeat an argument that is secret or that no reader checks: the PSBT commands
+  -- ignore a descriptor. A path too long to open is refused first, which bounds the search.
+  let paths := ["output", "psbt-output", "cache-dir"].filterMap flag
+  if paths.any (EcashCli.maxPathBytes ≤ ·.utf8ByteSize) then throw .outputFailure
+  let unchecked := (["rpc-user", "rpc-password", "comment"] ++
+    if psbt then ["descriptor"] else []).filterMap flag
+  if paths.any fun path => FedimintInvite.Ecash.holdsEcash path ||
+      unchecked.any (EcashCli.sharesRun path) then throw .ecashName
   let timeouts ← if networkCommands.contains cmd.meta.name then TimeoutFlags.ofParsed p
     else pure {}
   match cmd.meta.name with
@@ -685,16 +692,28 @@ private def prepareDecodeOutput (services : Services) (path : Option String) :
     | some path => return .ok (some (← services.openOrdinaryFile path))
   catch _ => return .error .outputFailure
 
-/-- Ecash given to another command by mistake, which would become part of the output file's name. -/
-private def ecashLeaks (text : String) (path : Option String) : Bool :=
-  path.any (EcashCli.sharesRun · text) && EcashCli.isEcash text
+/-- Whether an output file's name repeats a piece of one of these texts. A text that its reader refuses
+may be anything, damaged ecash included, so no file may be named after it. An accepted one is an
+invite, an invoice or the like, and a name may show it. -/
+private def nameRepeats (path : Option String) (texts : List String) : Bool :=
+  path.any fun path => texts.any (EcashCli.sharesRun path)
 
 private def executeDecoder (services : Services) (input path : Option String)
     (decode : String → Except Error String) : IO (Except Error Output) := do
   let .ok text ← lightningInput services input false | return .error .inputFailure
-  if ecashLeaks text path then return .error .ecashName
+  let decoded := decode text
+  if !decoded.isOk && nameRepeats path [text] then return .error .ecashName
   let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-  return (decode text).map (lightningOutput · writer false)
+  return decoded.map (lightningOutput · writer false)
+
+/-- The output of a command whose texts Bitcoin Core reads. The file is created first, as in the
+Reference, unless its name repeats a piece of a text: then only with the finished report, once Bitcoin
+Core has accepted them all. -/
+private def prepareCoreOutput (services : Services) (path : Option String) (rpc : RpcFlags)
+    (texts : List (Option String)) : IO (Except Error (Option (String → IO Unit))) :=
+  if nameRepeats path (rpc.url :: (rpc.bitcoinDir :: texts).filterMap id) then
+    return .ok (path.map fun path text => do (← services.openOrdinaryFile path) text)
+  else prepareDecodeOutput services path
 
 def execute (version : String) (services : Services)
     (configLimits : FetchConfig.Limits := {}) : Command → IO (Except Error Output)
@@ -707,13 +726,16 @@ def execute (version : String) (services : Services)
       let .ok writer ← prepareDecodeOutput services args.output | return .error .outputFailure
       return .ok (lightningOutput report.pretty writer false)
   | .fetchConfig invite path timeouts => do
-    if ecashLeaks invite path then return .error .ecashName
+    if !(InviteCli.decode invite).isOk && nameRepeats path [invite] then return .error .ecashName
     let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
     match ← FetchConfig.fetch invite services.configRequest services.stderr
         (configLimits.withTimeouts timeouts) with
     | .error e => return .error e
     | .ok result => return .ok (lightningOutput result.pretty writer false)
   | .generateInvoice address input comment path timeouts => do
+    let refused := (if (GenerateInvoice.addressUrl address).isOk then [] else [address]) ++
+      if (parseBitcoinOrFiat input).isOk then [] else [input]
+    if nameRepeats path refused then return .error .ecashName
     let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
     let parsed ← match parseBitcoinOrFiat input with
       | .error e => return .error e | .ok parsed => pure parsed
@@ -724,7 +746,9 @@ def execute (version : String) (services : Services)
     | .error e => return .error e
     | .ok result => return .ok (lightningOutput result.pretty writer false)
   | .moveUtxos args => do
-    let .ok writer ← prepareDecodeOutput services args.output | return .error .outputFailure
+    let .ok writer ← prepareCoreOutput services args.output args.rpc
+      ([some args.network, some args.destination, args.walletFile, args.maxAmount] ++ args.inputs.toList.map some)
+      | return .error .outputFailure
     if args.feeRate.isNone && args.fee.isNone then
       return .error (.onchain "missingFee: Specify either --fee-rate or --fee")
     if args.feeRate.isSome && args.fee.isSome then
@@ -752,7 +776,9 @@ def execute (version : String) (services : Services)
         catch _ => return .error .outputFailure
       return .ok (lightningOutput result.json.pretty writer false)
   | .createPsbt args => do
-    let .ok writer ← prepareDecodeOutput services args.output | return .error .outputFailure
+    let .ok writer ← prepareCoreOutput services args.output args.rpc
+      ([some args.network, some args.outputs, args.walletFile, args.estimateMode] ++ args.inputs.toList.map some)
+      | return .error .outputFailure
     unless ListUtxos.networkValid args.network do
       return .error (.onchain "invalidNetwork: Expected mainnet, bitcoin, testnet, signet or regtest")
     if args.walletFile.isSome then
@@ -773,7 +799,13 @@ def execute (version : String) (services : Services)
         try services.writeOrdinaryFile path result.psbt catch _ => return .error .outputFailure
       return .ok (lightningOutput result.json.pretty writer false)
   | .listUtxos args => do
-    let .ok writer ← prepareDecodeOutput services args.output | return .error .outputFailure
+    -- Read once and before the file is created: it is an input like the others.
+    let content ← match args.walletFile with
+      | none => pure none
+      | some path => try some <$> services.readFile path catch _ => pure none
+    let .ok writer ← prepareCoreOutput services args.output args.rpc
+      [some args.network, args.descriptor, args.addresses, args.walletFile, content]
+      | return .error .outputFailure
     unless ListUtxos.networkValid args.network do
       return .error (.onchain "invalidNetwork: Expected mainnet, bitcoin, testnet, signet or regtest")
     if args.descriptor.isSome && args.rpc.bitcoinDir.isSome then
@@ -782,9 +814,9 @@ def execute (version : String) (services : Services)
       return .error (.onchain "missingSource: Provide descriptor, addresses or wallet-file")
     let wallet ← match args.walletFile with
       | none => pure none
-      | some path =>
-        let content ← try services.readFile path catch _ =>
-          return .error (.onchain "walletReadFailure: Cannot read wallet export")
+      | some _ =>
+        let some content := content
+          | return .error (.onchain "walletReadFailure: Cannot read wallet export")
         match Frozenkrill.parse content with
         | .error _ => return .error (.onchain "invalidWallet: Invalid frozenkrill export")
         | .ok wallet => pure (some wallet)
@@ -800,15 +832,12 @@ def execute (version : String) (services : Services)
     let .ok text ← lightningInput services file true | return .error .inputFailure
     -- The report goes to a new file only once it exists, so `-o` cannot overwrite the ecash.
     try services.stderr EcashCli.warning catch _ => pure ()
-    if path.any (EcashCli.sharesRun · text) then return .error .ecashName
+    if nameRepeats path [text] then return .error .ecashName
     return (EcashCli.decode text).map fun report => match path with
       | none => { stdout := report ++ "\n" }
       | some path => { file := some (path, report ++ "\n") }
-  | .decodeInvite input path => do
-    let .ok text ← lightningInput services input false | return .error .inputFailure
-    if ecashLeaks text path then return .error .ecashName
-    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-    return (InviteCli.decode text).map (fun invite => lightningOutput (InviteCli.render invite) writer false)
+  | .decodeInvite input path =>
+    executeDecoder services input path fun text => (InviteCli.decode text).map InviteCli.render
   | .encodeInvite input skipSecret path => do
     let .ok text ← lightningInput services (some input) true | return .error .inputFailure
     let invite ← match InviteCli.encode text skipSecret with
@@ -847,6 +876,7 @@ def execute (version : String) (services : Services)
         -- No error names the file's content or the exception, so none can echo the key.
         try pure (← if source == "-" then services.readStdin else services.readFile source).trimAscii.toString
         catch _ => return .error .keyReadFailure
+    if nameRepeats path [key] then return .error .ecashName
     let invoice ← match LightningCli.encodeInvoice text key with
       | .ok invoice => pure invoice
       | .error e => return .error e
