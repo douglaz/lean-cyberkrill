@@ -16,6 +16,7 @@ import Bitcoin.TransactionProofs
 import Bitcoin.Bip39
 import Bitcoin.Slip132
 import Bitcoin.FeeProofs
+import Bitcoin.PaymentUri
 
 /-! # Statement pins
 
@@ -231,5 +232,17 @@ example : type_of% @Fee.estimateFee_spec = (∀ (weight : Nat) (rate : Amount),
 
 example : type_of% @Fee.estimateFee_zero_iff = (∀ (weight : Nat) (rate : Amount),
     Fee.estimateFee weight rate = ⟨0⟩ ↔ Fee.vbytes weight * rate.msat < 500) := rfl
+
+example : PaymentUri.maxSats = 2100000000000000 := rfl
+
+example : type_of% @PaymentUri.parseAmount_iff = (∀ (text : String) (sats : Nat),
+    PaymentUri.parseAmount text = some sats ↔
+      sats ≤ PaymentUri.maxSats ∧ ∃ d, Amount.parseDecimal text = some d ∧
+        sats * 10^d.exponent = d.mantissa * 10^8) := rfl
+
+example : type_of% @PaymentUri.decode_noUnknownRequired = (∀ (text : String)
+    (payment : PaymentUri.Payment), PaymentUri.decode text = .ok payment →
+      ∃ body params, PaymentUri.parseUri text = .ok (body, params) ∧
+        ∀ p ∈ params, p.key.startsWith "req-" = true → p.key = "req-pop") := rfl
 
 end Bitcoin

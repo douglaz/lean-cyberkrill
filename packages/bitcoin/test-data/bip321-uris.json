@@ -1,0 +1,106 @@
+[
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?label=Luke-Jr",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?amount=20.3&label=Luke-Jr",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?amount=50&label=Luke-Jr&message=Donation%20for%20project%20xyz",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?lightning=lnbc420bogusinvoice",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:?lightning=lnbc420bogusinvoice",
+    "valid": true
+  },
+  {
+    "uri": "bitcoin:?lno=lno1bogusoffer",
+    "valid": true
+  },
+  {
+    "uri": "bitcoin:?lno=lno1bogusoffer&sp=sp1qsilentpayment",
+    "valid": true
+  },
+  {
+    "uri": "bitcoin:?sp=sp1qsilentpayment",
+    "valid": true
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?sp=sp1qsilentpayment",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?req-somethingyoudontunderstand=50&req-somethingelseyoudontget=999",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?somethingyoudontunderstand=50&somethingelseyoudontget=999",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:?bc=bc1qufgy354j3kmvuch987xe4s40836x3h0lg8f5nq&bc=bc1p5swkugezn97763tl0yty6556856uug0q6jflljvep9m4p7339x5qzyrh4q",
+    "valid": false
+  },
+  {
+    "uri": "BITCOIN:BC1QUFGY354J3KMVUCH987XE4S40836X3H0LG8F5NQ?BC=BC1P5SWKUGEZN97763TL0YTY6556856UUG0Q6JFLLJVEP9M4P7339X5QZYRH4Q",
+    "valid": false
+  },
+  {
+    "uri": "BITCOIN:?BC=BC1QUFGY354J3KMVUCH987XE4S40836X3H0LG8F5NQ&BC=BC1P5SWKUGEZN97763TL0YTY6556856UUG0Q6JFLLJVEP9M4P7339X5QZYRH4Q",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:?tb=tb1qghfhmd4zh7ncpmxl3qzhmq566jk8ckq4gafnmq",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?label=Luke-Jr&label=Matt",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?amount=42&amount=10",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?amount=42&amount=42",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?pop=callback%3a&req-pop=callback%3a",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:?bc=tb1qghfhmd4zh7ncpmxl3qzhmq566jk8ckq4gafnmq",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?pop=initiatingapp%3a",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:?lightning=lnbc420bogusinvoice&pop=callbackuri%3abody%3fpop=",
+    "valid": true
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?lightning=lnbc420bogusinvoice&pop=app%3a%3f",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?pop=https%3aiwantyouripaddress.com",
+    "valid": false
+  },
+  {
+    "uri": "bitcoin:175tWpb8K1S7NmH4Zx6rewF9WQrcZv245W?req-pop=https%3aevilwebsite.com",
+    "valid": false
+  }
+]
