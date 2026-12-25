@@ -681,9 +681,8 @@ private def lightningInput (services : Services) (input : Option String) (fromFi
       else return .ok value
   catch _ => return .error .inputFailure
 
--- Decoder writers are created after input acquisition and before decoding,
--- including on invalid input, and retained until the JSON write completes.
--- Encoding opens its writer only after signing.
+-- Opening the file empties an existing one, so commands that only decode or encode open it once they
+-- have the result. The writer is retained until the JSON write completes.
 private def prepareDecodeOutput (services : Services) (path : Option String) :
     IO (Except Error (Option (String → IO Unit))) := do
   try
@@ -703,8 +702,11 @@ private def executeDecoder (services : Services) (input path : Option String)
   let .ok text ← lightningInput services input false | return .error .inputFailure
   let decoded := decode text
   if !decoded.isOk && nameRepeats path [text] then return .error .ecashName
-  let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-  return decoded.map (lightningOutput · writer false)
+  match decoded with
+  | .error e => return .error e
+  | .ok report =>
+    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
+    return .ok (lightningOutput report writer false)
 
 /-- The output of a command whose texts Bitcoin Core reads. The file is created first, as in the
 Reference, unless its name repeats a piece of a text: then only with the finished report, once Bitcoin
