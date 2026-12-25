@@ -73,7 +73,8 @@ def listBoundaries : IO Unit := do
   | _ => check "list confirmation defaults" false
   for (args, expected, message) in [
       (["--network", "bad"], ["open"], "invalidNetwork"),
-      (["--wallet-file", "unused"], ["open", "read"], "walletReadFailure"),
+      -- The wallet file is compared with the output's name, so it is read first.
+      (["--wallet-file", "unused"], ["read", "open"], "walletReadFailure"),
       ([], ["open"], "missingSource"),
       (["--descriptor", "unused", "--bitcoin-dir", "unused"], ["open"], "unsupportedBackend")] do
     events.set []

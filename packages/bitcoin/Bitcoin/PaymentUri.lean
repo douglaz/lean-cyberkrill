@@ -89,7 +89,7 @@ private def parameter (raw : List Char) : Except String Parameter := do
   pure ⟨key, value⟩
 
 /-- The longest link that is read, in bytes. Twice the longest offer the `lightning` package reads
-fits, and a link with a million keys, which would take gigabytes of memory to print, does not. -/
+fits, and a link with millions of keys, which would take gigabytes of memory to print, does not. -/
 def maxLinkBytes : Nat := 2 ^ 18
 
 /-- Parse the URI envelope and percent-decode query keys before classifying them. -/

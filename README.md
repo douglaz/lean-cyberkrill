@@ -40,7 +40,7 @@ variables, latest-release selection, release assets and GMP relinking.
 | [secp256k1](packages/secp256k1/README.md) | `Secp256k1` | Pure Lean DER and public-key parsing, compression, ECDSA verification and recovery, with constant-time RFC 6979 signing over RustCrypto's k256 |
 | [bitcoin](packages/bitcoin/README.md) | `Bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, addresses, exact amounts, transactions, PSBT, BIP39, SLIP-132, RIPEMD-160, fee estimation |
 | [lightning](packages/lightning/README.md) | `Lightning` | BOLT #11 invoices, LNURL, Lightning addresses, LNURL-pay messages |
-| [fedimint-invite](packages/fedimint-invite/README.md) | `FedimintInvite` | Fedimint invite codes and the federation ID a configuration's endpoints imply |
+| [fedimint-invite](packages/fedimint-invite/README.md) | `FedimintInvite` | Fedimint invite codes, what ecash holds, and the federation ID a configuration's endpoints imply |
 | [http-rust](packages/http-rust/README.md) | `HttpRust` | An HTTP(S) client over Rust's ureq, with TLS by rustls and its ring provider |
 | [cyberkrill](packages/cyberkrill/README.md) | `Cyberkrill`, `Main` | The command-line tool |
 
@@ -80,6 +80,7 @@ section maps the dependencies and explains how the app links a single Rust archi
 | `ln-generate-invoice` | Request an invoice from a Lightning address |
 | `ln-decode-lnurl` | Decode an LNURL without fetching it |
 | `fm-decode-invite`, `fm-encode-invite` | Decode and encode Fedimint invite codes |
+| `fm-decode-ecash` | Show the federation, total and denominations of [Fedimint ecash](docs/cli-usage.md#fedimint-ecash-and-invites) without printing anything that can spend it |
 | `fm-fetch-config` | Fetch a federation's configuration from its guardians |
 
 ### Bitcoin on-chain

@@ -43,7 +43,15 @@ public internet. `lake test` builds it and never runs it. -/
 lean_exe «cyberkrill-live-suite» where
   root := `CyberkrillTests.LiveSuite
 
+/-- The modules both suites import. Lake builds the suites side by side, and each would write these
+modules' files while the other links them. Waiting here means both suites find them finished. -/
+target suiteModules pkg : Unit := do
+  for name in [`CyberkrillTests.Process, `CyberkrillTests.Regtest] do
+    let some module := pkg.findModule? name | error s!"no module {name}"
+    discard (← module.oExport.fetch).await
+  return .nil
+
 @[test_driver]
 lean_exe CyberkrillTests where
-  extraDepTargets := #[`cyberkrill]
+  extraDepTargets := #[`cyberkrill, `suiteModules]
   needs := #[`@/«cyberkrill-local-suite»:exe, `@/«cyberkrill-live-suite»:exe]

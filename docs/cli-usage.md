@@ -30,6 +30,64 @@ on stdin is refused, as it is for `ln-decode-invoice`: use `printf %s`, not `ech
   required keys refuse the link. A `pop` callback is reported with its value, required flag
   and forbidden-scheme flag. Neither command opens URLs, requests invoices or makes payments.
 
+## Fedimint ecash and invites
+
+```bash
+cyberkrill fm-decode-ecash < ecash.txt
+cyberkrill fm-decode-ecash --file ecash.txt -o report.json
+```
+
+**Ecash text is money: whoever holds it can spend it.** `fm-decode-ecash [--file PATH] [-o FILE]`
+reads it from stdin, or from `--file` (`-` is stdin), and never from an argument, because other users
+of the machine can see arguments. Ecash given as an argument is refused, but by then it was visible and
+may stay in the shell's history. The report holds no spend key, signature, API secret or raw payload,
+and an error quotes nothing from the input. One warning goes to stderr each time.
+
+Everyone who can list a folder can read the names in it, so two checks run before a command creates a
+file or folder. When one of them refuses the name, nothing is written.
+
+- **The name itself.** Every command refuses `-o`, `--psbt-output` and `--cache-dir` when the path holds
+  ecash that `fm-decode-ecash` accepts, whatever text touches it. Ecash that has lost its end is refused
+  too, if a spend key has begun before the cut; as Base64, only with at most four parts, all of them
+  known, and amounts that are powers of two, which is what Fedimint writes by default.
+- **The input.** `fm-decode-ecash` refuses a path that repeats any 16 characters in a row of its input.
+  White space, letter case and the choice of Base64 alphabet do not matter. No other command creates a
+  file whose name repeats, in the same sense, text that the command was given and could not read. So
+  damaged ecash given to the wrong command does not end up in a name.
+  A name may repeat a valid invite, invoice, LNURL, offer, payment link, Lightning address or amount.
+  It may never repeat the `--comment` of `ln-generate-invoice`, a signing key or an RPC user name or
+  password. When a name repeats text for Bitcoin Core, such as an address, the file is created only once
+  Bitcoin Core has accepted that text.
+
+A piece of ecash without its beginning, or Base64 ecash in changed letter case, looks like any other
+letters and digits. It is noticed only when the command was also given that text and compares it.
+
+Decoding is offline. It does **not** show that the notes are genuine, that they are unspent, or that
+the federation named in them issued them. Only that federation can tell.
+
+- Both formats are read: v1, as `fedimint…` text or as URL-safe or standard Base64, and v2, as
+  `fedimint…` text. White space, a trailing newline included, is ignored. Text over 1,048,576 bytes is
+  refused, which leaves room for over 7,000 notes.
+- `version` is 1 or 2. `federation_id` is `null` for v1 ecash without an invite, which names only the
+  first four bytes, `federation_id_prefix`.
+- `unit` is `"bitcoin"`, or a number for another unit. `total` and each `denomination` are in msat for
+  Bitcoin and in the smallest part of any other unit. `total_msat` and `total_sats` are exact, and
+  `null` for another unit.
+- `note_count` counts the notes and `notes` lists how many there are of each `denomination`.
+- `has_invite` and `has_api_secret` say whether an invite and an API secret are included. In v2 an
+  invite that lists no guardian does not count, as in Fedimint.
+  `unknown_parts` counts parts this version does not know.
+- `invalidEcash` names a rule the refused text breaks. v2 ecash without a single note cannot be told
+  from v1, so it is refused for a rule of v1, such as "the data ends too early". A total that does not
+  fit in 64 bits is refused, as is ecash whose invite is for another federation.
+- `-o` creates a new file with mode `0600` and refuses an existing path, so it cannot overwrite the
+  file the ecash is in.
+
+`fm-decode-invite` and `fm-fetch-config` read an invite as `fed1…` or as `fedimint…` text, and
+`fm-encode-invite` writes `fed1…`. The `fedimint…` form has no checksum, so a mistyped character can go
+unnoticed. When a `fed1…` invite has a valid checksum and damaged contents, `fm-decode-invite`
+scans it for guardian addresses, as the Reference does; a damaged `fedimint…` invite is refused.
+
 ## Bitcoin Core RPC
 
 The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
@@ -136,7 +194,7 @@ A hand-off to a signer goes like this:
 
 Before a PSBT is printed or written, the three commands that create one check what Bitcoin Core
 sent back against what was asked. When a check fails, no result is printed and the
-`--psbt-output` file is not written; an `-o` file, opened before the checks, is left empty.
+`--psbt-output` file is not written; an `-o` file, as a rule opened before the checks, is left empty.
 
 | Refusal | When |
 |---|---|

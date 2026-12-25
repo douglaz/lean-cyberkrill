@@ -42,7 +42,7 @@ setup_error() { echo "setup error: $*" >&2; exit 2; }
 # The checks guest-check.sh reports, in order. A guest passes only with every one of them.
 checks=(guest-environment os-release no-nix binary-sha256
     offline-network version convert-amount ln-decode-invoice ln-decode-offer decode-uri ln-encode-invoice ln-encode-invoice-round-trip
-    fm-encode-invite fm-decode-invite onchain-decode-psbt generate-mnemonic
+    fm-encode-invite fm-decode-invite fm-decode-ecash onchain-decode-psbt generate-mnemonic
     key-file key-stdin key-conflict stdin-conflict key-read-failure
     private-file-umask-022 private-file-umask-000 private-file-refuses-existing private-file-refuses-link
     ca-probe https-native-ca https-ca-path-used ca-fallback-probe https-ca-fallback)

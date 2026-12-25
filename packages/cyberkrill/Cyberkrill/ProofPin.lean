@@ -6,6 +6,8 @@ import Cyberkrill.CoreRpcProofs
 import Cyberkrill.DcaReportProofs
 import Cyberkrill.FiatProofs
 import Cyberkrill.FrozenkrillProofs
+import Cyberkrill.Invite
+import Cyberkrill.Ecash
 import Cyberkrill.GenerateInvoiceProofs
 import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.MoveUtxosProofs
@@ -171,6 +173,26 @@ example : type_of% @parseValue_rejects_wrong_wallet = (∀ (text : String) (j : 
     string j "wallet" ≠ .ok "frozenkrill" → ∃ e, parseValue text j = .error e) := rfl
 
 end Frozenkrill
+
+/-! ## Prefixed invites in `fm-decode-invite` and `fm-fetch-config` -/
+
+example : type_of% @InviteCli.decode_prefixed = (∀ input : String,
+    FedimintInvite.isPrefixed (FedimintInvite.trimInput input) = true →
+      InviteCli.decode input =
+        (FedimintInvite.decode input).mapError fun _ => .offline "invalidInvite") := rfl
+
+example : FedimintInvite.isPrefixed "Fedimint0" = true ∧ FedimintInvite.isPrefixed "fed1" = false := by
+  decide +kernel
+
+/-! ## Ecash in the name of the file `fm-decode-ecash` writes -/
+
+example : @EcashCli.normalized = fun text =>
+    (text.toList.filter (!FedimintInvite.whiteSpace ·)).map fun c =>
+      if c = '-' then '+' else if c = '_' then '/' else c.toLower := rfl
+
+example : type_of% @EcashCli.sharesRun_iff = (∀ (path input : String),
+    EcashCli.sharesRun path input = true ↔ ∃ run : List Char, run.length = 16 ∧
+      run <:+: EcashCli.normalized path ∧ run <:+: EcashCli.normalized input) := rfl
 
 /-! ## The invoice file of `ln-encode-invoice` and the invite file of `fm-encode-invite` -/
 

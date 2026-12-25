@@ -157,6 +157,15 @@ show fm-decode-invite
 ok_json fm-decode-invite \
     "j['federation_id'] == '$federation_id' and j['guardians'] == [{'peer_id': 0, 'url': '$guardian_url'}]"; result fm-decode-invite
 
+# One v2 note of 1024 msat, made of filler bytes: a stand-in, not a note anyone issued.
+python3 -I -c '
+p = bytes([2, 0, 32] + [17] * 32 + [1, 81, 10] + [34] * 32 + [51] * 48)
+n = int.from_bytes(p, "little")
+print("fedimint" + "".join("0123456789abcdefghijklmnopqrstuv"[n >> 5 * i & 31] for i in range((8 * len(p) + 4) // 5)))' >"$work/ecash"
+run fm-decode-ecash "$work/ecash" fm-decode-ecash
+show fm-decode-ecash
+ok_json fm-decode-ecash 'j["version"] == 2 and j["note_count"] == 1 and j["total_msat"] == 1024'; result fm-decode-ecash
+
 run onchain-decode-psbt $none onchain-decode-psbt "$work/empty.psbt"
 show onchain-decode-psbt
 ok_json onchain-decode-psbt 'j["input_count"] == 0 and j["output_count"] == 0 and j["fee"] == 0'; result onchain-decode-psbt

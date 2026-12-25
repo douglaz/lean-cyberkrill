@@ -5,6 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Bitcoin.Hex
 import Bitcoin.CompactSize
 import Bitcoin.Bech32Codec
+import FedimintInvite.PartError
 import Init.Data.String.Lemmas
 import Init.Data.List.Sort
 
@@ -40,6 +41,7 @@ inductive Error where
   | wrongHrp (actual : String)
   | wrongVariant
   | bech32 (error : Bitcoin.Bech32.DecodeError)
+  | prefixed (error : PartError)
   deriving Repr, DecidableEq, BEq
 
 open Bitcoin.CompactSize in

@@ -124,11 +124,15 @@ def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option
     | .error e => return .error e | .ok j => pure j
   return accepted address amount comment pay response
 
+/-- Where a Lightning address is looked up, which also says whether it is one. -/
+def addressUrl (address : String) : Except Error String :=
+  (Lightning.lightningAddressUrl address >>= Lightning.Lnurl.normalizeUrl).mapError lnurlError
+
 /-- Discover the provider's payment parameters and request an invoice with the same limits. -/
 def fetch (address : String) (amount : Bitcoin.Amount) (comment : Option String)
     (request := HttpRust.request) (timeouts : TimeoutConfig := {}) : IO (Except Error Json) := do
-  let url ← match Lightning.lightningAddressUrl address >>= Lightning.Lnurl.normalizeUrl with
-    | .error e => return .error (lnurlError e)
+  let url ← match addressUrl address with
+    | .error e => return .error e
     | .ok url => pure url
   let response ← match ← getJson request timeouts url with
     | .error e => return .error e | .ok j => pure j

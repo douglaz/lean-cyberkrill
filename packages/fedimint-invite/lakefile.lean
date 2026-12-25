@@ -7,7 +7,7 @@ open Lake DSL
 
 package «fedimint-invite» where
   version := v!"1.0.0"
-  description := "Fedimint invite codes"
+  description := "Fedimint invite codes and ecash"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`relaxedAutoImplicit, false⟩,
@@ -19,7 +19,7 @@ require bitcoin from ".." / "bitcoin"
 lean_lib FedimintInvite
 
 lean_lib FedimintInviteTestSupport where
-  roots := #[`FedimintInviteTests.Runtime]
+  roots := #[`FedimintInviteTests.Runtime, `FedimintInviteTests.Ecash]
 
 @[test_driver]
 lean_exe FedimintInviteTests
