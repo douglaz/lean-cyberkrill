@@ -101,14 +101,17 @@ has a sandbox around the whole check.
 
 ## What is proved
 
-**Offers and payment links.** BOLT #12 offer records re-encode to exactly the normalized bytes.
-The offer validator accepts precisely when field parsing succeeds, the cross-field reader
-rules hold and an amount in millisatoshi is at most 21 million BTC. BIP 321 decimal amounts have exactly the reported satoshi value and obey the
-21-million-BTC bound. An accepted link has no unknown required key, including after percent
-decoding. The Bitcoin and Lightning packages pin those statements and check light vectors in
-the kernel. `lake test` checks all 65 BOLT #12 vectors, the 26 BIP 321 example URIs and the network
-agreement between a link's destinations. The addresses in the BIP 321 examples carry invalid
-checksums, so kernel vectors check the repeated-key and segwit-network rules separately.
+**Offers and payment links.** BOLT #12 offer records re-encode to exactly the normalized bytes. The
+offer validator accepts precisely when field parsing succeeds, the cross-field reader rules hold and
+an amount in millisatoshi is at most 21 million BTC. BIP 321 decimal amounts have exactly the
+reported satoshi value and obey the 21-million-BTC bound. An accepted link has no unknown required
+key, including after percent decoding. The Bitcoin and Lightning packages pin those statements and
+check light vectors in the kernel. `lake test` checks all 65 BOLT #12 vectors with the reason for
+each refusal, the 26 BIP 321 example URIs, the whole JSON both commands print for a made-up input,
+and the network agreement between a link's destinations. Seven refused BOLT #12 vectors break up
+before the rule they are named after, so kernel vectors check those rules on inputs of our own. The
+addresses in the BIP 321 examples carry invalid checksums, so kernel vectors check the repeated-key
+and segwit-network rules separately.
 
 The pinned sources are [BOLT #12](https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/12-offer-encoding.md),
 [BOLT #1](https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/01-messaging.md)

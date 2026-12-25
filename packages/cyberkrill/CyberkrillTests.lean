@@ -63,6 +63,8 @@ def main (args : List String) : IO UInt32 := do
       fetchConfigOrdering
       fetchConfigFederationId
       encodeInvoiceKeySources
+      offerReport
+      paymentLinkReport
       paymentLinkNetworks
       timeoutDefaults
       timeoutPropagation
