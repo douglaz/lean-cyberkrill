@@ -7,7 +7,7 @@ import FedimintInvite.Proofs
 
 /-! # Witnesses for prefixed text and ecash, checked by the kernel
 
-Fedimint publishes no example of either ecash format, and an example would be money. These payloads
+Fedimint publishes no complete example of either ecash format, and one would be money. These payloads
 are filler bytes written here. Each refusal differs from an accepted payload in one thing only. -/
 
 namespace FedimintInvite.EcashVectors
@@ -83,6 +83,8 @@ example : ∀ refused ∈ ([
     ([fourBytes, notes [⟨1, [noteV1 (List.replicate 32 0xff)]⟩]], .spendKey),
     ([fourBytes, notes [⟨2 ^ 63, [noteV1, noteV1]⟩]], .amountRange),
     ([⟨1, federation.take 3⟩, some3], .length),
+    ([fourBytes, some3, ⟨3, [1, 0xff]⟩], .utf8),
+    ([fourBytes, some3, ⟨3, [2, 0x68, 0x69, 0]⟩], .trailing),
     ([mint], .truncated),
     ([mint, ⟨1, noteV2 64⟩], .denominationRange),
     ([mint, ⟨1, noteV2 63⟩, ⟨1, noteV2 63⟩], .amountRange),
@@ -91,6 +93,23 @@ example : ∀ refused ∈ ([
     ([mint, ⟨1, noteV2 0⟩, invite (0x12 :: federation.drop 1)], .federationMismatch)] :
       List (List RawPart × PartError)),
     decodeBytes (writeParts refused.1) = .error refused.2 := by decide +kernel
+
+/-- A second part of a kind is checked and then ignored: the first one counts. Notes are the exception
+in v2, where each is a part of its own. -/
+example : decodeBytes (writeParts [fourBytes, some3, invite, ⟨1, federation.take 4⟩,
+      notes [⟨4, [noteV1]⟩], invite (0x12 :: federation.drop 1)]) =
+    .ok { v1 with federationId := some (hex federation), invite := true } := by decide +kernel
+example : decodeBytes (writeParts [fourBytes, some3, ⟨1, [0x12, 0x11, 0x11, 0x11]⟩]) = .ok v1 := by
+  decide +kernel
+example : decodeBytes (writeParts (v2Parts ++ [⟨4, [42]⟩, ⟨4, [7]⟩, ⟨0, 0x12 :: federation.drop 1⟩])) =
+    .ok { v2 with unit := 42 } := by decide +kernel
+example : decodeBytes (writeParts [fourBytes, some3, notes [⟨2, [noteV1]⟩, ⟨1, [noteV1]⟩]]) =
+    .error .denominationOrder := by decide +kernel
+
+/-- In v2 an invite without a guardian does not count, whichever federation it names. -/
+example : decodeBytes (writeParts (v2Parts ++ [invite (0x12 :: federation.drop 1) [0]])) = .ok v2 ∧
+    decodeBytes (writeParts (v2Parts ++ [invite (0x12 :: federation.drop 1) [0], invite])) =
+      .ok { v2 with invite := true } := by decide +kernel
 
 /-- The largest totals that fit. -/
 example : (decodeBytes (writeParts [fourBytes, notes [⟨2 ^ 64 - 1, [noteV1]⟩]])).toOption.map

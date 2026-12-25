@@ -45,8 +45,9 @@ holds the text can spend it. `Ecash.Decoded` has no field for a spend key, a sig
 secret, and `PartError` names a rule without quoting the input, so neither can leak one. Decoding
 does not show that a note is genuine, unspent or issued by the federation it names.
 
-Text over 1,048,576 bytes (`maxTextBytes`), white space included, is refused, for ecash and for
-prefixed invites. That is over 7,000 notes; reading takes time linear in the length.
+Text over 1,048,576 bytes (`maxTextBytes`) is refused, for ecash and for prefixed invites. White space
+counts, except at the ends of an invite. That is over 7,000 notes; reading takes time linear in the
+length.
 
 Where it differs from Fedimint:
 
@@ -91,7 +92,8 @@ BigSize vectors, the invite published in cyberkrill's tests (decoded and encoded
 `federationIdOf` on the endpoints that federation's guardians publish: their hash is the invite's
 ID, in any order, while a renamed guardian gives another ID and a repeated peer gives none.
 [`FedimintInvite/EcashVectors.lean`](FedimintInvite/EcashVectors.lean) checks accepted and refused
-payloads of filler bytes, one for each rule. Fedimint publishes no example of either ecash format.
+payloads of filler bytes: a refused one for each rule on a payload, and which of two repeated parts
+counts. Fedimint publishes no complete example of either ecash format.
 
 ## What is assumed
 

@@ -13,8 +13,8 @@ the last one. (`Consensus.lean` is laxer: it reads `fed1…` invites the way the
 
 namespace FedimintInvite
 
-/-- The longest prefixed invite or ecash text that is read, in bytes, white space included: over
-seven thousand notes. -/
+/-- The longest prefixed invite or ecash text that is read, in bytes: over seven thousand notes. White
+space counts, except at the ends of an invite, which are trimmed first. -/
 def maxTextBytes : Nat := 2 ^ 20
 
 /-- A BigSize in its shortest spelling. -/

@@ -155,8 +155,8 @@ Known limits:
 
 - No theorem says that `fm-decode-ecash` prints no secret. The decoder's result and error types have
   no field for one, and `lake test` looks for the key, signature, API secret and input text in the
-  output of accepted and refused ecash. Fedimint publishes no example of either ecash format, so the
-  vectors are filler bytes written from its source.
+  output of accepted and refused ecash. Fedimint publishes no complete example of either ecash
+  format, so the vectors are filler bytes written from its source.
 - The BIP173 guarantee that up to four substituted characters are always detected is not proved;
   [`packages/bitcoin/docs/bech32-4-error-plan.md`](../packages/bitcoin/docs/bech32-4-error-plan.md) has
   the plan.

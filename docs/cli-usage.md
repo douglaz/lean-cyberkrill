@@ -60,10 +60,12 @@ the federation named in them issued them. Only that federation can tell.
   Bitcoin and in the smallest part of any other unit. `total_msat` and `total_sats` are exact, and
   `null` for another unit.
 - `note_count` counts the notes and `notes` lists how many there are of each `denomination`.
-- `has_invite` and `has_api_secret` say whether an invite and an API secret are included.
+- `has_invite` and `has_api_secret` say whether an invite and an API secret are included. In v2 an
+  invite that lists no guardian does not count, as in Fedimint.
   `unknown_parts` counts parts this version does not know.
-- `invalidEcash` names the rule a refused text breaks. A total that does not fit in 64 bits is
-  refused, as is ecash whose invite is for another federation.
+- `invalidEcash` names a rule the refused text breaks. v2 ecash without a single note cannot be told
+  from v1, so it is refused for a rule of v1, such as "the data ends too early". A total that does not
+  fit in 64 bits is refused, as is ecash whose invite is for another federation.
 - `-o` creates a new file with mode `0600` and refuses an existing path, so it cannot overwrite the
   file the ecash is in.
 
