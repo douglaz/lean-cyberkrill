@@ -291,6 +291,16 @@
         default = cyberkrill;
         local = localSuite;
         inherit consumer;
+        # The release carries every licence file of this tree that the notices name for the binary.
+        release-licences = pkgs.runCommand "release-licences" { } ''
+          sed '/^## 3[.]/,$d' ${./THIRD-PARTY-NOTICES.md} |
+            grep -o 'packages/[^` ]*/LICENSE-[A-Za-z0-9-]*' | sort -u > named
+          while read -r file; do
+            grep '^ *install ' ${./nix/release-bundle.nix} | grep -qF "{../$file}" ||
+              { echo "THIRD-PARTY-NOTICES.md names $file, but the release does not install it" >&2; exit 1; }
+          done < named
+          mv named "$out"
+        '';
         cyberkrill-sh = pkgs.runCommand "cyberkrill-sh-tests" {
           nativeBuildInputs = [ pkgs.jq pkgs.python3 pkgs.util-linux ];
         } ''
