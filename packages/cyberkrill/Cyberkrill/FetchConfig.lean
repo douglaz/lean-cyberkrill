@@ -173,6 +173,16 @@ def guardianUrl (address : String) : String :=
   else if chars.take 5 = "ws://".toList then "http://" ++ String.ofList (chars.drop 5)
   else address
 
+/-- The URL the first request to a guardian goes to, for its `/config` or its API. When that request
+carries the invite's API secret, a URL that is not of the origin the guardian's address names is
+refused. -/
+def requestUrl (guardian : String) (withSecret : Bool) (url : String) :
+    Except Lightning.LnurlError String := do
+  let url := ((← Lightning.Lnurl.normalizeUrl url).splitOn "#").headD ""
+  let own := (Lightning.Lnurl.normalizeUrl (guardianUrl guardian)).toOption.getD ""
+  if withSecret && !sameOrigin own url then throw .invalidHost
+  return url
+
 def isAuthorization (field : String × String) : Bool := field.1.toLower == "authorization"
 
 /-- The request that follows a redirect to `next`. POST switches to GET on 301/302/303, dropping its
@@ -259,12 +269,7 @@ carries the invite's API secret when it has one, and then nothing is asked of a 
 one the address names. -/
 private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.AcquiredResponse))
     (limits : Limits) (secret : Option String) (guardian : String) : IO (Except FetchError (Json × Bool)) := do
-  let own := (Lightning.Lnurl.normalizeUrl (guardianUrl guardian)).toOption.getD ""
-  let normalized := fun (url : String) => do
-    let url := ((← Lightning.Lnurl.normalizeUrl url).splitOn "#").headD ""
-    if secret.isSome && !sameOrigin own url then throw Lightning.LnurlError.invalidHost
-    return url
-  let url ← match normalized (configUrl guardian) with
+  let url ← match requestUrl guardian secret.isSome (configUrl guardian) with
     | .error e => return .error (urlError e)
     | .ok url => pure url
   let req : HttpRust.Request := {
@@ -289,7 +294,7 @@ private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Err
     | .ok r, .error _ => !successful r
     | .error _, _ => get.toOption.any (!successful ·)
   unless asked do return config.map (·, false)
-  let api ← match normalized (apiUrl guardian) with
+  let api ← match requestUrl guardian secret.isSome (apiUrl guardian) with
     | .error e => return .error (urlError e)
     | .ok api => pure api
   let reply ← post api clientConfigRequest

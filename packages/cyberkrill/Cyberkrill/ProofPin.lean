@@ -699,6 +699,21 @@ example : type_of% @redirected_authorization = (∀ (req : HttpRust.Request) (st
 example : type_of% @sameOrigin_iff = (∀ (a b : String),
     sameOrigin a b = true ↔ ∃ origin, origin? a = some origin ∧ origin? b = some origin) := rfl
 
+example : type_of% @origin?_eq_some_iff = (∀ (url : String) (secure : Bool) (host : List Char) (port : Nat),
+    origin? url = some (secure, host, port) ↔ ∃ name colon digits rest : List Char,
+      url.toList = (if secure then "https://" else "http://").toList ++ (name ++ colon ++ digits ++ rest) ∧
+      name ≠ [] ∧ (∀ c ∈ name, c.isAlphanum = true ∨ c ∈ ['-', '.', '_']) ∧
+      (colon = [':'] ∨ colon = [] ∧ digits = []) ∧ (∀ c ∈ digits, c.isDigit = true) ∧
+      (rest = [] ∨ ∃ c tail, rest = c :: tail ∧ c ∈ ['/', '?', '#']) ∧
+      host = name.map Char.toLower ∧
+      port = if digits = [] then (if secure then 443 else 80) else Nat.ofDigitChars 10 digits 0) := rfl
+
+example : type_of% @requestUrl_ok_iff = (∀ (guardian url sent : String) (withSecret : Bool),
+    requestUrl guardian withSecret url = .ok sent ↔
+      (∃ whole, Lightning.Lnurl.normalizeUrl url = .ok whole ∧ sent = (whole.splitOn "#").headD "") ∧
+      (withSecret = true → ∃ own origin, Lightning.Lnurl.normalizeUrl (guardianUrl guardian) = .ok own ∧
+        origin? own = some origin ∧ origin? sent = some origin)) := rfl
+
 end FetchConfig
 
 namespace DcaReport

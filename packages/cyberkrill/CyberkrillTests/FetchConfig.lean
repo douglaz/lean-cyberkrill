@@ -181,6 +181,21 @@ def fetchConfigSecret : IO Unit := withEndpoint false fun endpoint => do
     let (code, _, err) ← runCase recorder ["fm-fetch-config", invite]
     check s!"the secret stays with the host the address names: {address}: {err}: {(← seen.get).map (·.url)}"
       (code == 1 && err.startsWith "fmAllGuardiansFailed: fmInvalidUrl" && (← seen.get).isEmpty)
-  IO.println "config API secret and Iroh: 11 fetches"
+  -- The URL of a first request, without and with a secret.
+  let requests : List (String × String × Option String) := [
+    ("wss://Guardian.example/a", "https://guardian.example/a", some "https://guardian.example/a"),
+    (" ws://guardian.example:8080/", "http://guardian.example:8080/", some "http://guardian.example:8080/"),
+    ("wss://guardian.example:443/#b", "https://guardian.example/", some "https://guardian.example/"),
+    ("http://guardian.example/", "http://guardian.example/", some "http://guardian.example/"),
+    ("wss://news://guardian.example/", "https://nehttp//guardian.example/", none),
+    ("wss://wss://guardian.example/", "https://https//guardian.example/", none)]
+  for (address, plain, withSecret) in requests do
+    let url := fun secret => (FetchConfig.requestUrl address secret (FetchConfig.apiUrl address)).toOption
+    check s!"first request to {address}: {url false}, {url true}" (url false == some plain && url true == withSecret)
+  let ipv6 := fun secret => match FetchConfig.requestUrl "wss://[::1]/" secret "https://[::1]/" with
+    | .error (.unsupportedUrlForm _) => true
+    | _ => false
+  check "an IPv6 address is refused with or without a secret" (ipv6 false && ipv6 true)
+  IO.println "config API secret and Iroh: 11 fetches, 7 addresses"
 
 end CyberkrillTests
