@@ -28,8 +28,9 @@ private structure OfferVector where
   deriving FromJson
 
 /-- Why each refused Published vector is refused. Seven of them break up before the rule they are
-named after: the five on a malformed blinded path, and the types above 1999999999 and 1000000002,
-whose lengths are written wrongly. `Lightning.Bolt12.Vectors` checks those rules directly. -/
+named after: the five on a malformed blinded path, and the types above 1999999999 and 1000000002.
+Those two are written after `fd`, which announces two bytes, where `fe` is needed for four, so they are
+read as types 30517 and 15258. `Lightning.Bolt12.Vectors` checks those rules directly. -/
 private def reasons : List (String × String) :=
   let order := "BOLT12 record types are not strictly increasing"
   let short := "truncated BOLT12 field"

@@ -106,7 +106,7 @@ the files in the tree, except lean4-cli, which the flake fetches.
 | BOLT #11 examples (`Lightning/Vectors.lean`, `Cyberkrill/GenerateInvoiceProofs.lean`), BOLT #12 offers and keys (`Lightning/Bolt12/Vectors.lean`) and BOLT #1 BigSize values (`FedimintInvite/Vectors.lean`) | [lightning/bolts](https://github.com/lightning/bolts) @ `191462825ae341f0a27098765c075f01ca9bc6c2` | CC-BY-4.0, lightning/bolts contributors; extracted and reformatted | Attribution in each module's comments |
 | BIP174 signature excerpt (`Secp256k1/Vectors.lean`) | bitcoin/bips @ `927b6de9915c9262615a6399de51b200f81e5aa4` | BSD-2-Clause | `packages/bitcoin/Bitcoin/LICENSE-psbt-bips` |
 | BIP340 public keys (`Secp256k1/Vectors.lean`) | bitcoin/bips @ `927b6de` | BSD-2-Clause OR MIT OR CC0-1.0, taken under MIT; Pieter Wuille, Jonas Nick, Tim Ruffing | `packages/secp256k1/LICENSE-bip340` |
-| Reference Fedimint invite vector (`FedimintInvite/Vectors.lean`) | [douglaz/cyberkrill](https://github.com/douglaz/cyberkrill) @ `27cad1faba86260b06665a89f0af5134d23525c2`, `fedimint-lite/src/lib.rs` | MIT OR Apache-2.0, taken under MIT | `packages/fedimint-invite/test-data/README.md` |
+| Reference Fedimint invite vector (`FedimintInvite/Vectors.lean`), and its endpoints and federation ID (`Cyberkrill/FetchConfigProofs.lean`) | [douglaz/cyberkrill](https://github.com/douglaz/cyberkrill) @ `27cad1faba86260b06665a89f0af5134d23525c2`, `fedimint-lite/src/lib.rs` | MIT OR Apache-2.0, taken under MIT | `packages/fedimint-invite/test-data/README.md` |
 
 The static binary's symbol table shows each of these modules linked (`initialize_bitcoin_Bitcoin_AddressVectors`,
 `initialize_bitcoin_Bitcoin_Vectors`, `initialize_lightning_Lightning_Vectors`,
