@@ -21,6 +21,9 @@ example : (decode "BITCOIN:?sp=p&AMOUNT=20.3&label=A+B&tag=a&tag=b").map
     .ok (some 2030000000, some "A+B", [some "a", some "b"]) := by decide +kernel
 
 example : decode "bitcoin:?sp=p&r%65Q-p=no" = .error "unknown required key req-p" := by decide +kernel
+example : decode "bitcoin:?sp=p&req-%1B%5Bx=y" =
+    .error "unknown required key 0x7265712d1b5b78" := by decide +kernel
+
 example : decode "bitcoin:?sp=p&label=%C0%AF" = .error "invalid percent encoding for label" := by decide +kernel
 example : decode "bitcoin:?sp=p&amount=1&AmOuNt=1" = .error "repeated amount" := by decide +kernel
 example : (decode "bitcoin:?sp=p&req-pop=HTTPS%3a%2f%2fexample.test").map Payment.callback =

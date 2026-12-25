@@ -4,6 +4,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.Address
 import Bitcoin.AmountText
+import Bitcoin.Hex
 
 namespace Bitcoin.PaymentUri
 
@@ -63,6 +64,11 @@ def percentDecode (s : String) : Option String :=
 private def queryChar (c : Char) : Bool :=
   c.isAlpha || c.isDigit || "-._~!$'()*+,;:@/?%".toList.contains c
 
+/-- Quote bytes outside printable ASCII so decoded keys cannot control a terminal. -/
+private def displayKey (key : String) : String :=
+  if key.toList.all (fun c => 33 ≤ c.toNat && c.toNat ≤ 126) then key
+  else "0x" ++ Hex.encode key.toUTF8
+
 private def parameter (raw : List Char) : Except String Parameter := do
   let (name, tail) := raw.span (· != '=')
   if name.isEmpty || !name.all queryChar then throw "invalid query key"
@@ -75,8 +81,8 @@ private def parameter (raw : List Char) : Except String Parameter := do
       let allowed := if key == "pop" || key == "req-pop" then
           chars.all queryChar || (chars.getLast? == some '=' && chars.dropLast.all queryChar)
         else chars.all queryChar
-      if !allowed then throw s!"invalid query value for {key}"
-      let some value := percentDecode (String.ofList chars) | throw s!"invalid percent encoding for {key}"
+      if !allowed then throw s!"invalid query value for {displayKey key}"
+      let some value := percentDecode (String.ofList chars) | throw s!"invalid percent encoding for {displayKey key}"
       pure (some value)
   pure ⟨key, value⟩
 
@@ -150,7 +156,7 @@ private def readParam (payment : Payment) (p : Parameter) : Except String Paymen
 /-- BIP 321 syntax and on-chain destinations. Lightning and private payment values stay opaque. -/
 def decode (text : String) : Except String Payment := do
   let (body, params) ← parseUri text
-  if let some p := params.find? unknownRequired then throw s!"unknown required key {p.key}"
+  if let some p := params.find? unknownRequired then throw s!"unknown required key {displayKey p.key}"
   let destination ← if body.isEmpty then pure none else some <$> address "URI body" body
   let payment ← params.foldlM readParam { address := destination }
   if destination.isNone && payment.instructions.isEmpty then throw "no payment instruction"

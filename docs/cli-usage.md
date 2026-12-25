@@ -2,6 +2,29 @@
 
 See the [command list](../README.md#commands) for the full CLI at a glance.
 
+## Offers and payment links
+
+`ln-decode-offer [INPUT] [-o FILE]` decodes a BOLT #12 `lno1…` offer to JSON.
+`decode-uri [INPUT] [-o FILE]` decodes a `bitcoin:…` payment link. Omit `INPUT` to read all
+stdin. Both commands take a literal argument, write JSON to stdout by default and accept
+`-o` to write to a file. A repeated flag is refused.
+
+- An offer reports its supplied fields. Byte fields, chain hashes and public keys are lowercase
+  hex. `amount` is an integer in the reported `currency` (`msat` for a Bitcoin amount without
+  a currency field). `absolute_expiry_seconds` and `absolute_expiry` give the same instant as
+  Unix seconds and UTC text. Expiry is reported without a clock check. `unknown_odd` preserves
+  unrecognized odd TLV types and their hex values.
+- A link reports `addresses`, exact `amount_sats` and `amount_btc`, `label`, `message`, and
+  arrays of decoded `invoices` and `offers`. A malformed instruction or a set of destinations
+  with no shared network refuses the link and names the instruction.
+- `network` names the chain when the link resolves to one. `networks` lists every compatible
+  chain, which can be ambiguous for shared address prefixes and multi-chain offers. Unknown
+  chain hashes use the form `chain:<hex>`. `sp` and `pay` appear in `opaque_instructions` with
+  `decoded: false` and do not constrain the network.
+- `unknown` preserves unrecognized optional query keys in order, including repeats. Unknown
+  required keys refuse the link. A `pop` callback is reported with its value, required flag
+  and forbidden-scheme flag. Neither command opens URLs, requests invoices or makes payments.
+
 ## Bitcoin Core RPC
 
 The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the

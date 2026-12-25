@@ -7,6 +7,7 @@ import Cyberkrill.Amounts
 import Bitcoin.Bip39
 import Cyberkrill.PrivateOutput
 import Cyberkrill.Lightning
+import Cyberkrill.PaymentLinks
 import Cyberkrill.Invite
 import Cyberkrill.Psbt
 import Cyberkrill.ListUtxos
@@ -33,6 +34,8 @@ inductive Command where
   | convert (input : String) (unit : Option String) (timeouts : TimeoutConfig := {})
   | mnemonic (words : Nat) (output : Option String)
   | decodeInvoice (input output : Option String)
+  | decodeOffer (input output : Option String)
+  | decodeUri (input output : Option String)
   | decodeLnurl (input output : Option String)
   | encodeInvoice (input : Option String) (key : KeySource) (output : Option String)
   | generateInvoice (address amount : String) (comment output : Option String)
@@ -125,6 +128,14 @@ private def parser : Cli.Cmd :=
       Cli.Cmd.mk "ln-decode-invoice" none "Decode a BOLT11 invoice from an argument or all stdin"
         (flags := #[⟨some "o", "output", "Write JSON to a file", String⟩])
         (variableArg? := some ⟨"input", "Optional literal invoice", String⟩)
+        (run := fun _ => pure 0),
+      Cli.Cmd.mk "ln-decode-offer" none "Decode a BOLT12 offer from an argument or all stdin"
+        (flags := #[⟨some "o", "output", "Write JSON to a file", String⟩])
+        (variableArg? := some ⟨"input", "Optional literal offer", String⟩)
+        (run := fun _ => pure 0),
+      Cli.Cmd.mk "decode-uri" none "Decode a bitcoin: payment URI from an argument or all stdin"
+        (flags := #[⟨some "o", "output", "Write JSON to a file", String⟩])
+        (variableArg? := some ⟨"input", "Optional literal payment URI", String⟩)
         (run := fun _ => pure 0),
       Cli.Cmd.mk "ln-generate-invoice" none "Request an invoice from a Lightning address; Bitcoin or fiat amounts"
         (flags := #[⟨some "c", "comment", "Optional payment request comment", String⟩,
@@ -384,7 +395,8 @@ def parseCommand (args : List String) : Except Error Command := do
   let args := throughHelp args
   validateTimeouts (args.head?.getD "") args.tail
   validateTypedArgs (args.head?.getD "") args.tail
-  let routed := ["generate-mnemonic", "ln-decode-invoice", "ln-decode-lnurl", "ln-encode-invoice",
+  let routed := ["generate-mnemonic", "ln-decode-invoice", "ln-decode-offer", "decode-uri",
+    "ln-decode-lnurl", "ln-encode-invoice",
     "ln-generate-invoice",
     "fm-decode-invite", "fm-encode-invite", "fm-fetch-config", "onchain-decode-psbt", "onchain-list-utxos",
     "onchain-create-psbt", "onchain-create-funded-psbt", "onchain-move-utxos",
@@ -469,12 +481,14 @@ def parseCommand (args : List String) : Except Error Command := do
   | "fm-fetch-config" =>
     let some invite := p.positionalArg? "invite_code" | throw .invalidArguments
     return .fetchConfig invite.value (flag "output") timeouts
-  | "ln-decode-invoice" | "ln-decode-lnurl" | "ln-encode-invoice" |
+  | "ln-decode-invoice" | "ln-decode-offer" | "decode-uri" | "ln-decode-lnurl" | "ln-encode-invoice" |
       "fm-decode-invite" | "onchain-decode-psbt" =>
     if p.variableArgs.size > 1 then throw .invalidArguments
     let input := p.variableArgs[0]?.map (·.value)
     match cmd.meta.name with
     | "ln-decode-invoice" => return .decodeInvoice input (flag "output")
+    | "ln-decode-offer" => return .decodeOffer input (flag "output")
+    | "decode-uri" => return .decodeUri input (flag "output")
     | "ln-decode-lnurl" => return .decodeLnurl input (flag "output")
     | "fm-decode-invite" => return .decodeInvite input (flag "output")
     | "onchain-decode-psbt" => return .decodePsbt input ((flag "network").getD "mainnet") (flag "output")
@@ -658,6 +672,12 @@ private def prepareDecodeOutput (services : Services) (path : Option String) :
     | some path => return .ok (some (← services.openOrdinaryFile path))
   catch _ => return .error .outputFailure
 
+private def executeDecoder (services : Services) (input path : Option String)
+    (decode : String → Except Error String) : IO (Except Error Output) := do
+  let .ok text ← lightningInput services input false | return .error .inputFailure
+  let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
+  return (decode text).map (lightningOutput · writer false)
+
 def execute (version : String) (services : Services)
     (configLimits : FetchConfig.Limits := {}) : Command → IO (Except Error Output)
   | .dcaReport args => do
@@ -787,14 +807,10 @@ def execute (version : String) (services : Services)
     return .ok (match writer with
       | none => { stdout := text ++ "\n" }
       | some write => { ordinaryFile := some (write, text ++ "\n") })
-  | .decodeInvoice input path => do
-    let .ok text ← lightningInput services input false | return .error .inputFailure
-    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-    return (LightningCli.decodeInvoice text).map (lightningOutput · writer false)
-  | .decodeLnurl input path => do
-    let .ok text ← lightningInput services input false | return .error .inputFailure
-    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-    return (LightningCli.decodeLnurl text).map (lightningOutput · writer false)
+  | .decodeInvoice input path => executeDecoder services input path LightningCli.decodeInvoice
+  | .decodeOffer input path => executeDecoder services input path PaymentLinks.decodeOffer
+  | .decodeUri input path => executeDecoder services input path PaymentLinks.decodeUri
+  | .decodeLnurl input path => executeDecoder services input path LightningCli.decodeLnurl
   | .encodeInvoice input key path => do
     let .ok text ← lightningInput services input true | return .error .inputFailure
     let key ← match key with

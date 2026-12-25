@@ -104,6 +104,15 @@ sys.exit(0 if eval(sys.argv[2]) else 1)' "$work/out/$1.stdout" "$2"
     [[ $status == 0 ]] && json ln-decode-invoice "j['payment_hash'] == '$payment_hash' and j['destination'] == '$payee'" ||
         fail ln-decode-invoice
 
+    run ln-decode-offer -- ln-decode-offer "$offer"
+    show ln-decode-offer
+    [[ $status == 0 ]] && json ln-decode-offer "j['issuer_id'] == '$issuer'" || fail ln-decode-offer
+
+    run decode-uri -- decode-uri "bitcoin:?lno=$offer&amount=0.00000001"
+    show decode-uri
+    [[ $status == 0 ]] && json decode-uri 'j["network"] == "bitcoin" and j["amount_sats"] == 1' ||
+        fail decode-uri
+
     stdin=$work/out/ln-decode-invoice.stdout run ln-encode-invoice -- ln-encode-invoice -k "$bolt11_key" -
     show ln-encode-invoice
     [[ $status == 0 && $(cat "$work/out/ln-encode-invoice.stdout") == lnbc1* ]] || fail ln-encode-invoice
@@ -218,6 +227,10 @@ cp "$work/pki/ca.crt" "$root/test-ca.crt"
 # (commit 191462825ae341f0a27098765c075f01ca9bc6c2, path 11-payment-encoding.md,
 # lightning/bolts contributors, CC-BY-4.0, https://creativecommons.org/licenses/by/4.0/).
 # The empty PSBT is written out here.
+# Minimal offer from bolt12/offers-test.json, extracted at the same commit and licence.
+# https://github.com/lightning/bolts/blob/191462825ae341f0a27098765c075f01ca9bc6c2/bolt12/offers-test.json
+export offer=lno1zcss9mk8y3wkklfvevcrszlmu23kfrxh49px20665dqwmn4p72pksese
+export issuer=02eec7245d6b7d2ccb30380bfbe2a3648cd7a942653f5aa340edcea1f283686619
 export invoice=lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus8g6rfwvs8qun0dfjkxaq9qrsgq357wnc5r2ueh7ck6q93dj32dlqnls087fxdwk8qakdyafkq3yap9us6v52vjjsrvywa6rt52cm9r9zqt8r2t7mlcwspyetp5h2tztugp9lfyql
 export payment_hash=0001020304050607080900010203040506070809000102030405060708090102
 export payee=03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad

@@ -25,4 +25,7 @@ def bolt11Curve (secret : ByteArray) : Lightning.Bolt11.Curve where
   sign := fun hash => Secp256k1.sign hash secret
   isValidPubkey := Secp256k1.isValidPubkey
 
+def bolt12Curve : Lightning.Bolt12.Curve where
+  isValidPubkey := Secp256k1.isValidPubkey
+
 end Cyberkrill
