@@ -17,15 +17,16 @@ parsing use the outer Error channel and never enter this channel. -/
 inductive FetchError where
   | transport (code : String)
   | decode (code : String)
-  /-- The guardian answered 401 or 403. `secret`: the invite holds an API secret. -/
+  /-- The answer was 401 or 403. `secret`: the invite holds an API secret. -/
   | unauthorized (secret : Bool)
 
 def FetchError.message : FetchError → String
   | .transport code | .decode code => code
-  | .unauthorized false => "fmApiSecretRequired: a guardian answered 401 or 403: this federation " ++
-      "wants an API secret, and the invite has none"
-  | .unauthorized true => "fmApiSecretRefused: a guardian answered 401 or 403: it did not get or did " ++
-      "not accept the invite's API secret, which is never sent to another server after a redirect"
+  | .unauthorized false => "fmAccessDenied: a request to a guardian was answered 401 or 403. The " ++
+      "federation may want an API secret, which this invite does not hold, or a proxy or firewall refused"
+  | .unauthorized true => "fmAccessDenied: a request to a guardian was answered 401 or 403. The guardian " ++
+      "may not accept the invite's API secret, or a proxy or firewall refused. After a redirect to " ++
+      "another server the secret is not sent"
 
 private def failure (code : String) : Error := .onchain code
 
@@ -164,6 +165,14 @@ def origin? (url : String) : Option (Bool × List Char × Nat) := do
 /-- Both URLs have a known origin and it is the same one. -/
 def sameOrigin (a b : String) : Bool := (origin? a).isSome && origin? a = origin? b
 
+/-- A guardian's address with only its scheme replaced, so that the host is the one the address names.
+`apiUrl` can change the host too: `wss://news://` names the host `news`. -/
+def guardianUrl (address : String) : String :=
+  let chars := address.toList.dropWhile (·.toNat ≤ 32)
+  if chars.take 6 = "wss://".toList then "https://" ++ String.ofList (chars.drop 6)
+  else if chars.take 5 = "ws://".toList then "http://" ++ String.ofList (chars.drop 5)
+  else address
+
 def isAuthorization (field : String × String) : Bool := field.1.toLower == "authorization"
 
 /-- The request that follows a redirect to `next`. POST switches to GET on 301/302/303, dropping its
@@ -246,11 +255,15 @@ def rpcConfig (reply : Json) : Except FetchError Json := do
     ((result.getObjVal? "federation_id").toOption.map fun id => ("federation_id", id)).toList
 
 /-- A guardian's configuration, and whether it came as a reply to `client_config`. Every request
-carries the invite's API secret when it has one. -/
+carries the invite's API secret when it has one, and then nothing is asked of a host other than the
+one the address names. -/
 private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.AcquiredResponse))
     (limits : Limits) (secret : Option String) (guardian : String) : IO (Except FetchError (Json × Bool)) := do
-  let normalized := fun (url : String) =>
-    (Lightning.Lnurl.normalizeUrl url).map fun url => (url.splitOn "#").headD ""
+  let own := (Lightning.Lnurl.normalizeUrl (guardianUrl guardian)).toOption.getD ""
+  let normalized := fun (url : String) => do
+    let url := ((← Lightning.Lnurl.normalizeUrl url).splitOn "#").headD ""
+    if secret.isSome && !sameOrigin own url then throw Lightning.LnurlError.invalidHost
+    return url
   let url ← match normalized (configUrl guardian) with
     | .error e => return .error (urlError e)
     | .ok url => pure url
@@ -395,14 +408,14 @@ def fetch (input : String) (request := HttpRust.requestDetailed)
     | .error e => return .error e | .ok invite => pure invite
   let guardians := invite.guardians.filter (!isIroh ·)
   if guardians.isEmpty then
-    return .error (failure ("fmIrohOnly: this federation is reachable only over Iroh, which this " ++
+    return .error (failure ("fmIrohOnly: every guardian address in this invite needs Iroh, which this " ++
       "version does not support"))
   let mut last := "fmNoGuardian"
   let mut refused := false
   for guardian in guardians do
     match ← fromGuardian request limits invite.apiSecret guardian.url with
     | .error e =>
-      -- A guardian that wants a secret explains more than one that cannot be reached.
+      -- A 401 or 403 explains more than a guardian that cannot be reached.
       unless refused do last := e.message
       refused := refused || (e matches .unauthorized _)
     | .ok (config, rpc) =>

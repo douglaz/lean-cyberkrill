@@ -103,10 +103,12 @@ it out of an invite you encode. A redirect to another scheme, host or port does 
 named by a `ws://` address gets it unencrypted, as with Fedimint's own client. The secret is never
 printed by `fm-fetch-config`; `fm-decode-invite` shows it. The errors to look for:
 
-- `fmApiSecretRequired`: a guardian answered 401 or 403 and the invite has no secret.
-- `fmApiSecretRefused`: a guardian answered 401 or 403 although the invite has one.
-- `fmIrohOnly`: every guardian address starts with `iroh://`. This version cannot reach those, and skips
-  them when the invite has others. `fm-decode-invite` shows them.
+- `fmAccessDenied`: a request to a guardian was answered 401 or 403. The federation may want an API secret
+  the invite does not hold, or not accept the one it holds. A proxy or firewall can also answer this way.
+- `fmInvalidUrl`: a guardian's address cannot be used. With a secret in the invite this includes an address
+  whose host is unclear, and nothing is sent to it.
+- `fmIrohOnly`: every guardian address in the invite starts with `iroh://`. This version cannot reach
+  those, and skips them when the invite has others. `fm-decode-invite` shows them.
 
 ## Bitcoin Core RPC
 

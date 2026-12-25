@@ -154,8 +154,8 @@ ordinary names are not refused.
 
 After a redirect, `fm-fetch-config`'s next request still holds the `Authorization` header with the
 invite's API secret exactly when the new URL has the scheme, host and port of the last one
-(`FetchConfig.redirected_authorization`). `lake test` checks against a loopback endpoint that the
-requests are the ones this function builds.
+(`FetchConfig.redirected_authorization`). The theorem covers one redirect. `lake test` checks whole
+chains against a loopback endpoint: within the guardian's origin, to another one, and back.
 
 Known limits:
 

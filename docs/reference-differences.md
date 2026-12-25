@@ -37,7 +37,7 @@ reason is one of these.
 - A `fed1…` invite with a valid checksum and damaged contents is refused (`invalidInvite`). The Reference
   scans it for guardian addresses and takes the last 32 bytes as the federation ID, so it can report an
   ID nobody wrote.
-- `fm-encode-invite` refuses an invite without a federation ID or a guardian, which no reader accepts.
+- `fm-encode-invite` refuses an invite without a federation ID or a guardian, which Fedimint does not read.
 - Not a difference from the Reference, but one from Fedimint: Fedimint also reads a `fed1…` text whose
   checksum is the older bech32 one. It never writes such a text. The port refuses it, so that an accepted
   invite always carries a valid bech32m checksum.
@@ -115,8 +115,11 @@ reason is one of these.
   does, as `Authorization: Basic` credentials with the user name `fedimint`. A redirect to another
   scheme, host or port drops it for good. The Reference never sends it, so a federation that needs one
   refuses it. Without a secret the requests are the same as before. A 401 or 403 is reported as
-  `fmApiSecretRequired` or `fmApiSecretRefused`. A guardian address with a user name and password is
-  refused before any request, with or without a secret.
+  `fmAccessDenied`. A guardian address with a user name and password is refused before any request, with
+  or without a secret.
+- With an API secret, `fm-fetch-config` also refuses an address (`fmInvalidUrl`) when its host is not a
+  plain name or IPv4 address, or when changing `wss://` to `https://` everywhere in it, as the Reference
+  does, would name another host.
 - `fm-fetch-config` skips guardians whose address starts with `iroh://`, and reports `fmIrohOnly` when
   there is no other.
 - `fm-fetch-config` checks the configuration against the invite's federation ID. Fedimint derives
