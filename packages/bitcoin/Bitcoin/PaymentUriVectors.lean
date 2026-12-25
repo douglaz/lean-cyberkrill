@@ -30,6 +30,12 @@ example : decode "bitcoin:?sp=p&label=a&LABEL=a" = .error "repeated label" := by
 example : decode "bitcoin:?sp=p&message=a&message=a" = .error "repeated message" := by decide +kernel
 example : decode "bitcoin:?sp=p&pop=a%3a&req-pop=a%3a" = .error "repeated req-pop" := by decide +kernel
 example : decode "bitcoin:?label=a&tag=b" = .error "no payment instruction" := by decide +kernel
+example : [("lightning:?sp=p", "expected bitcoin: URI"), ("bitcoin:?sp", "missing value for sp"),
+    ("bitcoin:?sp=", "empty payment instruction for sp"), ("bitcoin:?sp=p&=x", "invalid query key"),
+    ("bitcoin:?sp=p&a b=x", "invalid query key"), ("bitcoin:?sp=p&a%4=x", "invalid percent encoding in query key"),
+    ("bitcoin:?sp=p&a=b c", "invalid query value for a"), ("bitcoin:?sp=p&a=b=", "invalid query value for a"),
+    ("bitcoin:?sp=p&pop=a=b", "invalid query value for pop")].all
+    (fun (uri, error) => decode uri = .error error) = true := by decide +kernel
 -- BIP 350 Published addresses, also in `Bitcoin.AddressVectors`. The BIP 321 examples carry invalid
 -- checksums, so only a real address shows that the key's network is checked.
 example : decode "bitcoin:?bc=tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7" =
