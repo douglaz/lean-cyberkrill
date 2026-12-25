@@ -8,6 +8,7 @@ import Bitcoin.Bip39
 import Cyberkrill.PrivateOutput
 import Cyberkrill.Lightning
 import Cyberkrill.PaymentLinks
+import Cyberkrill.Ecash
 import Cyberkrill.Invite
 import Cyberkrill.Psbt
 import Cyberkrill.ListUtxos
@@ -42,6 +43,7 @@ inductive Command where
       (timeouts : TimeoutConfig := {})
   | fetchConfig (invite : String) (output : Option String) (timeouts : TimeoutConfig := {})
   | decodeInvite (input output : Option String)
+  | decodeEcash (file output : Option String)
   | encodeInvite (input : String) (skipSecret : Bool) (output : Option String)
   | decodePsbt (input : Option String) (network : String) (output : Option String)
   | listUtxos (args : ListUtxos.Args)
@@ -154,7 +156,11 @@ private def parser : Cli.Cmd :=
                     ⟨some "o", "output", "Write the invoice to a file", String⟩])
         (variableArg? := some ⟨"input", "Optional UTF-8 JSON file or '-'", String⟩)
         (run := fun _ => pure 0),
-      Cli.Cmd.mk "fm-decode-invite" none "Decode a literal invite or all stdin"
+      Cli.Cmd.mk "fm-decode-ecash" none "Show what Fedimint ecash holds, read from stdin or a file and never from an argument"
+        (flags := #[⟨none, "file", "File holding the ecash, or '-' for stdin (the default)", String⟩,
+                    ⟨some "o", "output", "Create a new owner-only JSON file instead of stdout", String⟩])
+        (run := fun _ => pure 0),
+      Cli.Cmd.mk "fm-decode-invite" none "Decode a literal invite (fed1... or fedimint...) or all stdin"
         (flags := #[⟨some "o", "output", "Write JSON to a file", String⟩])
         (variableArg? := some ⟨"input", "Optional literal invite", String⟩)
         (run := fun _ => pure 0),
@@ -204,6 +210,7 @@ private def commandValueFlags (command : String) : List String :=
   else if command == "ln-generate-invoice" then valueFlags ++ ["-c", "--comment"]
   else if command == "onchain-dca-report" then
     valueFlags ++ ["--currency", "--cache-dir", "--electrum", "--esplora"]
+  else if command == "fm-decode-ecash" then valueFlags ++ ["--file"]
   else valueFlags) ++
     (if networkCommands.contains command then ["--connect-timeout", "--timeout"] else [])
 
@@ -226,7 +233,7 @@ private def outputArgsValid (valueFlags : List String) : List String → Bool
       (!(value.startsWith "-") || value == "-") && outputArgsValid valueFlags rest
     else if ["--descriptor", "--addresses", "--wallet-file", "--rpc-url", "--bitcoin-dir",
         "--rpc-user", "--rpc-password", "--inputs", "--outputs", "--psbt-output", "--estimate-mode",
-        "--private-key-file"].contains flag then
+        "--private-key-file"].contains flag || (flag == "--file" && valueFlags.contains flag) then
       (!(value.startsWith "-") || value == "-") && outputArgsValid valueFlags rest
     else if valueFlags.contains flag then outputArgsValid valueFlags rest
     else outputArgsValid valueFlags (value :: rest)
@@ -398,7 +405,8 @@ def parseCommand (args : List String) : Except Error Command := do
   let routed := ["generate-mnemonic", "ln-decode-invoice", "ln-decode-offer", "decode-uri",
     "ln-decode-lnurl", "ln-encode-invoice",
     "ln-generate-invoice",
-    "fm-decode-invite", "fm-encode-invite", "fm-fetch-config", "onchain-decode-psbt", "onchain-list-utxos",
+    "fm-decode-ecash", "fm-decode-invite", "fm-encode-invite", "fm-fetch-config", "onchain-decode-psbt",
+    "onchain-list-utxos",
     "onchain-create-psbt", "onchain-create-funded-psbt", "onchain-move-utxos",
     "onchain-dca-report"].contains
     (args.head?.getD "")
@@ -408,7 +416,8 @@ def parseCommand (args : List String) : Except Error Command := do
   let psbt := ["onchain-create-psbt", "onchain-create-funded-psbt", "onchain-move-utxos"].contains (args.head?.getD "")
   let (operands, inputs) ← if psbt then collectInputs args.tail else pure (args.tail, #[])
   let args := if psbt then args.head! :: operands else args
-  let (cmd, p) ← (parser.parse args).mapError fun _ => Error.invalidArguments
+  let (cmd, p) ← (parser.parse args).mapError fun _ =>
+    if args.head? == some "fm-decode-ecash" then Error.ecashArguments else .invalidArguments
   if p.variableArgs.size > 1 then throw .invalidArguments
   if p.hasFlag "help" || args.isEmpty then return .help cmd.help
   let flag := fun name => (p.flag? name).map (·.value)
@@ -475,6 +484,7 @@ def parseCommand (args : List String) : Except Error Command := do
   | "generate-mnemonic" =>
     let some words := wordCount? ((flag "words").getD "24") | throw .invalidWordCount
     return .mnemonic words (flag "output")
+  | "fm-decode-ecash" => return .decodeEcash (flag "file") (flag "output")
   | "fm-encode-invite" =>
     let some input := p.positionalArg? "input" | throw .invalidArguments
     return .encodeInvite input.value (p.hasFlag "skip-api-secret") (flag "output")
@@ -777,6 +787,13 @@ def execute (version : String) (services : Services)
   | .version => pure (.ok { stdout := (Lean.Json.mkObj [("version", .str version)]).compress ++ "\n" })
   | .help text => pure (.ok { stdout := text ++ "\n" })
   | .convert input unit timeouts => convertWith services input unit timeouts
+  | .decodeEcash file path => do
+    let .ok text ← lightningInput services file true | return .error .inputFailure
+    -- The report goes to a new file only once it exists, so `-o` cannot overwrite the ecash.
+    try services.stderr EcashCli.warning catch _ => pure ()
+    return (EcashCli.decode text).map fun report => match path with
+      | none => { stdout := report ++ "\n" }
+      | some path => { file := some (path, report ++ "\n") }
   | .decodeInvite input path => do
     let .ok text ← lightningInput services input false | return .error .inputFailure
     let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure

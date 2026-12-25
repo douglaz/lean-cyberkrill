@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.AmountCli
+import FedimintInvite.PartError
 
 namespace Cyberkrill
 
@@ -13,6 +14,8 @@ inductive Error where
   | entropyFailure | shortEntropy | outputFailure | outputPathExists
   | inputFailure | invalidInvoiceJson | badPublicKey | badPrivateKey
   | privateKeyConflict | stdinConflict | keyReadFailure
+  | ecashArguments
+  | ecash (reason : FedimintInvite.PartError)
   | lightning (code : String)
   | offline (code : String)
   | onchain (code : String)
@@ -42,6 +45,9 @@ def Error.message : Error → String
   | .privateKeyConflict => "privateKeyConflict: Use either --private-key or --private-key-file"
   | .stdinConflict => "stdinConflict: The invoice JSON and the signing key cannot both come from stdin"
   | .keyReadFailure => "keyReadFailure: Cannot read the signing key file"
+  | .ecashArguments => "invalidArguments: fm-decode-ecash takes only --file PATH and -o FILE; it reads " ++
+      "ecash from stdin or that file, never from an argument, which other users of this machine can see"
+  | .ecash reason => "invalidEcash: Not Fedimint ecash: " ++ reason.message
   | .lightning code => code ++ ": Invalid Lightning input"
   | .offline code => code ++ ": Invalid offline input"
   | .onchain code => code

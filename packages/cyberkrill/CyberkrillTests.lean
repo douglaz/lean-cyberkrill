@@ -19,6 +19,7 @@ import CyberkrillTests.GenerateInvoice
 import CyberkrillTests.FetchConfig
 import CyberkrillTests.KeySource
 import CyberkrillTests.PaymentLinks
+import CyberkrillTests.Ecash
 import CyberkrillTests.Timeouts
 import CyberkrillTests.DcaReport
 
@@ -66,6 +67,7 @@ def main (args : List String) : IO UInt32 := do
       offerReport
       paymentLinkReport
       paymentLinkNetworks
+      ecash
       timeoutDefaults
       timeoutPropagation
       supervisedTimeoutTransfers

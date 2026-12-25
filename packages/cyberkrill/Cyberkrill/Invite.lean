@@ -29,12 +29,23 @@ def fallback (bytes : ByteArray) : Except Error Invite := do
     else bytes.extract 0 (min 32 bytes.size)
   return ⟨Bitcoin.Hex.encode id, guardians, none⟩
 
-def decode (input : String) : Except Error Invite := do
-  let symbols ← (decodePayload input).mapError fun _ => failure
-  let bytes := Bitcoin.Bech32.fesToBytesLax symbols
-  match decodeConsensus bytes with
-  | .ok invite => return invite
-  | .error _ => fallback bytes
+/-- Prefixed text has no checksum, so nothing vouches for damaged bytes: it is read strictly or
+refused, never scanned. -/
+def decode (input : String) : Except Error Invite :=
+  if isPrefixed (trimInput input) then (FedimintInvite.decode input).mapError fun _ => failure
+  else do
+    let symbols ← (decodePayload input).mapError fun _ => failure
+    let bytes := Bitcoin.Bech32.fesToBytesLax symbols
+    match decodeConsensus bytes with
+    | .ok invite => return invite
+    | .error _ => fallback bytes
+
+/-- The scan for addresses never runs on prefixed text: what the strict reader refuses is refused. -/
+theorem decode_prefixed (input : String) (marked : isPrefixed (trimInput input) = true) :
+    decode input = (FedimintInvite.decode input).mapError fun _ => .offline "invalidInvite" := by
+  unfold decode
+  rw [ite_eq_left marked]
+  rfl
 
 def render (invite : Invite) : String :=
   (Json.mkObj [("federation_id", toJson invite.federationId),

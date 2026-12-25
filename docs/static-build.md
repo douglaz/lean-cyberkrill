@@ -147,7 +147,7 @@ neither script runs in a check.
   the Lean runtime opens when it starts. Every run has an empty environment apart from the
   variable it names. It runs `version`, `convert-amount`, `ln-decode-invoice`,
   `ln-decode-offer`, `decode-uri`, `ln-encode-invoice` (with the BOLT #11 example key, decoded
-  again), `fm-encode-invite`, `fm-decode-invite`, `onchain-decode-psbt` and `generate-mnemonic`, whose stdout and stderr it
+  again), `fm-encode-invite`, `fm-decode-invite`, `fm-decode-ecash`, `onchain-decode-psbt` and `generate-mnemonic`, whose stdout and stderr it
   never prints, only the exit status, the word count, and the stderr byte count. Then `fm-fetch-config` exercises TLS
   verification against `packages/http-rust/test/responder.py --tls` (`status-418`, standing for no
   Fedimint service) in the same loopback-only network namespace: with `SSL_CERT_FILE` naming the
@@ -207,7 +207,7 @@ user-mode networking. QEMU, cloud-utils, genisoimage, curl and Python come from 
   with the BOLT #11, BOLT #12 and PSBT inputs of
   `scripts/check-static-empty-root.sh`: `version`, `convert-amount`, `ln-decode-invoice`,
   `ln-decode-offer`, `decode-uri`, `ln-encode-invoice` with the BOLT #11 example key (decoded
-  again), `fm-encode-invite`, `fm-decode-invite`, `onchain-decode-psbt` and `generate-mnemonic`, whose phrase is never
+  again), `fm-encode-invite`, `fm-decode-invite`, `fm-decode-ecash`, `onchain-decode-psbt` and `generate-mnemonic`, whose phrase is never
   printed. `--private-key-file` from a file and from stdin signs what `-k` signs, and
   `privateKeyConflict`, `stdinConflict` and `keyReadFailure` refuse. `generate-mnemonic -o` creates
   a mode-`0600` file under umasks `022` and `000`, and refuses an existing file and a dangling link

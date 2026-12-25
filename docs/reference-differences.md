@@ -21,6 +21,14 @@ reason is one of these.
 **Payment links and offers**
 - `ln-decode-offer` and `decode-uri` are additions to the Lean CLI. The Reference has neither command.
 
+**Fedimint**
+- `fm-decode-ecash` is an addition to the Lean CLI. The Reference has no such command.
+- `fm-decode-invite` and `fm-fetch-config` also read invites in Fedimint's prefixed text
+  (`fedimint…`), which the Reference refuses. `fm-encode-invite` writes `fed1…`, as the Reference does.
+- Not a difference, but a limit both share: an API secret in a `fed1…` invite is written and read
+  without the inner length Fedimint gives it. Fedimint refuses such an invite, and a secret in one
+  that Fedimint wrote is shown with a stray first character. The prefixed form is read correctly.
+
 **BOLT #11**
 - The signing hash covers the invoice as written, as BOLT #11 says. The Reference hashes a re-encoding,
   so on an invoice whose amount has leading zeros the two recover different payee keys.
