@@ -1,6 +1,6 @@
 # lightning
 
-BOLT #11 invoices, LNURL (LUD-01), Lightning addresses (LUD-16) and LNURL-pay messages (LUD-06),
+BOLT #11 invoices, BOLT #12 offers, LNURL (LUD-01), Lightning addresses (LUD-16) and LNURL-pay messages (LUD-06),
 in pure Lean. Depends on [`bitcoin`](../bitcoin). No C code, no environment variables.
 
 A Lake project requires it by path, as [`examples/consumer`](../../examples/consumer) does:
@@ -15,6 +15,7 @@ require lightning from ".." / ".." / "packages" / "lightning"
 |---|---|
 | `Lightning.Bolt11.Codec` | `Bolt11.decode`, `Bolt11.encode`, `Bolt11.sign`, `Bolt11.signingHash` |
 | `Lightning.Bolt11.Types` | `Invoice`, `Parts`, `Hrp`, `Currency`, `Field`, `Curve` |
+| `Lightning.Bolt12` | `Bolt12.decode`, `Bolt12.Offer`, `Bolt12.Curve` |
 | `Lightning.Lnurl.Codec` | `decodeLnurl`, `lightningAddressUrl` |
 | `Lightning.Lnurl.Url` | `Lnurl.parseUrl`, `Lnurl.normalizeUrl`, `Lnurl.resolveRedirect` |
 | `Lightning.Lnurl.Models` | `LnurlPayRequest.fromJson`, `LnurlPayCallback.fromJson` |
@@ -24,7 +25,8 @@ require lightning from ".." / ".." / "packages" / "lightning"
 Invoice decoding recovers the payee key, verifies the signature against an `n` field and signs
 through a `Bolt11.Curve`, a structure of functions the caller supplies. The package does no curve
 arithmetic; the cyberkrill app fills it from [`secp256k1`](../secp256k1). LNURL and Lightning
-address code needs no capability.
+address code needs no capability. Offer decoding uses `Bolt12.Curve.isValidPubkey` to check
+points and returns every parsed record, including unknown odd types and blinded paths.
 
 ## What is proved
 
@@ -36,10 +38,12 @@ address code needs no capability.
   is signed and checked is SHA-256 over the lower-cased hrp and the data part as written
   (BOLT #11, lines 117-119);
 - invoice and LNURL bech32 round trips, and checksum soundness: decoding succeeds only when the
-  checksum verifies.
+  checksum verifies;
+- BOLT #12 offer records re-encode to the normalized bytes, and acceptance is equivalent to
+  field parsing and the cross-field reader rules.
 
 `Lightning/Vectors.lean` and `lake test` check the BOLT #11 specification's examples, valid and
-invalid.
+invalid, and all 65 BOLT #12 Published vectors run in `lake test`.
 
 ## What is assumed
 

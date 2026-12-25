@@ -10,7 +10,7 @@ def charset : String := "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 
 def charOf (symbol : Symbol) : Char := charset.toList.getD symbol.toNat 'q'
 
-private def readChar (c : Char) : Option Symbol :=
+def readChar (c : Char) : Option Symbol :=
   (List.ofFn fun i : Fin 32 => BitVec.ofNat 5 i.val).find? fun symbol => charOf symbol == c
 
 private theorem charOf_readChar (c : Char) (x : Symbol) (h : readChar c = some x) :
