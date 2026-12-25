@@ -35,6 +35,17 @@ example : parseField curve ⟨8, [0, 1]⟩ = .error "invalid BOLT12 tu64" := by 
 
 example : parseField curve ⟨12, [0, 2]⟩ = .error "non-minimal BOLT12 features" := by decide +kernel
 
+example : parseField curve ⟨12, [1, 0, 0]⟩ = .error "unknown even BOLT12 feature bit 16" := by decide +kernel
+
+example : parseField curve ⟨12, [2]⟩ = .ok (.features ⟨#[2]⟩) := by decide +kernel
+
+example : parseField curve ⟨6, "USD".toUTF8.data.toList⟩ = .ok (.currency "USD") := by decide +kernel
+
+example : parseField curve ⟨6, "msat".toUTF8.data.toList⟩ =
+    .error "BOLT12 currency is not an ISO 4217 code" := by decide +kernel
+
+example : parseField curve ⟨6, []⟩ = .error "BOLT12 currency is not an ISO 4217 code" := by decide +kernel
+
 example : parseField curve ⟨18, [0xe2, 0x80, 0x8b]⟩ =
     .error "forbidden Unicode character in BOLT12 text" := by decide +kernel
 

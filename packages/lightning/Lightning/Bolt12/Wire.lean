@@ -19,12 +19,17 @@ private def removeJoins : List Char → List Char → Bool → Option (List Char
     else if c.isAlpha || c.isDigit then removeJoins tail (c :: acc) false
     else none
 
-/-- Normalize case and the printed continuations, then check the lno prefix and padding. -/
+/-- The data symbols of 65535 bytes, the largest message BOLT #1 allows. An invoice request
+repeats every offer field, so a longer offer can never be used. -/
+def maxDataSymbols : Nat := 104856
+
+/-- Normalize case and the printed continuations, then check the lno prefix, length and padding. -/
 def decodePayload (text : String) : Except String (List UInt8) := do
   let some chars := removeJoins text.toList [] false | throw "invalid BOLT12 continuation or character"
   if chars.any Char.isLower && chars.any Char.isUpper then throw "mixed BOLT12 case"
   match chars.map Char.toLower with
   | 'l' :: 'n' :: 'o' :: '1' :: data =>
+    if data.length > maxDataSymbols then throw "BOLT12 offer is too long"
     let some symbols := data.mapM Bitcoin.Bech32.readChar | throw "invalid BOLT12 data character"
     let payload ← (convertbits5to8 symbols).mapError fun e => s!"invalid BOLT12 padding: {repr e}"
     pure payload.data.toList
@@ -47,8 +52,10 @@ def encodeBigSize (value : Nat) : List UInt8 :=
   else if value < 0x100000000 then 0xfe :: writeBigEndian 4 value
   else 0xff :: writeBigEndian 8 value
 
+/-- Measures only the bytes taken, so reading many short fields stays linear. -/
 def takeExact (count : Nat) (bytes : List UInt8) : Except String (List UInt8 × List UInt8) :=
-  if count ≤ bytes.length then .ok (bytes.take count, bytes.drop count)
+  let value := bytes.take count
+  if value.length = count then .ok (value, bytes.drop count)
   else .error "truncated BOLT12 field"
 
 private def readWide (tag : UInt8) (width : Nat) (bytes : List UInt8) :
@@ -92,10 +99,11 @@ private theorem takeExact_spec (count : Nat) (bytes value rest : List UInt8)
     (h : takeExact count bytes = .ok (value, rest)) :
     value.length = count ∧ value ++ rest = bytes := by
   unfold takeExact at h
+  dsimp only at h
   split at h
   · rename_i bound
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h)
-    simp [List.length_take, Nat.min_eq_left bound]
+    exact ⟨bound, List.take_append_drop count bytes⟩
   · contradiction
 
 private theorem readWide_spec (tag : UInt8) (width : Nat) (bytes rest : List UInt8)

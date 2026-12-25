@@ -56,5 +56,16 @@ def run : IO Unit := do
     | .error e =>
       if v.valid then throw (IO.userError s!"{v.description}: {e}")
   IO.println "BOLT12 offers: 53/53"
+  -- The longest offer the decoder reads, 65535 bytes, must not take quadratic time.
+  let symbols := (Bitcoin.Bech32.convertbits8to5 ⟨(encodeRecords
+    [⟨10, List.replicate 65496 97⟩, ⟨22, Vectors.issuer.data.toList⟩]).toArray⟩).map Bitcoin.Bech32.charOf
+  let start ← IO.monoMsNow
+  let some offer := (decode Vectors.curve ("lno1" ++ String.ofList symbols)).toOption
+    | throw (IO.userError "refused the longest offer")
+  unless symbols.length == maxDataSymbols && offer.records.length == 2 do
+    throw (IO.userError "longest offer misread")
+  unless (← IO.monoMsNow) - start < 10000 do throw (IO.userError "longest offer took over 10 seconds")
+  unless decodePayload ("lno1" ++ String.ofList ('q' :: symbols)) matches .error "BOLT12 offer is too long" do
+    throw (IO.userError "accepted an offer longer than the limit")
 
 end LightningTests.Bolt12

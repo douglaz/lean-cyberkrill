@@ -123,10 +123,23 @@ private def readText (bytes : List UInt8) : Except String String := do
   if text.toList.any forbiddenChar then throw "forbidden Unicode character in BOLT12 text"
   pure text
 
+/-- An ISO 4217 code is three capital letters. Anything else, `msat` for one, could pass for a
+unit the offer does not use. -/
+private def readCurrency (bytes : List UInt8) : Except String String := do
+  let code ← readText bytes
+  if code.length == 3 && code.toList.all Char.isUpper then pure code
+  else throw "BOLT12 currency is not an ISO 4217 code"
+
+/-- The lowest set even feature bit. BOLT #12 assigns none to offers. -/
+private def unknownEvenFeature (bytes : List UInt8) : Option Nat := do
+  let (byte, index) ← bytes.reverse.zipIdx.find? fun (byte, _) => byte &&& 0x55 != 0
+  let bit ← [0, 2, 4, 6].find? byte.toNat.testBit
+  pure (8 * index + bit)
+
 def inOfferRange (type : Nat) : Bool :=
   (1 ≤ type && type ≤ 79) || (1000000000 ≤ type && type ≤ 1999999999)
 
-/-- Check the type and its wire value. BOLT #12 assigns no even offer feature bits. -/
+/-- Check the type and its wire value. -/
 def parseField (curve : Curve) (record : Record) : Except String Field := do
   let bytes := record.value
   match record.type with
@@ -134,7 +147,7 @@ def parseField (curve : Curve) (record : Record) : Except String Field := do
     if bytes.isEmpty then throw "empty BOLT12 chains"
     .chains <$> readChains (bytes.length / 32 + 1) bytes
   | 4 => pure (.metadata (asBytes bytes))
-  | 6 => .currency <$> readText bytes
+  | 6 => .currency <$> readCurrency bytes
   | 8 =>
     let amount ← readTu64 bytes
     if amount == 0 then throw "zero BOLT12 amount"
@@ -142,7 +155,7 @@ def parseField (curve : Curve) (record : Record) : Except String Field := do
   | 10 => .description <$> readText bytes
   | 12 =>
     if bytes.head? == some 0 then throw "non-minimal BOLT12 features"
-    if bytes.any (fun b => b &&& 0x55 != 0) then throw "unknown even BOLT12 feature"
+    if let some bit := unknownEvenFeature bytes then throw s!"unknown even BOLT12 feature bit {bit}"
     pure (.features (asBytes bytes))
   | 14 => .absoluteExpiry <$> readTu64 bytes
   | 16 =>
