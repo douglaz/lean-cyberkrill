@@ -174,16 +174,6 @@ example : type_of% @parseValue_rejects_wrong_wallet = (∀ (text : String) (j : 
 
 end Frozenkrill
 
-/-! ## Prefixed invites in `fm-decode-invite` and `fm-fetch-config` -/
-
-example : type_of% @InviteCli.decode_prefixed = (∀ input : String,
-    FedimintInvite.isPrefixed (FedimintInvite.trimInput input) = true →
-      InviteCli.decode input =
-        (FedimintInvite.decode input).mapError fun _ => .offline "invalidInvite") := rfl
-
-example : FedimintInvite.isPrefixed "Fedimint0" = true ∧ FedimintInvite.isPrefixed "fed1" = false := by
-  decide +kernel
-
 /-! ## Ecash in the name of the file `fm-decode-ecash` writes -/
 
 example : @EcashCli.normalized = fun text =>

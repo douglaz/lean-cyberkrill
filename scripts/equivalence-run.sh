@@ -233,10 +233,16 @@ row("ln-encode-lnurl", "not a command of either", *both(["ln-encode-lnurl", "htt
 
 # Fedimint invites: the Reference's own published vectors; see
 # packages/fedimint-invite/test-data/README.md for provenance.
+secret_doc = ("Fedimint: an API secret in a fed1 invite is written and read as Fedimint does, with its own "
+              "length inside the part")
 for i, v in enumerate(json.load(open(os.path.join(work, "invites.json")))):
-    row("fm-decode-invite", f"vector {i}", *both(["fm-decode-invite", v["encoded"]]))
+    secret = v["decoded"]["api_secret"] is not None
+    row("fm-decode-invite", f"vector {i}", *both(["fm-decode-invite", v["encoded"]]),
+        lambda lc, lv, rc, rv: secret_doc if secret and lc != 0 and rc == 0 else None, must_differ=secret)
     path = write(f"invite-{i}.json", json.dumps(v["decoded"]))
-    row("fm-encode-invite", f"vector {i}", *both(["fm-encode-invite", path]))
+    row("fm-encode-invite", f"vector {i}", *both(["fm-encode-invite", path]),
+        lambda lc, lv, rc, rv: secret_doc if secret and lc == 0 and rc == 0
+        and rv == ("text", v["encoded"]) and lv != rv else None, must_differ=secret)
     row("fm-encode-invite", f"vector {i} --skip-api-secret",
         *both(["fm-encode-invite", "--skip-api-secret", path]))
 

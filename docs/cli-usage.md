@@ -87,11 +87,16 @@ the federation named in them issued them. Only that federation can tell.
 - `-o` creates a new file with mode `0600` and refuses an existing path, so it cannot overwrite the
   file the ecash is in.
 
-`fm-decode-invite` and `fm-fetch-config` read an invite as `fed1…` or as `fedimint…` text, and
-`fm-encode-invite` writes `fed1…`. The JSON holds the invite's API secret, if it has one, as
-`api_secret`, so keep it as private as the invite. The `fedimint…` form has no checksum, so a mistyped character can go
-unnoticed. When a `fed1…` invite has a valid checksum and damaged contents, `fm-decode-invite`
-scans it for guardian addresses, as the Reference does; a damaged `fedimint…` invite is refused.
+`fm-decode-invite` and `fm-fetch-config` read an invite as `fed1…` or as `fedimint…` text, by Fedimint's
+own rules, and `fm-encode-invite` writes `fed1…`. The JSON holds the invite's API secret, if it has one, as
+`api_secret`, so keep it as private as the invite. The `fedimint…` form has no checksum, so a mistyped
+character can go unnoticed. An invite with damaged contents is refused in either form, and `invalidInvite`
+says why.
+
+An invite can hold an API secret, which some federations require. Cyberkrill 1.1 and earlier wrote it in a
+way Fedimint does not read. An invite with a secret that they wrote must be written again with
+`fm-encode-invite`, from the original JSON. Some of those old invites also parse, with a different secret,
+so decoding one does not show that it is good. Invites without a secret are not affected.
 
 ## Bitcoin Core RPC
 

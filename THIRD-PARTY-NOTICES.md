@@ -107,6 +107,7 @@ the files in the tree, except lean4-cli, which the flake fetches.
 | BIP174 signature excerpt (`Secp256k1/Vectors.lean`) | bitcoin/bips @ `927b6de9915c9262615a6399de51b200f81e5aa4` | BSD-2-Clause | `packages/bitcoin/Bitcoin/LICENSE-psbt-bips` |
 | BIP340 public keys (`Secp256k1/Vectors.lean`) | bitcoin/bips @ `927b6de` | BSD-2-Clause OR MIT OR CC0-1.0, taken under MIT; Pieter Wuille, Jonas Nick, Tim Ruffing | `packages/secp256k1/LICENSE-bip340` |
 | Reference Fedimint invite vector (`FedimintInvite/Vectors.lean`), its endpoints and federation ID (`Cyberkrill/FetchConfigProofs.lean`), and its first characters in a test (`FedimintInviteTests/Ecash.lean`) | [douglaz/cyberkrill](https://github.com/douglaz/cyberkrill) @ `27cad1faba86260b06665a89f0af5134d23525c2`, `fedimint-lite/src/lib.rs` | MIT OR Apache-2.0, taken under MIT | `packages/fedimint-invite/test-data/README.md` |
+| Fedimint's own invite vector (`FedimintInvite/Vectors.lean`) | [fedimint/fedimint](https://github.com/fedimint/fedimint) @ `46f40f4fb5f33825b021f7ae2b4d04c1c0051fef`, `fedimint-core/src/invite_code/tests.rs` | MIT | `packages/fedimint-invite/FedimintInvite/LICENSE-fedimint` |
 
 The static binary's symbol table shows each of these modules linked (`initialize_bitcoin_Bitcoin_AddressVectors`,
 `initialize_bitcoin_Bitcoin_Vectors`, `initialize_lightning_Lightning_Vectors`,

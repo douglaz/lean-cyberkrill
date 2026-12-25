@@ -24,10 +24,23 @@ reason is one of these.
 **Fedimint**
 - `fm-decode-ecash` is an addition to the Lean CLI. The Reference has no such command.
 - `fm-decode-invite` and `fm-fetch-config` also read invites in Fedimint's prefixed text
-  (`fedimint…`), which the Reference refuses. `fm-encode-invite` writes `fed1…`, as the Reference does.
-- Not a difference, but a limit both share: an API secret in a `fed1…` invite is written and read
-  without the inner length Fedimint gives it. Fedimint refuses such an invite, and a secret in one
-  that Fedimint wrote is shown with a stray first character. The prefixed form is read correctly.
+  (`fedimint…`), which the Reference refuses, and `fed1…` text in upper case. `fm-encode-invite` writes
+  `fed1…`, as the Reference does.
+- An API secret in a `fed1…` invite is written and read as Fedimint does, with its own length inside
+  the part. The Reference leaves that length out: Fedimint refuses the invites with a secret it writes,
+  and so does the port, and it shows a secret Fedimint wrote with a stray first character. Invites
+  without a secret are the same in all three.
+- The contents of a `fed1…` invite are read by Fedimint's rules: an unknown part is skipped, the first
+  federation ID and the first secret count, the last guardian for a peer id counts, lengths are
+  minimal and nothing may follow the last part. The Reference stops at an unknown part, uses the last
+  ID and secret, keeps every guardian, and accepts longer spellings and trailing bytes.
+- A `fed1…` invite with a valid checksum and damaged contents is refused (`invalidInvite`). The Reference
+  scans it for guardian addresses and takes the last 32 bytes as the federation ID, so it can report an
+  ID nobody wrote.
+- `fm-encode-invite` refuses an invite without a federation ID or a guardian, which no reader accepts.
+- Not a difference from the Reference, but one from Fedimint: Fedimint also reads a `fed1…` text whose
+  checksum is the older bech32 one. It never writes such a text. The port refuses it, so that an accepted
+  invite always carries a valid bech32m checksum.
 
 **Names of output files**
 - A path for `-o`, `--psbt-output` or `--cache-dir` is refused when it holds Fedimint ecash or repeats 16

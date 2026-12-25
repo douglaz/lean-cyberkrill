@@ -3,7 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.AmountCli
-import FedimintInvite.PartError
+import FedimintInvite.Consensus
 
 namespace Cyberkrill
 
@@ -16,6 +16,7 @@ inductive Error where
   | privateKeyConflict | stdinConflict | keyReadFailure
   | ecashArguments | ecashName
   | ecash (reason : FedimintInvite.PartError)
+  | invite (reason : FedimintInvite.Error)
   | lightning (code : String)
   | offline (code : String)
   | onchain (code : String)
@@ -51,6 +52,7 @@ def Error.message : Error → String
       "repeats 16 characters of the input. Everyone who can list the folder could read it. " ++
       "Nothing was written: choose another name"
   | .ecash reason => "invalidEcash: Not Fedimint ecash: " ++ reason.message
+  | .invite reason => "invalidInvite: " ++ reason.message
   | .lightning code => code ++ ": Invalid Lightning input"
   | .offline code => code ++ ": Invalid offline input"
   | .onchain code => code

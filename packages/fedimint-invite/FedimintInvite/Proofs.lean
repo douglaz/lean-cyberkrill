@@ -45,27 +45,24 @@ theorem bech32m_checksumSound (input : String) (data : List Bitcoin.Bech32.Symbo
         String.ofList ((data ++ chk).map Bitcoin.Bech32.charOf) ∧
       Bitcoin.Bech32.verifyChecksum .bech32m "fed1" (data ++ chk) = true := by
   unfold decodePayload at success
-  dsimp only at success
-  split at success
-  · simp at success
-  · cases h : Bitcoin.Bech32.decode 1023 (trimInput input) with
-    | error e => simp [h, Except.mapError, bind, Except.bind] at success
-    | ok triple =>
-      obtain ⟨hrp, data', variant⟩ := triple
-      simp only [h, Except.mapError, bind, Except.bind] at success
+  cases h : Bitcoin.Bech32.decode 1023 (trimInput input) with
+  | error e => simp [h, Except.mapError, bind, Except.bind] at success
+  | ok triple =>
+    obtain ⟨hrp, data', variant⟩ := triple
+    simp only [h, Except.mapError, bind, Except.bind] at success
+    split at success
+    · simp at success
+    · rename_i hrpEq
       split at success
       · simp at success
-      · rename_i hrpEq
-        split at success
-        · simp at success
-        · rename_i variantEq
-          simp only [Except.ok.injEq] at success
-          have hh : hrp = "fed1" := by simpa using hrpEq
-          have hv : variant = .bech32m := by simpa using variantEq
-          subst hrp
-          subst variant
-          subst data'
-          exact Bitcoin.Bech32.decode_sound 1023 (trimInput input) "fed1" data .bech32m h
+      · rename_i variantEq
+        simp only [Except.ok.injEq] at success
+        have hh : hrp = "fed1" := by simpa using hrpEq
+        have hv : variant = .bech32m := by simpa using variantEq
+        subst hrp
+        subst variant
+        subst data'
+        exact Bitcoin.Bech32.decode_sound 1023 (trimInput input) "fed1" data .bech32m h
 
 private theorem dropWhite (xs : List Char) (all : ∀ c ∈ xs, whiteSpace c = false) :
     xs.dropWhile whiteSpace = xs := by
@@ -116,14 +113,17 @@ private theorem bech32m_notPrefixed (data : List Bitcoin.Bech32.Symbol) :
     rw [← List.map_take, List.take_take, show min 4 8 = 4 from rfl, bech32m_take] at four
     exact absurd four (by decide)
 
-theorem decodePayload_encode (data : List Bitcoin.Bech32.Symbol)
-    (fits : 4 + data.length + 7 ≤ 1023) :
-    decodePayload (Bitcoin.Bech32.encode "fed1" data .bech32m) = .ok data := by
-  unfold decodePayload
+/-- A `fed1…` text that fits means what its payload means. -/
+theorem decode_bech32m (bytes : ByteArray)
+    (fits : 4 + (Bitcoin.Bech32.convertbits8to5 bytes).length + 7 ≤ 1023) :
+    decode (Bitcoin.Bech32.encode "fed1" (Bitcoin.Bech32.convertbits8to5 bytes) .bech32m) =
+      decodeConsensus bytes := by
+  unfold decode decodePayload
   rw [trimInput_bech32m_encode]
   dsimp only
-  rw [ite_eq_right (by simpa using bech32m_take data), bech32m_roundTrip data fits]
-  rfl
+  rw [bech32m_notPrefixed, ite_eq_right (by decide), bech32m_roundTrip _ fits]
+  simp only [Except.mapError, Except.map, bind, Except.bind, ne_eq, not_true_eq_false, ↓reduceIte,
+    Bitcoin.Bech32.fesToBytesLax_convertbits8to5]
 
 theorem invite_roundTrip (inv : Invite) (federation : ByteArray)
     (fedSize : federation.size = 32)
@@ -133,7 +133,7 @@ theorem invite_roundTrip (inv : Invite) (federation : ByteArray)
     (partBound : inv.guardians.length + 1 + inv.apiSecret.toList.length < 2 ^ 64)
     (urlBound : ∀ g ∈ inv.guardians, g.url.toUTF8.size < 2 ^ 64)
     (dataBound : ∀ g ∈ inv.guardians, (guardianData g).length < 2 ^ 64)
-    (secretBound : ∀ s ∈ inv.apiSecret, s.toUTF8.size < 2 ^ 64)
+    (secretBound : ∀ s ∈ inv.apiSecret, (stringBytes s).length < 2 ^ 64)
     (s : String) (success : encode inv = .ok s) : decode s = .ok inv := by
   have consensus := consensus_roundTrip inv federation fedSize fedId nonempty sortedUnique
     partBound urlBound dataBound secretBound
@@ -147,14 +147,7 @@ theorem invite_roundTrip (inv : Invite) (federation : ByteArray)
     · rename_i fits
       simp only [pure, Except.pure, Except.ok.injEq] at success
       subst s
-      have bound : 4 + (Bitcoin.Bech32.convertbits8to5 bytes).length + 7 ≤ 1023 := by omega
-      unfold decode
-      rw [trimInput_bech32m_encode]
-      dsimp only
-      rw [bech32m_notPrefixed, ite_eq_right (by decide), decodePayload_encode _ bound]
-      dsimp only [bind, Except.bind]
-      rw [Bitcoin.Bech32.fesToBytesLax_convertbits8to5]
-      exact consensus
+      rw [decode_bech32m bytes (by omega), consensus]
 
 private theorem symbol_notWhite (value : Nat) : whiteSpace (Base32.symbol value) = false := by
   by_cases small : value < 32
@@ -174,6 +167,32 @@ private theorem encodePrefixed_notWhite (bytes : List UInt8) :
   · obtain ⟨v, -, rfl⟩ := List.mem_map.mp h
     exact symbol_notWhite v
 
+/-- Prefixed text that fits means what its payload means. -/
+private theorem decode_encodePrefixed (bytes : List UInt8)
+    (short : (Base32.encodePrefixed bytes).utf8ByteSize ≤ maxTextBytes) :
+    decode (Base32.encodePrefixed bytes) = decodeConsensus ⟨bytes.toArray⟩ := by
+  have read := Base32.decodePrefixed_encodePrefixed bytes
+  have marked : isPrefixed (Base32.encodePrefixed bytes) = true := by
+    unfold Base32.decodePrefixed at read
+    unfold isPrefixed
+    cases strip : Base32.stripPrefix? (Base32.encodePrefixed bytes).toList with
+    | none => simp [strip] at read
+    | some _ => rfl
+  unfold decode
+  rw [trimInput_of_notWhite _ (encodePrefixed_notWhite _)]
+  dsimp only
+  rw [marked, ite_eq_left rfl, decodePrefixed, ite_eq_right (by omega), read]
+  rfl
+
+/-- One payload gives one answer, the invite or the refusal, in either text form. -/
+theorem decode_sameReader (bytes : ByteArray) (fits : bytes.size ≤ 632)
+    (short : (Base32.encodePrefixed bytes.data.toList).utf8ByteSize ≤ maxTextBytes) :
+    decode (Bitcoin.Bech32.encode "fed1" (Bitcoin.Bech32.convertbits8to5 bytes) .bech32m) =
+      decode (Base32.encodePrefixed bytes.data.toList) := by
+  rw [decode_encodePrefixed _ short, decode_bech32m]
+  rw [Bitcoin.Bech32.convertbits8to5_length_exact]
+  omega
+
 /-- An invite as Fedimint writes it in prefixed text is read back whole. -/
 theorem prefixed_roundTrip (inv : Invite) (federation : ByteArray)
     (fedSize : federation.size = 32)
@@ -186,26 +205,10 @@ theorem prefixed_roundTrip (inv : Invite) (federation : ByteArray)
     (secretBound : ∀ s ∈ inv.apiSecret, s.toUTF8.size < 2 ^ 64)
     (short : (encodePrefixedInvite inv federation).utf8ByteSize ≤ maxTextBytes) :
     decode (encodePrefixedInvite inv federation) = .ok inv := by
-  have bounded : ∀ part ∈ inviteRawParts inv federation, part.Bounded := by
-    refine fun part mem => ⟨?_, dataBound part mem⟩
-    simp only [inviteRawParts, List.mem_append, List.mem_map, List.mem_singleton] at mem
-    rcases mem with (⟨_, -, rfl⟩ | rfl) | ⟨_, -, rfl⟩ <;>
-      simp only <;> decide
-  have read := Base32.decodePrefixed_encodePrefixed (writeParts (inviteRawParts inv federation))
-  have marked : isPrefixed (encodePrefixedInvite inv federation) = true := by
-    unfold Base32.decodePrefixed at read
-    unfold isPrefixed encodePrefixedInvite
-    cases strip : Base32.stripPrefix? (Base32.encodePrefixed
-        (writeParts (inviteRawParts inv federation))).toList with
-    | none => simp [strip] at read
-    | some _ => rfl
-  unfold decode
-  rw [trimInput_of_notWhite (encodePrefixedInvite inv federation) (encodePrefixed_notWhite _)]
-  dsimp only
-  rw [marked, ite_eq_left rfl, decodePrefixed, ite_eq_right (by omega), encodePrefixedInvite, read]
-  dsimp only
-  rw [parseParts_ok_iff.mpr ⟨rfl, partBound, bounded⟩]
-  dsimp only [bind, Except.bind]
+  unfold encodePrefixedInvite at short ⊢
+  rw [decode_encodePrefixed _ short, decodeConsensus,
+    parseParts_ok_iff.mpr ⟨rfl, partBound, inviteRawParts_bounded inv federation dataBound⟩]
+  simp only [bind, Except.bind]
   rw [inviteOfParts_inviteRawParts inv federation fedSize fedId nonempty sortedUnique urlBound
     secretBound]
   rfl

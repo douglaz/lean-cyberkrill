@@ -5,7 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 
 namespace FedimintInvite
 
-/-- Why a prefixed invite or ecash was refused. Each one names a rule and carries nothing from the
+/-- Why an invite's payload or ecash was refused. Each one names a rule and carries nothing from the
 input, because the input can be money. -/
 inductive PartError where
   | tooLong
@@ -18,6 +18,7 @@ inductive PartError where
   | peer
   | noFederation
   | noGuardian
+  | secret
   | federationMismatch
   | noNotes
   | denominationOrder
@@ -37,6 +38,8 @@ def PartError.message : PartError → String
   | .peer => "a guardian's peer id is above 65535"
   | .noFederation => "it does not say which federation it belongs to"
   | .noGuardian => "its invite has no guardian address"
+  | .secret => "its API secret is not in Fedimint's format; cyberkrill 1.1 and earlier wrote it " ++
+      "differently, and such an invite has to be written again"
   | .federationMismatch => "it names two different federations"
   | .noNotes => "it holds no notes"
   | .denominationOrder => "the denominations are not in increasing order"

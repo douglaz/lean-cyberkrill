@@ -325,30 +325,32 @@ private def ecashLongest : IO Unit := do
   check "ecash over the limit" (code == 1 && err.endsWith ((Error.ecash .tooLong).message ++ "\n"))
   IO.println s!"longest ecash: {full.utf8ByteSize} bytes"
 
-/-- A prefixed invite prints what the same `fed1…` invite prints. A damaged one is refused, although
-the address the fallback scan looks for is still in it. -/
-private def prefixedInvites : IO Unit := do
+/-- Both text forms of an invite print the same, and both are refused when their contents are damaged,
+although a guardian's address is still in them. -/
+private def invites : IO Unit := do
   let invite : Invite := ⟨Ecash.hex federation, [⟨2, "wss://a.example/"⟩], some "s"⟩
   let raw := inviteRawParts invite ⟨federation.toArray⟩
+  let fed1 := fun (payload : List UInt8) =>
+    Bitcoin.Bech32.encode "fed1" (Bitcoin.Bech32.convertbits8to5 ⟨payload.toArray⟩) .bech32m
   let text := prefixed raw
-  let .ok fed1 := FedimintInvite.encode { invite with apiSecret := none }
-    | throw (IO.userError "assertion failed: invite fixture")
-  let plain ← runCase productionServices ["fm-decode-invite", prefixed (raw.take 2)]
-  check "prefixed invite" (plain == (← runCase productionServices ["fm-decode-invite", fed1]) &&
-    plain.1 == 0)
-  let (code, out, _) ← runCase productionServices ["fm-decode-invite", text.toUpper ++ "\n"]
-  check "prefixed invite fields" (code == 0 && out == InviteCli.render invite)
-  let damaged := Base32.encodePrefixed ((writeParts raw).dropLast)
-  check "the scan would find an address" ((InviteCli.fallback ⟨(writeParts raw).dropLast.toArray⟩).isOk)
+  check "invite text" ((FedimintInvite.encode invite).toOption == some (fed1 (writeParts raw)))
+  for input in [text, text.toUpper ++ "\n", fed1 (writeParts raw), (fed1 (writeParts raw)).toUpper] do
+    let (code, out, _) ← runCase productionServices ["fm-decode-invite", input]
+    check "invite fields" (code == 0 && out == InviteCli.render invite)
+  let damaged := (writeParts raw).dropLast
   -- Ecash starts with the same prefix, so it can end up here by mistake.
-  for (name, input) in [("damaged prefixed invite", damaged), ("v1 ecash", prefixed v1),
-      ("v2 ecash", prefixed v2)] do
+  for (name, input) in [("damaged prefixed invite", Base32.encodePrefixed damaged),
+      ("damaged fed1 invite", fed1 damaged), ("v1 ecash", prefixed v1), ("v2 ecash", prefixed v2),
+      ("a mistyped invite", fed1 (writeParts raw) ++ "q"), ("other text", "\x1b[31mlnbc1qqqqqq")] do
     for command in ["fm-decode-invite", "fm-fetch-config"] do
       let (code, out, err) ← runCase productionServices [command, input]
-      check s!"{name} {command}" (code == 1 && out.isEmpty &&
-        err == "invalidInvite: Invalid offline input\n")
+      check s!"{name} {command}: {err}" (code == 1 && out.isEmpty && err.startsWith "invalidInvite: " &&
+        err.toList.all fun c => c == '\n' || 32 ≤ c.toNat && c.toNat < 127)
+  let (_, _, err) ← runCase productionServices ["fm-decode-invite",
+    prefixed (raw.take 2 ++ [⟨2, "old".toUTF8.data.toList⟩])]
+  check "a secret written the old way" (err == "invalidInvite: " ++ PartError.secret.message ++ "\n")
 
 def ecash : IO Unit := do
-  ecashReports; ecashRefusals; ecashArguments; ecashInPaths; inputsInPaths; ordinaryPaths; randomPaths; ecashFiles; ecashLongest; prefixedInvites
+  ecashReports; ecashRefusals; ecashArguments; ecashInPaths; inputsInPaths; ordinaryPaths; randomPaths; ecashFiles; ecashLongest; invites
 
 end CyberkrillTests
