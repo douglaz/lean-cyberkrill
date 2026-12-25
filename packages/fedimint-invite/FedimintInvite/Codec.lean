@@ -2,7 +2,8 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
-import FedimintInvite.Consensus
+import FedimintInvite.Base32
+import FedimintInvite.Parts
 import Bitcoin.ConvertBits
 
 namespace FedimintInvite
@@ -26,9 +27,22 @@ def decodePayload (input : String) : Except Error (List Bitcoin.Bech32.Symbol) :
     else if variant ≠ .bech32m then .error .wrongVariant
     else .ok data
 
-def decode (input : String) : Except Error Invite := do
-  let data ← decodePayload input
-  decodeConsensus (Bitcoin.Bech32.fesToBytesLax data)
+def isPrefixed (text : String) : Bool := (Base32.stripPrefix? text.toList).isSome
+
+/-- An invite in Fedimint's prefixed text, which has no checksum and is read strictly. -/
+def decodePrefixed (text : String) : Except PartError Invite :=
+  if maxTextBytes < text.utf8ByteSize then .error .tooLong
+  else match Base32.decodePrefixed text.toList with
+    | none => .error .encoding
+    | some bytes => parseParts bytes >>= inviteOfParts
+
+/-- Either form of an invite: `fedimint…` or `fed1…`. -/
+def decode (input : String) : Except Error Invite :=
+  let text := trimInput input
+  if isPrefixed text then (decodePrefixed text).mapError .prefixed
+  else do
+    let data ← decodePayload input
+    decodeConsensus (Bitcoin.Bech32.fesToBytesLax data)
 
 def encode (inv : Invite) : Except Error String := do
   let bytes ← encodeConsensus inv
