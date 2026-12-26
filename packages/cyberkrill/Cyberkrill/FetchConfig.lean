@@ -274,8 +274,9 @@ def rpcConfig (reply : Json) : Except FetchError Json := do
 
 /-- A guardian's configuration, and whether it came as a reply to `client_config`. Every request
 carries the invite's API secret when it has one, and then nothing is asked of a host other than the
-one the address names. A guardian that gives no configuration and answered any request with 401 or 403
-denied access, whatever its other answers were. -/
+one the address names. A guardian that failed and answered any request with 401 or 403 denied access,
+whatever its other answers were. JSON from `/config` that is no JSON-RPC reply is not a failure
+here: `validate` refuses it if it is no configuration. -/
 private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.AcquiredResponse))
     (limits : Limits) (secret : Option String) (guardian : String) : IO (Except FetchError (Json × Bool)) := do
   let url ← match requestUrl guardian secret.isSome (configUrl guardian) with

@@ -848,7 +848,8 @@ def execute (version : String) (services : Services)
     let invite ← match InviteCli.encode text skipSecret with
       | .ok invite => pure invite
       | .error e => return .error e
-    -- `--skip-api-secret` leaves the secret out of the invite, but it is still in the input.
+    -- `--skip-api-secret` leaves the secret out of the invite, but it is still in the input. The invite with
+    -- the secret is not compared then: it begins like the one without, which may be the name.
     if nameRepeats path (InviteCli.jsonSecret text ++ InviteCli.secrets invite) then return .error .ecashName
     let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
     return .ok (match writer with

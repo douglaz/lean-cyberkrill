@@ -121,7 +121,7 @@ reason is one of these.
   refuses it. After a redirect the port sends no `Referer` when the invite holds a secret, because a guardian
   can put the secret in a URL. Without a secret each request is as it was, but when an invite lists one peer
   twice, only its last address is asked. A 401 or 403 from any guardian is reported as `fmAccessDenied`
-  when none gives a configuration. A guardian address with a user name and password is refused before any
+  when every guardian fails. A guardian address with a user name and password is refused before any
   request, with or without a secret.
 - With an API secret, `fm-fetch-config` also refuses an address (`fmInvalidUrl`) when its host, after
   percent-decoding, holds an ASCII character other than a letter, a digit, `-`, `.` or `_`, or when

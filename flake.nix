@@ -292,11 +292,11 @@
         local = localSuite;
         inherit consumer;
         # The release installs every licence file of this tree that the notices name for the binary into
-        # its bundle, one `install` line for each.
+        # its bundle under its own name, one `install` line for each.
         release-licences = pkgs.runCommand "release-licences" { } ''
           sed '/^## 3[.]/,$d' ${./THIRD-PARTY-NOTICES.md} |
             grep -o 'packages/[^` ]*/LICENSE-[A-Za-z0-9-]*' | sort -u > named
-          sed -nE 's|^ *install -D?m644 [$][{][.][.]/([^}]*)[}] "[$]third_party/[^".]*"$|\1|p' \
+          sed -nE 's|^ *install -D?m644 [$][{][.][.]/([^}]*/([^}/]*))[}] "[$]third_party/([^".]*/)?\2"$|\1|p' \
             ${./nix/release-bundle.nix} | sort -u > installed
           comm -23 named installed > missing
           [ -s named ] && [ ! -s missing ] ||

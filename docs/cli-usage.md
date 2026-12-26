@@ -59,8 +59,9 @@ file or folder. When one of them refuses the name, nothing is written.
   file whose name repeats, in the same sense, text that the command was given and could not read. So
   damaged ecash given to the wrong command does not end up in a name.
   A name may repeat a valid invite, invoice, LNURL, offer, payment link, Lightning address or amount,
-  but not an invite that holds an API secret, nor the secret, also when `--skip-api-secret` leaves it
-  out. A secret shorter than 16 characters is not found this way: choose a name without it yourself.
+  but not an invite that holds an API secret, nor the secret. With `--skip-api-secret` only the secret is
+  compared, not the invite that would hold it. A secret shorter than 16 characters is not found this way:
+  choose a name without it yourself.
   It may never repeat the `--comment` of `ln-generate-invoice`, a signing key or an RPC user name or
   password. When a name repeats text for Bitcoin Core, such as an address, the file is created only once
   Bitcoin Core has accepted that text.
@@ -109,8 +110,8 @@ to look for:
 
 - `fmAccessDenied`: a request to a guardian was answered 401 or 403. The federation may want an API secret
   the invite does not hold, or not accept the one it holds. A proxy or firewall can also answer this way.
-  It is reported when no guardian gave a configuration and any request was answered so, whatever the
-  other answers were.
+  It is reported when every guardian failed and any request was answered so. JSON at `/config` that is
+  neither a configuration nor a JSON-RPC reply keeps its own error, such as `fmMissingApiEndpoints`.
 - `fmInvalidUrl`: a guardian's address cannot be used. With a secret in the invite this includes an address
   whose host is unclear, and nothing is sent to it.
 - `fmIrohOnly`: every guardian address in the invite starts with `iroh://`. This version cannot reach
