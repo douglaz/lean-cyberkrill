@@ -1,7 +1,7 @@
 # secp256k1
 
 Strict DER parsing, SEC1 and BIP340 public-key validation, compression, ECDSA verification,
-and public-key recovery in pure Lean 4. Constant-time RFC 6979 signing uses RustCrypto's
+and public-key recovery in pure Lean 4. RFC 6979 signing uses RustCrypto's
 [k256](https://github.com/RustCrypto/elliptic-curves/tree/master/k256).
 The public operations follow libsecp256k1 0.8.0's accept and refuse rules.
 The only Lean dependency is the toolchain. The signer links no third-party C library.
@@ -90,7 +90,12 @@ the correspondence of the modular arithmetic with a prime field unproved.
 BOLT #11 invoice signatures, all pinned BIP340 public-key vectors, and Wycheproof ECDSA
 verification and DER vectors. The signing path relies on k256 and its Rust dependencies.
 
+Do not rely on signing to run in constant time. k256 0.13.4 is written to, but
+[RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) reports that some operations
+of crypto-bigint 0.5.5, which it uses, can branch on secret values, depending on the compiler and CPU.
+Nothing here proves or measures the timing of signing.
+
 ## Stability
 
 Changes to the pinned statements and to the public function names or argument
-conventions come with a version bump. Current version: `1.0.0`.
+conventions come with a version bump. Current version: `1.1.0`.

@@ -58,4 +58,4 @@ invalid, and all 65 BOLT #12 Published vectors run in `lake test`.
 ## Stability
 
 `ProofPin` is the stability contract: a pinned statement does not change without a
-version bump. Everything else may change between versions. Current version: `1.0.0`.
+version bump. Everything else may change between versions. Current version: `1.1.0`.

@@ -2,26 +2,26 @@
 
 Bitcoin, Lightning and Fedimint libraries for Lean 4, and a port of the
 [cyberkrill](https://github.com/douglaz/cyberkrill) command-line tool built on them.
-[v1.0.0](https://github.com/douglaz/lean-cyberkrill/releases/tag/v1.0.0) ships a static
+[v1.1.0](https://github.com/douglaz/lean-cyberkrill/releases/tag/v1.1.0) ships a static
 binary for x86_64 Linux. The project is dual-licensed under MIT or Apache-2.0.
 
 ## Quick install (x86_64-linux)
 
-Download the Bash wrapper at the `v1.0.0` tag and pin the binary to the same release.
+Download the Bash wrapper at the `v1.1.0` tag and pin the binary to the same release.
 The wrapper checks the downloaded archive against the release's `SHA256SUMS` before
 installing it and running `version`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/douglaz/lean-cyberkrill/v1.0.0/cyberkrill.sh -o cyberkrill.sh &&
-  CYBERKRILL_RELEASE_TAG=v1.0.0 bash ./cyberkrill.sh version
+curl -fsSL https://raw.githubusercontent.com/douglaz/lean-cyberkrill/v1.1.0/cyberkrill.sh -o cyberkrill.sh &&
+  CYBERKRILL_RELEASE_TAG=v1.1.0 bash ./cyberkrill.sh version
 ```
 
 For a direct download, the checksum command selects the standalone binary's entry
 from the release manifest.
 
 ```bash
-release_url=https://github.com/douglaz/lean-cyberkrill/releases/download/v1.0.0
-binary=cyberkrill-v1.0.0-x86_64-linux-static
+release_url=https://github.com/douglaz/lean-cyberkrill/releases/download/v1.1.0
+binary=cyberkrill-v1.1.0-x86_64-linux-static
 curl -fsSLO "$release_url/$binary" &&
   curl -fsSLO "$release_url/SHA256SUMS" &&
   awk -v binary="$binary" '$2 == binary' SHA256SUMS | sha256sum --check --strict - &&
@@ -37,14 +37,14 @@ variables, latest-release selection, release assets and GMP relinking.
 | Lake package | Root module | Contents |
 |---|---|---|
 | [sha256](packages/sha256/README.md) | `Sha256` | SHA-256 and SHA-256d, proved against a transcription of FIPS 180-4 |
-| [secp256k1](packages/secp256k1/README.md) | `Secp256k1` | Pure Lean DER and public-key parsing, compression, ECDSA verification and recovery, with constant-time RFC 6979 signing over RustCrypto's k256 |
-| [bitcoin](packages/bitcoin/README.md) | `Bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, addresses, exact amounts, transactions, PSBT, BIP39, SLIP-132, RIPEMD-160, fee estimation |
-| [lightning](packages/lightning/README.md) | `Lightning` | BOLT #11 invoices, LNURL, Lightning addresses, LNURL-pay messages |
+| [secp256k1](packages/secp256k1/README.md) | `Secp256k1` | Pure Lean DER and public-key parsing, compression, ECDSA verification and recovery, with RFC 6979 signing over RustCrypto's k256 |
+| [bitcoin](packages/bitcoin/README.md) | `Bitcoin` | Hex, CompactSize, Base58Check, bech32/bech32m, addresses, exact amounts, `bitcoin:` payment links, transactions, PSBT, BIP39, SLIP-132, RIPEMD-160, fee estimation |
+| [lightning](packages/lightning/README.md) | `Lightning` | BOLT #11 invoices, BOLT #12 offers, LNURL, Lightning addresses, LNURL-pay messages |
 | [fedimint-invite](packages/fedimint-invite/README.md) | `FedimintInvite` | Fedimint invite codes, what ecash holds, and the federation ID a configuration's endpoints imply |
 | [http-rust](packages/http-rust/README.md) | `HttpRust` | An HTTP(S) client over Rust's ureq, with TLS by rustls and its ring provider |
 | [cyberkrill](packages/cyberkrill/README.md) | `Cyberkrill`, `Main` | The command-line tool |
 
-All seven packages share version `1.0.0`. Changing a released `ProofPin` statement in any
+All seven packages share version `1.1.0`. Changing a released `ProofPin` statement in any
 of the six libraries requires a version bump. The app keeps its own internal `ProofPin`.
 Each library README lists its entry points, proof statements and assumptions. The two
 bindings also document their native library and environment requirements.
