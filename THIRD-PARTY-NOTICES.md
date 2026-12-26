@@ -35,8 +35,9 @@ lines of `src/CMakeLists.txt`. No file compiled into the binary changes.
 
 `rust/Cargo.lock` pins every crate. These are the crates compiled into the library: k256 and the
 crates it uses for the curve operations, ureq, rustls, ring and the crates they use for HTTP(S);
-`cc`, `shlex` and `find-msvc-tools` only build ring's C and assembly files, and `version_check` only
-runs generic-array's build script, so none of those four is linked. None is under the LGPL or GPL.
+`cc`, `shlex` and `find-msvc-tools` only build ring's C and assembly files, and `autocfg` 1.5.2
+(Apache-2.0 OR MIT, Copyright (c) 2018 Josh Stone) only runs num-traits' build script, so none of
+those four is linked. None is under the LGPL or GPL.
 Crates offered under a choice that includes MIT are taken under MIT.
 
 | Crate and version | Licence (SPDX) | Copyright notice | Licence files in the crate |
@@ -62,26 +63,33 @@ Crates offered under a choice that includes MIT are taken under MIT.
 | [once_cell](https://github.com/matklad/once_cell) 1.21.4 | MIT OR Apache-2.0 | Aleksey Kladov (crate author; the licence file names none) | `LICENSE-MIT`, `LICENSE-APACHE` |
 | [libc](https://github.com/rust-lang/libc) 0.2.191 | MIT OR Apache-2.0 | Copyright (c) The Rust Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
 | [cfg-if](https://github.com/rust-lang/cfg-if) 1.0.5 | MIT OR Apache-2.0 | Copyright (c) 2014 Alex Crichton | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [k256](https://github.com/RustCrypto/elliptic-curves) 0.13.4 | Apache-2.0 OR MIT | Copyright (c) 2020-2024 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [ecdsa](https://github.com/RustCrypto/signatures) 0.16.9 | Apache-2.0 OR MIT | Copyright (c) 2018-2022 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [rfc6979](https://github.com/RustCrypto/signatures) 0.4.0 | Apache-2.0 OR MIT | Copyright (c) 2018-2022 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [elliptic-curve](https://github.com/RustCrypto/traits) 0.13.8 | Apache-2.0 OR MIT | Copyright (c) 2020-2022 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [signature](https://github.com/RustCrypto/traits) 2.2.0 | Apache-2.0 OR MIT | Copyright (c) 2018-2023 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [digest](https://github.com/RustCrypto/traits) 0.10.7 | MIT OR Apache-2.0 | Copyright (c) 2017 Artyom Pavlov | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [crypto-common](https://github.com/RustCrypto/traits) 0.1.6 | MIT OR Apache-2.0 | Copyright (c) 2021 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [sha2](https://github.com/RustCrypto/hashes) 0.10.9 | MIT OR Apache-2.0 | Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2016 Artyom Pavlov | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [hmac](https://github.com/RustCrypto/MACs) 0.12.1 | MIT OR Apache-2.0 | Copyright (c) 2017 Artyom Pavlov | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [crypto-bigint](https://github.com/RustCrypto/crypto-bigint) 0.5.5 | Apache-2.0 OR MIT | Copyright (c) 2021 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [der](https://github.com/RustCrypto/formats) 0.7.10 | Apache-2.0 OR MIT | Copyright (c) 2020-2023 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [sec1](https://github.com/RustCrypto/formats) 0.7.3 | Apache-2.0 OR MIT | Copyright (c) 2021-2022 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [const-oid](https://github.com/RustCrypto/formats) 0.9.6 | Apache-2.0 OR MIT | Copyright (c) 2020-2022 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [base16ct](https://github.com/RustCrypto/formats) 0.2.0 | Apache-2.0 OR MIT | Copyright (c) 2014 Steve "Sc00bz" Thomas; Copyright (c) 2022 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [block-buffer](https://github.com/RustCrypto/utils) 0.10.4 | MIT OR Apache-2.0 | Copyright (c) 2018-2019 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [cpufeatures](https://github.com/RustCrypto/utils) 0.2.17 | MIT OR Apache-2.0 | Copyright (c) 2020-2025 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [ff](https://github.com/zkcrypto/ff) 0.13.1 | MIT OR Apache-2.0 | Copyright (c) 2017 Sean Bowe | `LICENSE-MIT`, `LICENSE-APACHE` |
-| [group](https://github.com/zkcrypto/group) 0.13.0 | MIT OR Apache-2.0 | Sean Bowe, Jack Grigg (crate authors; `COPYRIGHT` says copyrights are retained by the contributors) | `LICENSE-MIT`, `LICENSE-APACHE`, `COPYRIGHT` |
-| [rand_core](https://github.com/rust-random/rand) 0.6.4 | MIT OR Apache-2.0 | Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers | `LICENSE-MIT`, `LICENSE-APACHE`, `COPYRIGHT` |
-| [generic-array](https://github.com/fizyk20/generic-array) 0.14.9 | MIT | Copyright (c) 2015 Bartłomiej Kamiński | `LICENSE` |
+| [k256](https://github.com/RustCrypto/elliptic-curves) 0.14.0 | Apache-2.0 OR MIT | Copyright (c) 2020-2024 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [primeorder](https://github.com/RustCrypto/elliptic-curves) 0.14.0 | Apache-2.0 OR MIT | Copyright (c) 2020-2023 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [primefield](https://github.com/RustCrypto/elliptic-curves) 0.14.0 | Apache-2.0 OR MIT | Copyright (c) 2024-2026 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [wnaf](https://github.com/RustCrypto/elliptic-curves) 0.14.1 | Apache-2.0 OR MIT | Copyright (c) 2018-2025 `group` crate developers; Copyright (c) 2026 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [ecdsa](https://github.com/RustCrypto/signatures) 0.17.1 | Apache-2.0 OR MIT | Copyright (c) 2018-2026 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [rfc6979](https://github.com/RustCrypto/signatures) 0.6.0 | Apache-2.0 OR MIT | Copyright (c) 2018-2026 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [elliptic-curve](https://github.com/RustCrypto/traits) 0.14.3 | Apache-2.0 OR MIT | Copyright (c) 2020-2026 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [signature](https://github.com/RustCrypto/traits) 3.0.0 | Apache-2.0 OR MIT | Copyright (c) 2018-2026 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [digest](https://github.com/RustCrypto/traits) 0.11.3 | MIT OR Apache-2.0 | Copyright (c) 2017 Artyom Pavlov; Copyright (c) 2017-2025 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [crypto-common](https://github.com/RustCrypto/traits) 0.2.2 | MIT OR Apache-2.0 | Copyright (c) 2021-2026 RustCrypto Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [sha2](https://github.com/RustCrypto/hashes) 0.11.3 | MIT OR Apache-2.0 | Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2016 Artyom Pavlov; Copyright (c) 2016-2026 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [hmac](https://github.com/RustCrypto/MACs) 0.13.0 | MIT OR Apache-2.0 | Copyright (c) 2017 Artyom Pavlov | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [crypto-bigint](https://github.com/RustCrypto/crypto-bigint) 0.7.12 | Apache-2.0 OR MIT | Copyright (c) 2021-2026 The RustCrypto Project Developers; Copyright (c) 2023 Privacy Scaling Explorations Team (`src/modular/safegcd.rs`) | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [der](https://github.com/RustCrypto/formats) 0.8.3 | Apache-2.0 OR MIT | Copyright (c) 2020-2026 The RustCrypto Project Developers; Copyright (c) 2016 The humantime Developers (`src/datetime.rs`) | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [sec1](https://github.com/RustCrypto/formats) 0.8.1 | Apache-2.0 OR MIT | Copyright (c) 2021-2026 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [const-oid](https://github.com/RustCrypto/formats) 0.10.3 | Apache-2.0 OR MIT | Copyright (c) 2020-2026 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [base16ct](https://github.com/RustCrypto/formats) 1.0.0 | Apache-2.0 OR MIT | Copyright (c) 2014 Steve "Sc00bz" Thomas; Copyright (c) 2022-2025 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [block-buffer](https://github.com/RustCrypto/utils) 0.12.3 | MIT OR Apache-2.0 | Copyright (c) 2018-2025 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [cpufeatures](https://github.com/RustCrypto/utils) 0.3.2 | MIT OR Apache-2.0 | Copyright (c) 2020-2026 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [cpubits](https://github.com/RustCrypto/utils) 0.1.1 | MIT OR Apache-2.0 | Copyright (c) 2023-2026 The RustCrypto Project Developers; Copyright (c) 2014 Alex Crichton (`src/lib.rs`) | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [ctutils](https://github.com/RustCrypto/utils) 0.4.9 | Apache-2.0 OR MIT | Copyright (c) 2025-2026 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [cmov](https://github.com/RustCrypto/utils) 0.5.4 | Apache-2.0 OR MIT | Copyright (c) 2022-2026 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [hybrid-array](https://github.com/RustCrypto/hybrid-array) 0.4.16 | MIT OR Apache-2.0 | Copyright (c) 2022-2026 The RustCrypto Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [ff](https://github.com/zkcrypto/ff) 0.14.0 | MIT OR Apache-2.0 | Copyright (c) 2017 Sean Bowe | `LICENSE-MIT`, `LICENSE-APACHE` |
+| [group](https://github.com/zkcrypto/group) 0.14.0 | MIT OR Apache-2.0 | Sean Bowe, Jack Grigg (crate authors; `COPYRIGHT` says copyrights are retained by the contributors) | `LICENSE-MIT`, `LICENSE-APACHE`, `COPYRIGHT` |
+| [rand_core](https://github.com/rust-random/rand_core) 0.10.1 | MIT OR Apache-2.0 | Copyright (c) 2018-2026 The Rand Project Developers | `LICENSE-MIT`, `LICENSE-APACHE`, `COPYRIGHT` |
+| [num-traits](https://github.com/rust-num/num-traits) 0.2.19 | MIT OR Apache-2.0 | Copyright (c) 2014 The Rust Project Developers | `LICENSE-MIT`, `LICENSE-APACHE` |
 | [typenum](https://github.com/paholg/typenum) 1.20.1 | MIT OR Apache-2.0 | Copyright (c) 2014 Paho Lurie-Gregg | `LICENSE`, `LICENSE-MIT`, `LICENSE-APACHE` |
 
 The default `nix build` links the same crates, built for glibc from the same `Cargo.lock`. The

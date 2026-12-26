@@ -213,6 +213,8 @@ Known limits:
 - **The native code**, all Rust, each binding with a C shim that only converts Lean objects:
   signing in `packages/secp256k1` over k256, `packages/http-rust` over ureq, rustls and ring, and the
   private-file writer. Lean sees their functions as opaque. They have tests, not proofs.
+  Nothing here proves or measures that signing runs in constant time; that relies on k256,
+  crypto-bigint and the Rust compiler.
 - **The specifications as transcribed**: `Sha256/Spec.lean` for FIPS 180-4, and the polynomial,
   alphabets and tables of the other codecs, which the Published vectors anchor.
 - **The operating system** for entropy, files and the network, and **the services** for their answers.

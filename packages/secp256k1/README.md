@@ -2,14 +2,15 @@
 
 Strict DER parsing, SEC1 and BIP340 public-key validation, compression, ECDSA verification,
 and public-key recovery in pure Lean 4. RFC 6979 signing uses RustCrypto's
-[k256](https://github.com/RustCrypto/elliptic-curves/tree/master/k256).
+[k256](https://github.com/RustCrypto/elliptic-curves/tree/master/k256), whose arithmetic on
+secrets is written to run in constant time.
 The public operations follow libsecp256k1 0.8.0's accept and refuse rules.
 The only Lean dependency is the toolchain. The signer links no third-party C library.
 
 ## Native code and environment
 
 - [`rust/secp`](../../rust/secp) (at the repository root): the Rust crate `lck-secp-core`, built
-  from the workspace's committed `rust/Cargo.lock` (k256 0.13.4 and the RustCrypto crates it uses).
+  from the workspace's committed `rust/Cargo.lock` (k256 0.14.0 and the RustCrypto crates it uses).
   The crate implements recoverable ECDSA signing.
 - `link_shim.c`: the shim between Lean objects and the Rust signing function. It converts byte arrays to
   pointer and length pairs and results back to Lean objects, and holds no other logic.
@@ -89,11 +90,7 @@ the correspondence of the modular arithmetic with a prime field unproved.
 `Vectors` checks published BIP174 and BIP340 inputs in the kernel. `lake test` also checks
 BOLT #11 invoice signatures, all pinned BIP340 public-key vectors, and Wycheproof ECDSA
 verification and DER vectors. The signing path relies on k256 and its Rust dependencies.
-
-Do not rely on signing to run in constant time. k256 0.13.4 is written to, but
-[RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) reports that some operations
-of crypto-bigint 0.5.5, which it uses, can branch on secret values, depending on the compiler and CPU.
-Nothing here proves or measures the timing of signing.
+They aim to run in constant time; nothing here proves or measures that signing does.
 
 ## Stability
 
