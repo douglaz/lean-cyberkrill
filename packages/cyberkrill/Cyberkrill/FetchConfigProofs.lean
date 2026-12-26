@@ -295,11 +295,11 @@ private def after (secure : Bool) (rest : List Char) : Option (Bool × List Char
   let authority := rest.takeWhile fun c => c != '/' && c != '?' && c != '#'
   let host := (authority.takeWhile (· != ':')).map Char.toLower
   let port := (authority.dropWhile (· != ':')).drop 1
+  let number := if port.isEmpty then (if secure then 443 else 80)
+    else port.foldl (fun n c => n * 10 + (c.toNat - 48)) 0
   if host.isEmpty || !host.all (fun c => c.isAlphanum || "-._".toList.contains c) ||
-      !port.all Char.isDigit then none
-  else some (secure, host,
-    if port.isEmpty then (if secure then 443 else 80)
-    else port.foldl (fun n c => n * 10 + (c.toNat - 48)) 0)
+      !port.all Char.isDigit || 65535 < number then none
+  else some (secure, host, number)
 
 private theorem origin?_after (url : String) : origin? url =
     if url.toList.take 8 = "https://".toList then after true (url.toList.drop 8)
@@ -319,9 +319,8 @@ private theorem scheme (url : String) (secure : Bool) (value : List Char × Nat)
   have secureOf (b : Bool) (rest) (o) (h : after b rest = some o) : o.1 = b := by
     unfold after at h
     dsimp only at h
-    split at h
-    · cases h
-    · cases h; rfl
+    rw [Option.ite_none_left_eq_some] at h
+    cases h.2; rfl
   rw [origin?_after]
   constructor
   · intro h
@@ -345,7 +344,8 @@ private theorem scheme (url : String) (secure : Bool) (value : List Char × Nat)
 /-- What `origin?` reads: `http://` or `https://`, a host of letters, digits, `-`, `.` and `_`, an
 optional port in decimal, and then the end, `/`, `?` or `#`. The host is given in lower case, and a
 missing port is 443 or 80. Every other URL has no known origin: another scheme, user info, an IPv6
-address, a percent escape or an empty host. -/
+address, a percent escape, an empty host or a port over 65535. This is about the text alone. It does
+not say where the HTTP client connects. -/
 theorem origin?_eq_some_iff (url : String) (secure : Bool) (host : List Char) (port : Nat) :
     origin? url = some (secure, host, port) ↔ ∃ name colon digits rest : List Char,
       url.toList = (if secure then "https://" else "http://").toList ++ (name ++ colon ++ digits ++ rest) ∧
@@ -353,7 +353,8 @@ theorem origin?_eq_some_iff (url : String) (secure : Bool) (host : List Char) (p
       (colon = [':'] ∨ colon = [] ∧ digits = []) ∧ (∀ c ∈ digits, c.isDigit = true) ∧
       (rest = [] ∨ ∃ c tail, rest = c :: tail ∧ c ∈ ['/', '?', '#']) ∧
       host = name.map Char.toLower ∧
-      port = if digits = [] then (if secure then 443 else 80) else Nat.ofDigitChars 10 digits 0 := by
+      port = (if digits = [] then (if secure then 443 else 80) else Nat.ofDigitChars 10 digits 0) ∧
+      port ≤ 65535 := by
   have value (digits : List Char) : digits.foldl (fun n c => n * 10 + (c.toNat - 48)) 0 =
       Nat.ofDigitChars 10 digits 0 := by
     simp only [Nat.ofDigitChars, Nat.mul_comm]; rfl
@@ -368,17 +369,17 @@ theorem origin?_eq_some_iff (url : String) (secure : Bool) (host : List Char) (p
   · intro ⟨text, eq, h⟩
     unfold after at h
     dsimp only at h
-    split at h
-    · cases h
-    rename_i good
-    simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false, plain] at good
-    obtain ⟨⟨filled, name⟩, digits⟩ := good
+    rw [Option.ite_none_left_eq_some] at h
+    obtain ⟨good, h⟩ := h
+    simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false, plain, decide_eq_true_eq,
+      Nat.not_lt] at good
+    obtain ⟨⟨⟨filled, name⟩, digits⟩, bound⟩ := good
     simp only [Option.some.injEq, Prod.mk.injEq, true_and] at h
     let ends : Char → Bool := fun c => c != '/' && c != '?' && c != '#'
     let authority := text.takeWhile ends
     let tail := authority.dropWhile (· != ':')
     refine ⟨authority.takeWhile (· != ':'), tail.take 1, tail.drop 1, text.dropWhile ends, ?_, ?_, name, ?_, ?_,
-      ?_, h.1.symm, ?_⟩
+      ?_, h.1.symm, ?_, h.2 ▸ bound⟩
     · rw [eq, List.append_assoc (authority.takeWhile _), List.take_append_drop,
         List.takeWhile_append_dropWhile, List.takeWhile_append_dropWhile]
     · intro none; simp [authority, ends, none] at filled
@@ -395,7 +396,7 @@ theorem origin?_eq_some_iff (url : String) (secure : Bool) (host : List Char) (p
     · rw [← h.2, ← value]
       simp only [List.isEmpty_iff]
       rfl
-  · intro ⟨name, colon, digits, rest, eq, filled, names, colons, numbers, stop, hosts, ports⟩
+  · intro ⟨name, colon, digits, rest, eq, filled, names, colons, numbers, stop, hosts, ports, bound⟩
     refine ⟨_, eq, ?_⟩
     have signs : ∀ d ∈ [':', '/', '?', '#'],
         ¬(d.isAlphanum = true ∨ d ∈ ['-', '.', '_']) ∧ ¬d.isDigit = true := by decide
@@ -427,19 +428,22 @@ theorem origin?_eq_some_iff (url : String) (secure : Bool) (host : List Char) (p
     have port' : (colon ++ digits).drop 1 = digits := by
       rcases colons with rfl | ⟨rfl, rfl⟩ <;> rfl
     unfold after
-    simp only [authority, parts.1, parts.2, port', value]
+    simp only [authority, parts.1, parts.2, port', value, List.isEmpty_iff, ← ports]
     rw [ite_eq_right]
-    · simp only [hosts, ports, List.isEmpty_iff]
-    · simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false, plain]
-      exact ⟨⟨by simpa using filled, names⟩, by simpa using numbers⟩
+    · rw [hosts]
+    · simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false, plain, decide_eq_true_eq,
+        Nat.not_lt]
+      exact ⟨⟨⟨by simpa using filled, names⟩, by simpa using numbers⟩, bound⟩
+
 theorem sameOrigin_iff (a b : String) :
     sameOrigin a b = true ↔ ∃ origin, origin? a = some origin ∧ origin? b = some origin := by
   unfold sameOrigin
   cases origin? a <;> simp [eq_comm]
 
 /-- The first requests to a guardian. With the invite's API secret, one is sent exactly when its URL has
-the origin of the guardian's address with only the scheme replaced. Without a secret nothing more is
-asked of the URL. -/
+the origin of the guardian's address with only the scheme replaced, both as `origin?` reads them. It
+does not say that `guardianUrl` and `normalizeUrl` keep what the address means, nor where the HTTP client
+connects. Without a secret nothing more is asked of the URL. -/
 theorem requestUrl_ok_iff (guardian url sent : String) (withSecret : Bool) :
     requestUrl guardian withSecret url = .ok sent ↔
       (∃ whole, Lightning.Lnurl.normalizeUrl url = .ok whole ∧ sent = (whole.splitOn "#").headD "") ∧
@@ -475,8 +479,9 @@ theorem requestUrl_ok_iff (guardian url sent : String) (withSecret : Bool) :
           | ok own => exact ⟨rfl, own, origin, rfl, by simpa [named, Except.toOption] using first, second⟩
         · intro h; exact h.1.symm
 
-/-- After a redirect the API secret is still there exactly when the next URL has the origin of the
-last one. Once dropped it stays dropped, whatever the later hops are. -/
+/-- A redirect keeps the request's `Authorization` headers when the next URL has the origin of the last
+one, and drops them otherwise. It never adds one: after a hop that dropped the header, a hop within one
+origin has none to keep. -/
 theorem redirected_authorization (withSecret : Bool) (req : HttpRust.Request) (status : Nat) (next : String) :
     (redirected withSecret req status next).headers.filter isAuthorization =
       if sameOrigin req.url next then req.headers.filter isAuthorization else #[] := by
@@ -512,10 +517,12 @@ theorem redirected_referer (req : HttpRust.Request) (status : Nat) (next : Strin
 
 /-- Case and the default port do not change an origin. -/
 example : origin? "https://Guardian.example:8443/config" = some (true, "guardian.example".toList, 8443) ∧
-    origin? "http://10.0.0.1:/?q" = some (false, "10.0.0.1".toList, 80) := by decide +kernel
+    origin? "http://10.0.0.1:/?q" = some (false, "10.0.0.1".toList, 80) ∧
+    origin? "http://a:065535" = some (false, ['a'], 65535) := by decide +kernel
 /-- URLs with no known origin. -/
 example : ∀ url ∈ ["wss://guardian.example/", "HTTPS://guardian.example/", "https://", "https://:443/",
-    "https://key@guardian.example/", "https://[::1]/", "https://guardian.example:4x/"], origin? url = none := by
+    "https://key@guardian.example/", "https://[::1]/", "https://guardian.example:4x/",
+    "https://guardian.example:65536/"], origin? url = none := by
   decide +kernel
 
 private def asked : HttpRust.Request :=

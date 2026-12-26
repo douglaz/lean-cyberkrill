@@ -152,13 +152,19 @@ choice of Base64 alphabet, and nothing else (`EcashCli.sharesRun_iff`). Tested, 
 command makes these checks before it creates a file, that ecash without its end is found, and that
 ordinary names are not refused.
 
-After a redirect, `fm-fetch-config`'s next request still holds the `Authorization` header with the
-invite's API secret exactly when the new URL has the scheme, host and port of the last one
-(`FetchConfig.redirected_authorization`). A first request with the secret is sent only to the scheme,
-host and port of the guardian's address with just its scheme replaced (`FetchConfig.requestUrl_ok_iff`).
-`FetchConfig.origin?_eq_some_iff` says which URLs have a known scheme, host and port, and what they are;
-no other URL gets the secret. The redirect theorem covers one redirect. `lake test` checks whole
-chains against a loopback endpoint: within the guardian's origin, to another one, and back.
+Four theorems are about the API secret that `fm-fetch-config` sends in the `Authorization` header:
+
+- `FetchConfig.origin?_eq_some_iff` says which URLs have a known scheme, host and port, and what they are.
+- `FetchConfig.requestUrl_ok_iff`: the URL of a first request with the secret has the same known scheme,
+  host and port as the guardian's address with the scheme at its start replaced (`guardianUrl`).
+- `FetchConfig.redirected_authorization`: a redirect to the scheme, host and port of the last URL keeps
+  the header if the request had it, and any other redirect drops it. It never adds one, so a header once
+  dropped does not come back.
+- `FetchConfig.redirected_referer`: when the first request carried the secret, no redirect sends `Referer`.
+
+They are about the text of URLs and about one redirect. No theorem says that `guardianUrl` keeps what an
+address means, or that the HTTP client connects to the host and port read from the URL. `lake test`
+checks whole chains against a loopback endpoint: within the guardian's origin, to another one, and back.
 
 Known limits:
 

@@ -710,7 +710,8 @@ example : type_of% @origin?_eq_some_iff = (∀ (url : String) (secure : Bool) (h
       (colon = [':'] ∨ colon = [] ∧ digits = []) ∧ (∀ c ∈ digits, c.isDigit = true) ∧
       (rest = [] ∨ ∃ c tail, rest = c :: tail ∧ c ∈ ['/', '?', '#']) ∧
       host = name.map Char.toLower ∧
-      port = if digits = [] then (if secure then 443 else 80) else Nat.ofDigitChars 10 digits 0) := rfl
+      port = (if digits = [] then (if secure then 443 else 80) else Nat.ofDigitChars 10 digits 0) ∧
+      port ≤ 65535) := rfl
 
 example : type_of% @requestUrl_ok_iff = (∀ (guardian url sent : String) (withSecret : Bool),
     requestUrl guardian withSecret url = .ok sent ↔

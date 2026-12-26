@@ -147,7 +147,8 @@ def authorization (secret : String) : String × String :=
   ("Authorization", "Basic " ++ Bitcoin.Base64.encode ("fedimint:" ++ secret).toUTF8)
 
 /-- The origin of a request URL: whether it is HTTPS, its host in lower case, and its port. `none`
-when the authority is spelled in any way but a plain host with an optional decimal port. -/
+when the authority is spelled in any way but a plain host with an optional decimal port, or the port
+is over 65535. -/
 def origin? (url : String) : Option (Bool × List Char × Nat) := do
   let chars := url.toList
   let (secure, rest) ← if chars.take 8 = "https://".toList then some (true, chars.drop 8)
@@ -156,17 +157,18 @@ def origin? (url : String) : Option (Bool × List Char × Nat) := do
   let authority := rest.takeWhile fun c => c != '/' && c != '?' && c != '#'
   let host := (authority.takeWhile (· != ':')).map Char.toLower
   let port := (authority.dropWhile (· != ':')).drop 1
+  let number := if port.isEmpty then (if secure then 443 else 80)
+    else port.foldl (fun n c => n * 10 + (c.toNat - 48)) 0
   if host.isEmpty || !host.all (fun c => c.isAlphanum || "-._".toList.contains c) ||
-      !port.all Char.isDigit then none
-  else some (secure, host,
-    if port.isEmpty then (if secure then 443 else 80)
-    else port.foldl (fun n c => n * 10 + (c.toNat - 48)) 0)
+      !port.all Char.isDigit || 65535 < number then none
+  else some (secure, host, number)
 
 /-- Both URLs have a known origin and it is the same one. -/
 def sameOrigin (a b : String) : Bool := (origin? a).isSome && origin? a = origin? b
 
-/-- A guardian's address with only its scheme replaced, so that the host is the one the address names.
-`apiUrl` can change the host too: `wss://news://` names the host `news`. -/
+/-- A guardian's address with only the scheme at its start replaced. `apiUrl` replaces it everywhere,
+which can change the host too: `wss://news://` names the host `news`. No theorem says that the two
+schemes mean the same address. -/
 def guardianUrl (address : String) : String :=
   let chars := address.toList.dropWhile (·.toNat ≤ 32)
   if chars.take 6 = "wss://".toList then "https://" ++ String.ofList (chars.drop 6)
