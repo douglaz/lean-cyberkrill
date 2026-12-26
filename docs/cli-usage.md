@@ -203,14 +203,20 @@ A symbolic link stays in place while its target is updated. With both flags, the
 saved first. If its write fails, the report is left alone. An error writing the report can
 leave the new raw PSBT in place.
 
-The program writes directly to devices, pipes, terminals, the new target of a dangling link,
-and files it already has open. A writable redirected standard stream keeps its position in
-the file, including append mode. The program also writes directly
-when the file has more than one hard link, an access control list would be lost or inherited,
-ownership cannot be kept, the folder forbids temporary files, the system refuses to replace
-the file because of a mount or permissions, or Linux's `/proc` file descriptor listing is
-unavailable. A failed direct write can leave incomplete output. If the process is killed
-during a replacement, a `.cyberkrill-*.tmp` file may remain.
+Some outputs cannot be replaced that way and are written directly, so a failed write can leave them
+incomplete:
+
+- devices, pipes and terminals, and a new file made through a dangling link;
+- a file the program already has open. When standard output or standard error is redirected to that
+  file, the text goes at the stream's position, also with `>>`;
+- a file with more than one hard link or an access control list, or whose owner or group cannot be
+  kept;
+- a file in a folder where you cannot create files or that hands down an access control list, and a
+  file mounted on its own, as into a container;
+- a new file on a file system without a rename that refuses to replace, such as NFS;
+- any file when Linux's `/proc` is not available.
+
+If the program is killed during a replacement, a `.cyberkrill-*.tmp` file may stay in the folder.
 
 `generate-mnemonic -o` and `fm-decode-ecash -o` create owner-only files and refuse existing paths.
 

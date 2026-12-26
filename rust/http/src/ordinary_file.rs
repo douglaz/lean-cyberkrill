@@ -284,6 +284,13 @@ fn replace(
     match renamed {
         Ok(()) => Ok(true),
         Err(error) if cannot_rename(&error) => Ok(false),
+        // NFS and others have no exclusive rename. Creating the new file directly is exclusive too.
+        Err(error)
+            if old.is_none()
+                && matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS)) =>
+        {
+            Ok(false)
+        }
         Err(error) => Err(error),
     }
 }
@@ -334,8 +341,9 @@ pub fn write(path: &[u8], content: &[u8]) -> io::Result<()> {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
     let path = Path::new(OsStr::from_bytes(path));
-    match output().open(path) {
-        Ok(file) => return existing(file, content),
+    match path.metadata() {
+        // Only with O_CREAT does Linux refuse another user's file or pipe in a shared folder like /tmp.
+        Ok(_) => return existing(output().create(true).truncate(false).open(path)?, content),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
