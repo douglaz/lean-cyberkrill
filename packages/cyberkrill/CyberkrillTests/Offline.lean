@@ -58,7 +58,7 @@ def offlineBoundaries : IO Unit := do
   let cases := [
     (["onchain-decode-psbt", "source", "--network=bad", "-o", "dest"], [], "invalidNetwork"),
     (["fm-decode-invite", "-o", "dest"], ["stdin"], "inputFailure"),
-    (["fm-decode-invite", "bad", "-o", "dest"], ["open:dest"], "outputFailure"),
+    (["fm-decode-invite", invite, "-o", "dest"], ["open:dest"], "outputFailure"),
     (["fm-encode-invite", "source", "-o", "dest"], ["read:source"], "inputFailure"),
     (["onchain-decode-psbt", "source", "-o", "dest"], ["exists:source", "read:source"], "inputFailure")]
   for (args, expected, error) in cases do
@@ -66,6 +66,12 @@ def offlineBoundaries : IO Unit := do
     let (code, out, err) ← runCase service args
     check ("offline error order " ++ error) (code == 1 && out.isEmpty && err.startsWith (error ++ ":"))
     check ("offline boundary events " ++ error) ((← events.get) == expected)
+  -- Opening a file empties it, so a decoder that refuses its input must leave an earlier report alone.
+  for command in ["fm-decode-invite", "ln-decode-invoice", "ln-decode-lnurl", "ln-decode-offer", "decode-uri"] do
+    events.set []
+    let (code, out, err) ← runCase service [command, "bad", "-o", "dest"]
+    check ("offline refused input opens nothing " ++ command) (code == 1 && out.isEmpty && !err.isEmpty &&
+      err != Error.outputFailure.message ++ "\n" && (← events.get).isEmpty)
   let good := { service with readStdin := pure "{", readFile := fun _ => pure "{" }
   for command in ["fm-encode-invite", "onchain-decode-psbt"] do
     events.set []

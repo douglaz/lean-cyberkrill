@@ -47,10 +47,11 @@ alone. The comparison here finds pieces of an input, whatever they are. -/
 /-- Linux opens no path of this many bytes or more. -/
 def maxPathBytes : Nat := 4096
 
-/-- What a comparison ignores: white space, letter case, and which of the two Base64 alphabets is used. -/
+/-- What a comparison ignores: white space, letter case, and which of the two Base64 alphabets is used.
+The Kelvin sign (U+212A) is a `k` to `Base32.symbolValue?`, so it is one here. -/
 def normalized (text : String) : List Char :=
   (text.toList.filter (!whiteSpace ·)).map fun c =>
-    if c = '-' then '+' else if c = '_' then '/' else c.toLower
+    if c = '-' then '+' else if c = '_' then '/' else if c = '\u212a' then 'k' else c.toLower
 
 /-- Far fewer characters than a spend key takes, and too many to be in an ordinary name by chance. -/
 def runLength : Nat := 16
@@ -120,6 +121,7 @@ private theorem sharesRun_eq (path input : String) : sharesRun path input =
 /-- A folder, an extension, capitals and a line break do not hide the input. Fifteen characters pass. -/
 example : sharesRun "./out/x-0123456789ABCDEF.json" "zz01234567\n89abcdefzz" = true ∧
     sharesRun "out/0123456789abcde.json" "zz0123456789abcdefzz" = false ∧
+    sharesRun "\u212a7t9fqjuk7t9fqju.json" "k7t9fqjuk7t9fqju" = true ∧
     sharesRun "fedimint/ecash-report.json" "fedimint0123456789abcdef" = false := by
   simp only [sharesRun_eq]
   decide +kernel

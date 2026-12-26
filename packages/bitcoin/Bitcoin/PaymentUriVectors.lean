@@ -52,6 +52,10 @@ example : (["%20https%3a//x", "%09ht%0Atps%3a//x", "x-https%3a//x", "https"].map
     (decode ("bitcoin:?sp=p&pop=" ++ value)).map (·.callback.map (·.forbiddenScheme))) =
     [.ok (some true), .ok (some true), .ok (some false), .ok (some false)] := by decide +kernel
 
+example : (["data", "DATA", "blob", "filesystem", "about", "view-source", "ftp", "dat", "wallet"].map fun scheme =>
+    (decode ("bitcoin:?sp=p&pop=" ++ scheme ++ "%3ax")).map (·.callback.map (·.forbiddenScheme))) =
+    List.replicate 7 (.ok (some true)) ++ List.replicate 2 (.ok (some false)) := by decide +kernel
+
 example : (decode "bitcoin:?sp=p&req-pop=HTTPS%3a%2f%2fexample.test").map Payment.callback =
     .ok (some ⟨"HTTPS://example.test", true, true⟩) := by decide +kernel
 

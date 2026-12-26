@@ -280,7 +280,7 @@ private theorem prefixedReachesKey_parts (parts : List RawPart) (after : List UI
     rcases List.mem_cons.mp mem with rfl | mem
     · refine .inl ?_
       rcases note with ⟨zero, notes⟩ | ⟨one, size, small⟩
-      · exact .inl ⟨zero, by simpa [reachesKeyV1] using notes⟩
+      · exact .inl ⟨zero, by simp [reachesKeyV1, notes]⟩
       · refine .inr ⟨⟨⟨one, size⟩, ?_⟩, ?_⟩
         · match shape : found.data with
           | [] | [_] => simp [shape] at size

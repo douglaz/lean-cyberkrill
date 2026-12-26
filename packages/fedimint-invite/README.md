@@ -51,8 +51,8 @@ begun. Cut Base64 text counts only in the shape Fedimint writes by default, beca
 digits could pass for a looser one. Text without the beginning of the ecash is not found.
 
 Text over 1,048,576 bytes (`maxTextBytes`) is refused, for ecash and for prefixed invites. White space
-counts, except at the ends of an invite. That is over 7,000 notes; reading takes time linear in the
-length.
+counts, except at the ends of an invite. That is over 7,000 notes. Reading takes time linear in the
+length, apart from sorting an invite's guardians.
 
 Where it differs from Fedimint:
 
@@ -85,8 +85,8 @@ peer give `none`. The cyberkrill app's `fm-fetch-config` compares it with the in
 - `Base32.decodePrefixed_encodePrefixed` and `prefixed_roundTrip`: prefixed text gives back the
   bytes, and a prefixed invite gives back the invite;
 - `parseParts_ok_iff`: the strict reader accepts exactly what the writer of the format produces;
-- `Ecash.decodeV1_total` and `Ecash.decodeV2_total`: the reported total is the sum over the notes in
-  the payload, each at its own denomination, it is below 2^64, and the note count is theirs;
+- `Ecash.decodeV1_total` and `Ecash.decodeV2_total`: the reported total is the sum over the notes
+  that count, each at its own denomination, it is below 2^64, and the note count is theirs;
 - `Ecash.formats_disjoint` and `Ecash.decodeBytes_ok_iff`: no payload is accepted as both formats,
   and choosing between them refuses nothing either would accept;
 - `Ecash.holdsEcash_of_decode`: `holdsEcash` finds every text the decoder accepts, whatever stands

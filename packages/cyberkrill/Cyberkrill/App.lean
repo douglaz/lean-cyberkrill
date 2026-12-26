@@ -681,9 +681,8 @@ private def lightningInput (services : Services) (input : Option String) (fromFi
       else return .ok value
   catch _ => return .error .inputFailure
 
--- Decoder writers are created after input acquisition and before decoding,
--- including on invalid input, and retained until the JSON write completes.
--- Encoding opens its writer only after signing.
+-- Opening the file empties an existing one, so commands that only decode or encode open it once they
+-- have the result. The writer is retained until the JSON write completes.
 private def prepareDecodeOutput (services : Services) (path : Option String) :
     IO (Except Error (Option (String → IO Unit))) := do
   try
@@ -703,8 +702,11 @@ private def executeDecoder (services : Services) (input path : Option String)
   let .ok text ← lightningInput services input false | return .error .inputFailure
   let decoded := decode text
   if !decoded.isOk && nameRepeats path [text] then return .error .ecashName
-  let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-  return decoded.map (lightningOutput · writer false)
+  match decoded with
+  | .error e => return .error e
+  | .ok report =>
+    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
+    return .ok (lightningOutput report writer false)
 
 /-- The output of a command whose texts Bitcoin Core reads. The file is created first, as in the
 Reference, unless its name repeats a piece of a text: then only with the finished report, once Bitcoin
@@ -799,12 +801,13 @@ def execute (version : String) (services : Services)
         try services.writeOrdinaryFile path result.psbt catch _ => return .error .outputFailure
       return .ok (lightningOutput result.json.pretty writer false)
   | .listUtxos args => do
-    -- Read once and before the file is created: it is an input like the others.
-    let content ← match args.walletFile with
+    let readWallet : IO (Option String) := match args.walletFile with
       | none => pure none
       | some path => try some <$> services.readFile path catch _ => pure none
+    -- An input like the others, so it is read before a file is created. Without one it is read when needed.
+    let early ← if args.output.isSome then some <$> readWallet else pure none
     let .ok writer ← prepareCoreOutput services args.output args.rpc
-      [some args.network, args.descriptor, args.addresses, args.walletFile, content]
+      [some args.network, args.descriptor, args.addresses, args.walletFile, early.join]
       | return .error .outputFailure
     unless ListUtxos.networkValid args.network do
       return .error (.onchain "invalidNetwork: Expected mainnet, bitcoin, testnet, signet or regtest")
@@ -815,7 +818,7 @@ def execute (version : String) (services : Services)
     let wallet ← match args.walletFile with
       | none => pure none
       | some _ =>
-        let some content := content
+        let some content ← early.elim readWallet pure
           | return .error (.onchain "walletReadFailure: Cannot read wallet export")
         match Frozenkrill.parse content with
         | .error _ => return .error (.onchain "invalidWallet: Invalid frozenkrill export")

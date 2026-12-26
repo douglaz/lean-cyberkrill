@@ -37,10 +37,10 @@ def cutTiersReachKey (base64 : Bool) : Nat → Nat → List UInt8 → Bool
 def holdsNotesV1 (data : List UInt8) : Bool :=
   (parseTiers data).toOption.any (·.any (·.count ≠ 0))
 
-/-- Whether a part of `size` bytes holds a v1 note, given those of its bytes that are there. -/
+/-- Whether a part of `size` bytes holds a v1 note, given those of its bytes that are there. Text after
+the cut can fill the part up to its size, so a part that is all there but broken is searched too. -/
 def reachesKeyV1 (base64 : Bool) (size : Nat) (data : List UInt8) : Bool :=
-  if data.length = size then holdsNotesV1 data
-  else
+  (data.length = size && holdsNotesV1 data) ||
     match readMinimal data with
     | .error _ => false
     | .ok (tiers, rest) => cutTiersReachKey base64 tiers (size - (writeBigSize tiers).length) rest
@@ -95,11 +95,12 @@ def prefixedBegins (bytes : List UInt8) : Bool :=
   | .error _ => false
   | .ok (n, rest) => prefixedReachesKey n rest
 
-/-- The same for the bytes of Base64 text: whole ecash, or cut ecash of at most four parts. -/
+/-- The same for the bytes of Base64 text: whole ecash, or cut ecash of two to four parts. v1 needs a part
+for the notes and one that names the federation. -/
 def base64Begins (bytes : List UInt8) : Bool :=
   match readMinimal bytes with
   | .error _ => false
-  | .ok (n, rest) => (n ≤ 4 && cutV1 n rest) || wholeV1 n false rest
+  | .ok (n, rest) => (2 ≤ n && n ≤ 4 && cutV1 n rest) || wholeV1 n false rest
 
 /-- The bytes of prefixed text, without the prefix, up to a character it does not use. -/
 def base32Bytes (chars : List Char) : List UInt8 :=
