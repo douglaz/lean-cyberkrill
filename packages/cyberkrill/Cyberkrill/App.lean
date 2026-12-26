@@ -853,13 +853,13 @@ def execute (version : String) (services : Services)
     match ← services.move client args maximum with
     | .error e => return .error e
     | .ok result =>
-      -- With a quote, the report opens once there is a PSBT to report.
-      let .ok writer ← if args.augur.isSome then openOutput else pure (.ok earlyWriter)
-        | return .error .outputFailure
       if let some path := args.psbtOutput then
         try
           services.writeOrdinaryFile path result.psbt
         catch _ => return .error .outputFailure
+      -- With a quote, the report opens last, so that no earlier failure empties it.
+      let .ok writer ← if args.augur.isSome then openOutput else pure (.ok earlyWriter)
+        | return .error .outputFailure
       return .ok (lightningOutput (result.json quote).pretty writer false)
   | .createPsbt args => do
     let openOutput := prepareCoreOutput services args.output args.rpc
@@ -892,11 +892,11 @@ def execute (version : String) (services : Services)
     match ← services.psbt client args outputs with
     | .error e => return .error e
     | .ok result =>
-      -- With a quote, the report opens once there is a PSBT to report.
-      let .ok writer ← if args.augur.isSome then openOutput else pure (.ok earlyWriter)
-        | return .error .outputFailure
       if let some path := args.psbtOutput then
         try services.writeOrdinaryFile path result.psbt catch _ => return .error .outputFailure
+      -- With a quote, the report opens last, so that no earlier failure empties it.
+      let .ok writer ← if args.augur.isSome then openOutput else pure (.ok earlyWriter)
+        | return .error .outputFailure
       return .ok (lightningOutput (result.json quote).pretty writer false)
   | .listUtxos args => do
     let readWallet : IO (Option String) := match args.walletFile with

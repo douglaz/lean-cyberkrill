@@ -180,13 +180,17 @@ Use `-o` to save it. An unusable quote leaves the output file alone and reports 
 `onchain-create-funded-psbt` accepts them in place of `--fee-rate`, `--conf-target` or
 `--estimate-mode`. Both commands check the quote against the chain Bitcoin Core reports and
 include it as `augur_quote` in the JSON. A refused quote creates no PSBT. With these flags, a
-command that ends without a PSBT leaves existing output files untouched. The 10,000 sat/vB ceiling and `--allow-high-fee` apply.
+command that delivers no PSBT leaves existing output files untouched. The 10,000 sat/vB ceiling
+and `--allow-high-fee` apply.
 
-The rate is used as `--fee-rate` would use it, so the finished transaction can pay another one.
-`onchain-move-utxos` predicts the size as if every input were P2WPKH and every output 22 bytes of
-script: Taproot inputs then pay more than the rate, and legacy inputs less. For a funded PSBT,
-Bitcoin Core adds change that is too small to keep to the fee. Check `fee_sats`. On testnet4,
-give the PSBT commands `--network testnet`: the quote is still checked against the chain Core reports.
+The rate is used as `--fee-rate` would use it, so the signed transaction can end up at a different
+one. `onchain-move-utxos` predicts the size as if every input were P2WPKH and every output script
+22 bytes long. With other scripts it can pay more or less than the rate, and with legacy inputs
+clearly less. For a funded PSBT, Bitcoin Core adds change that is too small to keep to the fee.
+Check `fee_sats`.
+
+On testnet4, give the PSBT commands `--network testnet`: the quote is still checked against the
+chain Core reports.
 
 When you create a PSBT with a quote, the server decides the fee rate within the ceiling.
 Use a server you trust or run one yourself.

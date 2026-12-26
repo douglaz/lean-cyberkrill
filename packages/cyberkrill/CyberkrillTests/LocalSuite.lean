@@ -415,7 +415,10 @@ def augurFees (ctx : Context) : IO Unit := withNode .cookie fun node => do
         (psbtCommand node "onchain-create-funded-psbt" #["--inputs", coins[1]!.outpoint, "--outputs",
           s!"{destination}:2000000000sats"] ++ augurFlags url ++
           #["-o", output.toString, "--psbt-output", raw.toString]) "rpcError"
-      ctx.expect "A Core failure before or after the quote leaves both files alone"
+      for (name, command) in [("funded", funded), ("move", move)] do
+        ctx.refuses s!"{name} PSBT that cannot be written" (command ++ augurFlags url ++
+          #["-o", output.toString, "--psbt-output", dir.toString]) "outputFailure"
+      ctx.expect "A failure before or after the quote leaves both files alone"
         ((← IO.FS.readFile output) == "keep report" && (← IO.FS.readFile raw) == "keep PSBT")
 
 /-- Core mined the PSBT; it spent these inputs, paid these outputs and left this fee. -/
