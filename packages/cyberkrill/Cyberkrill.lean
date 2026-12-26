@@ -27,6 +27,6 @@ Reusable app services and command execution. -/
 
 namespace Cyberkrill
 
-def version : String := "1.2.0"
+def version : String := "1.3.0"
 
 end Cyberkrill

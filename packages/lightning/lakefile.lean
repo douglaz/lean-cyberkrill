@@ -6,7 +6,7 @@ import Lake
 open Lake DSL
 
 package lightning where
-  version := v!"1.2.0"
+  version := v!"1.3.0"
   description := "BOLT11 invoices, BOLT12 offers and LNURL"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]

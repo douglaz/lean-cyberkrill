@@ -82,4 +82,4 @@ throwaway certificate); it stands for no real service.
 
 `ProofPin` is the stability contract for `parseFinalHeaders`: a pinned statement does
 not change without a version bump, and the request API above changes only with a version bump too.
-Current version: `1.2.0`.
+Current version: `1.3.0`.

@@ -2,26 +2,26 @@
 
 Bitcoin, Lightning and Fedimint libraries for Lean 4, and a port of the
 [cyberkrill](https://github.com/douglaz/cyberkrill) command-line tool built on them.
-[v1.2.0](https://github.com/douglaz/lean-cyberkrill/releases/tag/v1.2.0) ships a static
+[v1.3.0](https://github.com/douglaz/lean-cyberkrill/releases/tag/v1.3.0) ships a static
 binary for x86_64 Linux. The project is dual-licensed under MIT or Apache-2.0.
 
 ## Quick install (x86_64-linux)
 
-Download the Bash wrapper at the `v1.2.0` tag and pin the binary to the same release.
+Download the Bash wrapper at the `v1.3.0` tag and pin the binary to the same release.
 The wrapper checks the downloaded archive against the release's `SHA256SUMS` before
 installing it and running `version`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/douglaz/lean-cyberkrill/v1.2.0/cyberkrill.sh -o cyberkrill.sh &&
-  CYBERKRILL_RELEASE_TAG=v1.2.0 bash ./cyberkrill.sh version
+curl -fsSL https://raw.githubusercontent.com/douglaz/lean-cyberkrill/v1.3.0/cyberkrill.sh -o cyberkrill.sh &&
+  CYBERKRILL_RELEASE_TAG=v1.3.0 bash ./cyberkrill.sh version
 ```
 
 For a direct download, the checksum command selects the standalone binary's entry
 from the release manifest.
 
 ```bash
-release_url=https://github.com/douglaz/lean-cyberkrill/releases/download/v1.2.0
-binary=cyberkrill-v1.2.0-x86_64-linux-static
+release_url=https://github.com/douglaz/lean-cyberkrill/releases/download/v1.3.0
+binary=cyberkrill-v1.3.0-x86_64-linux-static
 curl -fsSLO "$release_url/$binary" &&
   curl -fsSLO "$release_url/SHA256SUMS" &&
   awk -v binary="$binary" '$2 == binary' SHA256SUMS | sha256sum --check --strict - &&
@@ -44,7 +44,7 @@ variables, latest-release selection, release assets and GMP relinking.
 | [http-rust](packages/http-rust/README.md) | `HttpRust` | An HTTP(S) client over Rust's ureq, with TLS by rustls and its ring provider |
 | [cyberkrill](packages/cyberkrill/README.md) | `Cyberkrill`, `Main` | The command-line tool |
 
-All seven packages share version `1.2.0`. Changing a released `ProofPin` statement in any
+All seven packages share version `1.3.0`. Changing a released `ProofPin` statement in any
 of the six libraries requires a version bump. The app keeps its own internal `ProofPin`.
 Each library README lists its entry points, proof statements and assumptions. The two
 bindings also document their native library and environment requirements.

@@ -79,9 +79,14 @@ fn other_open_file(
     old: &Metadata,
     fds: ReadDir,
 ) -> io::Result<Option<RawFd>> {
-    let named = match path.as_os_str().as_bytes() {
-        b"/dev/stderr" | b"/dev/fd/2" | b"/proc/self/fd/2" => libc::STDERR_FILENO,
-        _ => libc::STDOUT_FILENO,
+    // Paths are compared by component, so `/dev/./stderr` counts too.
+    let named = if ["/dev/stderr", "/dev/fd/2", "/proc/self/fd/2"]
+        .iter()
+        .any(|name| path == Path::new(name))
+    {
+        libc::STDERR_FILENO
+    } else {
+        libc::STDOUT_FILENO
     };
     let (mut stream, mut other) = (None, None);
     for entry in fds {

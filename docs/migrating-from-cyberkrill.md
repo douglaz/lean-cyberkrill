@@ -12,7 +12,7 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 
 | Command | Notes for migration |
 |---|---|
-| `version` | Prints `{"version":"1.2.0"}`, the port's own version. The Reference at that commit prints `0.2.0`. |
+| `version` | Prints `{"version":"1.3.0"}`, the port's own version. The Reference at that commit prints `0.2.0`. |
 | `convert-amount` | Exact amounts. Fiat goes through nine price feeds with a quorum of three, as in the Reference. Takes `--timeout` and `--connect-timeout`. |
 | `generate-mnemonic` | Same JSON (`mnemonic`, `words`, `entropy_bits`). `-o` creates a new owner-only file. |
 | `ln-decode-invoice` | Stricter BOLT #11 checks. |
@@ -79,8 +79,9 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 
 A command replaces an ordinary output file only after its result is ready and fully written.
 Missing output folders and output paths that name directories are still caught before a request
-by the commands that check their paths early. [Output files](cli-usage.md#output-files) covers
-the direct-write cases and private files.
+by the commands that check their paths early. The check looks at the folder in the path itself: a
+link into a missing folder fails only when the result is written.
+[Output files](cli-usage.md#output-files) covers the direct-write cases and private files.
 
 ### PSBTs
 
@@ -165,7 +166,7 @@ be at most 1 MiB.
   `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. Core needs
   `txindex=1`.
 - Prices come from CoinGecko's history, one lookup per purchase day, 300 ms apart, with at most ten
-  redirects, sending `User-Agent: cyberkrill/1.2.0`. Today's price is required
+  redirects, sending `User-Agent: cyberkrill/1.3.0`. Today's price is required
   (`dcaCurrentPrice`). A day without a price leaves `price_at_purchase` and `cost_basis` `null`
   with a warning on stderr, and unknown costs can overstate the gain.
 - CoinGecko's unauthenticated history can refuse days more than a year old. A cache entry for that
