@@ -2,7 +2,8 @@
 # Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 #
 # The native half of the secp256k1 package: recoverable ECDSA signing over RustCrypto's pure-Rust
-# k256. `packages/secp256k1/link_shim.c` converts Lean objects to the plain C types this function
+# k256, whose arithmetic on secrets is written to run in constant time.
+# `packages/secp256k1/link_shim.c` converts Lean objects to the plain C types this function
 # takes. A library crate: the static libraries in ../lck-secp and ../lck-native package it (see
 # ../Cargo.toml).
 [package]
@@ -17,4 +18,4 @@ name = "lck_secp_core"
 path = "src/lib.rs"
 
 [dependencies]
-k256 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdsa"] }
+k256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa"] }
