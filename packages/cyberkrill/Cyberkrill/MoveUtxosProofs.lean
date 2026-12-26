@@ -184,6 +184,26 @@ theorem computeOutput_spec (total fee out : Amount) :
   · simp only [reduceCtorEq, false_iff]
     omega
 
+/-! ## The coin an input spends -/
+
+/-- Value and script come from the transaction whose double SHA-256 is the txid the input names, at
+the index it names. -/
+theorem spentOutput_spec {bytes : ByteArray} {input : CoreRpc.Input} {output : TxOutput}
+    (h : spentOutput bytes input = some output) :
+    ∃ previous point, parseTransaction bytes = .ok previous ∧
+      PsbtCommands.outpoint input = some point ∧
+      Sha256.sha256d (serializeTransaction previous.transaction) = point.txid ∧
+      previous.transaction.outputs[point.index.toNat]? = some output := by
+  simp only [spentOutput, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨previous, parsed, point, named, spent⟩ := h
+  have found := (spentOutput?_eq_some _ _ _).mp spent
+  cases read : parseTransaction bytes with
+  | error => rw [read] at parsed; cases parsed
+  | ok other =>
+    rw [read] at parsed
+    cases parsed
+    exact ⟨previous, point, rfl, named, found⟩
+
 /-! ## The PSBT handed on -/
 
 private theorem exact_ok {net : Option Address.Network} {inputs : Array CoreRpc.Input}

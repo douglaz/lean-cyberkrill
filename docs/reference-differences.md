@@ -91,6 +91,9 @@ reason is one of these.
   22 bytes. The port uses the selected inputs' scripts and the destination's script length.
   With a rate, inputs it cannot size are refused with `unknownInputSize`. Use `--fee` to set the
   total fee for those inputs.
+- `onchain-move-utxos` reads the value and script of each input from the raw previous transaction and
+  refuses the node's answer when that transaction does not have the txid asked for. The Reference
+  uses the value the node decoded.
 
 **LNURL**
 - URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,

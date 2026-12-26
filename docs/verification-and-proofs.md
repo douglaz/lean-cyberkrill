@@ -193,8 +193,10 @@ Known limits:
   For `onchain-create-psbt` and `onchain-create-funded-psbt`, a witness-only input uses the
   `witness_utxo` amount declared in the PSBT (and bare inputs on `onchain-create-psbt` rest on what
   the node says each input is worth), so `fee_sats`, the funded fee check, and the fee ceiling rely
-  on those values. `onchain-move-utxos` uses its planned fee (over node-reported input values) for
-  `fee_sats` and `feeTooHigh`, and checks PSBT input amounts, when present, against that selected total.
+  on those values. `onchain-move-utxos` uses its planned fee for
+  `fee_sats` and `feeTooHigh`, and checks PSBT input amounts, when present, against the selected
+  total. It reads the value and script of each input from the previous transaction, which must have
+  the txid the input names (`MoveUtxos.spentOutput_spec`).
 - `MoveUtxos.accept_conserves` and the check on an LNURL invoice take the parsed PSBT and the
   decoded invoice as given. `PsbtCli.inspect` and the invoice decoder use the `secp256k1` library
   for key and signature checks. `lake test` shows `ln-generate-invoice` refusing an invoice that

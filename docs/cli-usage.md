@@ -321,9 +321,9 @@ What `fee_sats` reports (subject to the witness-only and node-value caveat below
   carries (for a witness-only input, the amount declared in its `witness_utxo` field). One that
   lacks a justified value on any input is refused.
 - `onchain-move-utxos`: the planned fee given by `--fee` or calculated from an explicit or Augur
-  fee rate. The single output is the node-reported selected total less that fee, and any input
-  values carried in the PSBT must match that selected total. Each node-reported input amount
-  must be in whole satoshis.
+  fee rate. The single output is the selected total less that fee, and any input values carried in the
+  PSBT must match that total. The value and script of each input come from the raw previous
+  transaction the node returns, which must hash to the txid of the input.
 
 `onchain-decode-psbt` shows an input's value only when the PSBT justifies it: a previous
 transaction must hash to the identifier the input names, and a witness output given beside it must

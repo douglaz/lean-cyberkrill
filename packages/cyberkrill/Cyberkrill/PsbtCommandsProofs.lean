@@ -283,7 +283,7 @@ private theorem inputReplyAmount_whole {reply : InputReply} {a : Amount}
     | error err => simp [h, Except.mapError, bind, Except.bind] at ok
     | ok value => exact rpcInputAmount_whole (by simpa [h, Except.mapError, bind, Except.bind] using ok)
   | rawTx raw vout =>
-    unfold inputReplyAmount requestedValue requestedOutput at ok
+    unfold inputReplyAmount requestedValue at ok
     cases list : raw.getObjValAs? (Array Json) "vout" with
     | error err => simp [list, Except.mapError, bind, Except.bind] at ok
     | ok outputs =>
@@ -293,10 +293,10 @@ private theorem inputReplyAmount_whole {reply : InputReply} {a : Amount}
           throw, throwThe, MonadExceptOf.throw] at ok
       | some output =>
         cases read : output.getObjVal? "value" with
-        | error err => simp [list, atIndex, read, Except.mapError, bind, Except.bind, pure, Except.pure] at ok
+        | error err => simp [list, atIndex, read, Except.mapError, bind, Except.bind] at ok
         | ok value =>
           exact rpcInputAmount_whole
-            (by simpa [list, atIndex, read, Except.mapError, bind, Except.bind, pure, Except.pure] using ok)
+            (by simpa [list, atIndex, read, Except.mapError, bind, Except.bind] using ok)
 
 theorem addInputReply_spec (total : Nat) (reply : InputReply) (out : Nat) :
     addInputReply total reply = .ok out ↔

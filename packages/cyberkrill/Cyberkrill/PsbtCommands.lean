@@ -300,15 +300,10 @@ def rpcInputAmount (value : Json) : Except Error Amount := do
 
 /-- Read only the requested array element, matching the command's response
 consumption. The strict CoreRpc.getRawTransaction API remains unchanged. -/
-def requestedOutput (raw : Json) (index : Nat) : Except Error Json := do
+def requestedValue (raw : Json) (index : Nat) : Except Error Amount := do
   let invalid := Error.onchain CoreRpc.Error.invalidResult.message
   let outputs ← (raw.getObjValAs? (Array Json) "vout").mapError (fun _ => invalid)
   let some output := outputs[index]? | throw invalid
-  return output
-
-def requestedValue (raw : Json) (index : Nat) : Except Error Amount := do
-  let invalid := Error.onchain CoreRpc.Error.invalidResult.message
-  let output ← requestedOutput raw index
   let value ← (output.getObjVal? "value").mapError (fun _ => invalid)
   rpcInputAmount value
 

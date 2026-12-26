@@ -74,6 +74,13 @@ example : type_of% @MoveUtxos.computeOutput_spec = (∀ total fee out : Amount,
     MoveUtxos.computeOutput total fee = .ok out ↔
       out.msat + fee.msat = total.msat ∧ 0 < out.msat) := rfl
 
+example : type_of% @MoveUtxos.spentOutput_spec = (∀ {bytes : ByteArray} {input : CoreRpc.Input}
+    {output : TxOutput}, MoveUtxos.spentOutput bytes input = some output →
+    ∃ previous point, parseTransaction bytes = .ok previous ∧
+      PsbtCommands.outpoint input = some point ∧
+      Sha256.sha256d (serializeTransaction previous.transaction) = point.txid ∧
+      previous.transaction.outputs[point.index.toNat]? = some output) := rfl
+
 example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.Input × Amount)}
     {maximum feeRate fee : Option Amount} {selection : Array CoreRpc.Input × Amount}
     {weight : Nat} {p : MoveUtxos.Plan} {net : Option Address.Network}
