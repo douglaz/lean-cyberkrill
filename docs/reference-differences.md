@@ -87,6 +87,13 @@ reason is one of these.
   `duplicateInput`. Without the refusal Core builds a PSBT that spends it twice, which no node
   accepts, and `onchain-move-utxos` would count its value twice.
 - A fee above 10,000 sat/vB is refused with `feeTooHigh` unless `--allow-high-fee` is given.
+- The Reference sizes every input in `onchain-move-utxos` as P2WPKH and every output script as
+  22 bytes. The port uses the selected inputs' scripts and the destination's script length.
+  With a rate, inputs it cannot size are refused with `unknownInputSize`. Use `--fee` to set the
+  total fee for those inputs.
+- `onchain-move-utxos` reads the value and script of each input from the raw previous transaction and
+  refuses the node's answer when that transaction does not have the txid asked for. The Reference
+  uses the value the node decoded.
 
 **LNURL**
 - URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,

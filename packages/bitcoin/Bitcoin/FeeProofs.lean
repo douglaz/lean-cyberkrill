@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.Fee
+import Bitcoin.TransactionProofs
 
 /-! Fee estimation: the predicted weight, the round up to virtual bytes and the round half up to
 a whole satoshi. `onchain-create-psbt` and `onchain-move-utxos` run these functions. -/
@@ -46,6 +47,55 @@ theorem estimateWeight_eq (inputs outputs : Nat) : estimateWeight inputs outputs
   have signature : (CompactSize.compactSize 72).length = 1 := by decide
   simp only [estimateWeight, zero, two, script, key, signature]
   omega
+
+private theorem serializeInput_length (input : TxInput) (h : input.previousOutput.txid.size = 32) :
+    (serializeTxInput input).size =
+      32 + 4 + vectorLength input.scriptSig.size + 4 := by
+  suffices (serializeTxInput input).data.toList.length =
+      32 + 4 + vectorLength input.scriptSig.size + 4 by simpa using this
+  simp [serializeTxInput, serializeOutPoint, CompactSize.serializeByteVector, vectorLength,
+    compactLength, h, CompactSize.unsignedLE_length]
+  omega
+
+private theorem serializeOutput_length (output : TxOutput) :
+    (serializeTxOutput output).size = 8 + vectorLength output.scriptPubKey.size := by
+  suffices (serializeTxOutput output).data.toList.length =
+      8 + vectorLength output.scriptPubKey.size by simpa using this
+  simp [serializeTxOutput, CompactSize.serializeByteVector, vectorLength, compactLength,
+    CompactSize.unsignedLE_length]
+
+/-- The stripped size used for fees counts exactly the bytes of non-witness serialization. -/
+theorem strippedSize_eq_serializeTransaction (tx : Transaction)
+    (txids : ∀ input ∈ tx.inputs.toList, input.previousOutput.txid.size = 32) :
+    strippedSize (tx.inputs.toList.map (fun input => ⟨input.scriptSig.size, none⟩))
+      (tx.outputs.toList.map (·.scriptPubKey.size)) = (serializeTransaction tx).size := by
+  have inputs : (tx.inputs.toList.map (fun i => (serializeTxInput i).size)) =
+      tx.inputs.toList.map (fun i => 32 + 4 + vectorLength i.scriptSig.size + 4) := by
+    apply List.map_congr_left
+    exact fun i hi => serializeInput_length i (txids i hi)
+  have length : (serializeTransaction tx).size = (serializeTransaction tx).data.toList.length := by simp
+  rw [length, serializeTransaction_data]
+  simp [strippedSize, compactLength, List.length_flatMap, List.map_map, Function.comp_def,
+    inputs, serializeOutput_length, CompactSize.unsignedLE_length]
+  omega
+
+private def sizingTransaction (idBytes : Nat) : Transaction :=
+  ⟨2, #[⟨⟨⟨Array.replicate idBytes 0⟩, 0⟩, ⟨#[0]⟩, 0⟩], #[⟨1, ⟨#[0]⟩⟩], 0⟩
+
+example : strippedSize [⟨1, none⟩] [1] = (serializeTransaction (sizingTransaction 32)).size ∧
+    strippedSize [⟨1, none⟩] [1] ≠ (serializeTransaction (sizingTransaction 31)).size := by decide
+
+/-- The script-based prediction agrees at every count with the P2WPKH-only estimate. -/
+theorem transactionWeight_p2wpkh (inputs outputs : Nat) :
+    transactionWeight (List.replicate inputs p2wpkhSize) (List.replicate outputs 22) =
+      estimateWeight inputs outputs := by
+  rw [estimateWeight_eq]
+  have input : p2wpkhSize = ⟨0, some 108⟩ := rfl
+  have empty : vectorLength 0 = 1 := rfl
+  have output : vectorLength 22 = 23 := rfl
+  cases inputs <;>
+    simp [transactionWeight, strippedSize, input, empty, output, compactLength,
+      List.sum_replicate_nat] <;> omega
 
 /-- A predicted transaction never weighs nothing, so a positive rate is never multiplied by zero. -/
 theorem estimateWeight_pos (inputs outputs : Nat) : estimateWeight inputs outputs > 0 := by

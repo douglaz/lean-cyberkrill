@@ -140,8 +140,10 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   locally. The estimate assumes every input is `P2WPKH_MAX` and every output script is 22 bytes
   (`bitcoin_rpc.rs:982-993`), rounded up to vbytes as in `calculate_fee_with_feerate` (`:997`). Port it
   exactly for weight and virtual size. The fee is the exact product of vbytes and rate, rounded half
-  up to a whole satoshi. At a half-satoshi boundary, the Reference's binary64 product can give a fee
-  one satoshi lower (see
+  up to a whole satoshi. `onchain-move-utxos` no longer uses that estimate (owner decision, 2026-12-26):
+  it sizes each input by the script it spends and the output by the destination's script. An input
+  whose size it cannot know needs `--fee`. At a half-satoshi boundary, the Reference's binary64
+  product can give a fee one satoshi lower (see
   [Differences from the Reference](docs/reference-differences.md#differences-from-the-reference)).
   `move_utxos` selects inputs locally, largest first, when `--max-amount` is set (`:1329-1345`).
   Only `onchain-create-funded-psbt` leaves coin selection to Core. The port keeps that selection, but its

@@ -66,6 +66,9 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
   `infinity`.
 - A fee from `--fee-rate` is the exact product of size and rate, rounded half up to a whole
   satoshi (110 vB at 1.15 sat/vB is 127 sats here, 126 in the Reference).
+- The Reference sizes every input in `onchain-move-utxos` as P2WPKH and assumes a 22-byte output
+  script. The port predicts the size from the selected coins and the destination script. If a
+  coin's size is unknown, use `--fee` to give the total.
 
 ### `generate-mnemonic`
 
@@ -79,8 +82,9 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 
 A command replaces an ordinary output file only after its result is ready and fully written.
 Missing output folders and output paths that name directories are still caught before a request
-by the commands that check their paths early. The check looks at the folder in the path itself: a
-link into a missing folder fails only when the result is written.
+by the commands that check their paths early. When a symbolic link is the final component and its
+target is inside a missing folder, the command fails when writing the result. With `-o link/report`,
+if `link` points to a missing folder, the command refuses the path before the request.
 [Output files](cli-usage.md#output-files) covers the direct-write cases and private files.
 
 ### PSBTs

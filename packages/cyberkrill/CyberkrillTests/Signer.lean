@@ -184,17 +184,20 @@ def signerNode : IO Unit := do
       isWholeSatError (PsbtCommands.sumInputReplies [.txout txoutHalf, .txout txoutHalf])),
     ("create: two 500.5-sat getrawtransaction replies are refused individually",
       isWholeSatError (PsbtCommands.sumInputReplies [.rawTx rawTx 0, .rawTx rawTx 0])),
-    ("move: two 500.5-sat inputs are refused individually by MoveUtxos.plan",
-      isWholeSatError (MoveUtxos.plan #[(coin 0xa1 0, ⟨500500⟩), (coin 0xa2 1, ⟨500500⟩)] none none (some (Amount.ofSats 1))))]
+    ("move: two 500.5-sat inputs are refused individually by MoveUtxos.choose",
+      isWholeSatError (MoveUtxos.choose #[(coin 0xa1 0, ⟨500500⟩), (coin 0xa2 1, ⟨500500⟩)] none))]
   for (name, passed) in checks do
     IO.println ((if passed then "PASS " else "FAIL ") ++ name)
   check "PSBT hand-off regressions" (checks.all (·.2))
 
+private def absoluteMove (values : Array (CoreRpc.Input × Amount)) (fee : Nat) : Except Error MoveUtxos.Plan := do
+  let selection ← MoveUtxos.choose values none
+  MoveUtxos.plan selection (Fee.estimateWeight selection.1.size 1) none (some (Amount.ofSats fee))
+
 /-- What `onchain-move-utxos` plans and accepts. -/
 def signerMove : IO Unit := do
   let values := #[(coin 0xa1 0, Amount.ofSats 5000), (coin 0xa2 1, Amount.ofSats 3000)]
-  let fee := fun sats => MoveUtxos.plan values none none (some (Amount.ofSats sats))
-  let plan ← getOk "move plan" (fee 1000)
+  let plan ← getOk "move plan" (absoluteMove values 1000)
   let spends := #[spend (txid 0xa1) 0, spend (txid 0xa2) 1]
   let accept := fun tx => MoveUtxos.accept (some .regtest) (address 5) false plan (bare tx)
   check "move: any other transaction is refused"
@@ -208,7 +211,7 @@ def signerMove : IO Unit := do
   let fundingMove : Transaction := ⟨2, #[spend (txid 9) 0], #[pay 5000 1], 0⟩
   let matchingCoin : CoreRpc.Input := { txid := Hex.encode ⟨fundingMove.txid.data.reverse⟩, vout := 0 }
   let matchingPlan ← getOk "move plan for matching txid"
-    (MoveUtxos.plan #[(matchingCoin, Amount.ofSats 5000), (coin 0xa2 1, Amount.ofSats 3000)] none none (some (Amount.ofSats 1000)))
+    (absoluteMove #[(matchingCoin, Amount.ofSats 5000), (coin 0xa2 1, Amount.ofSats 3000)] 1000)
   let matchingSpends := #[spend fundingMove.txid 0, spend (txid 0xa2) 1]
   check "move: invalid, contradictory or partial PSBT UTXO records are refused instead of skipping fee validation"
     (refused "psbtFeeMismatch" (MoveUtxos.accept (some .regtest) (address 5) false plan
@@ -218,11 +221,11 @@ def signerMove : IO Unit := do
       refused "psbtFeeMismatch" (MoveUtxos.accept (some .regtest) (address 5) false plan
         (psbtText ⟨2, spends, #[pay 7000 5], 0⟩ [[witness (pay 5000 1)], []])))
   check "move: an outpoint offered twice is refused, not counted twice"
-    (refused "duplicateInput" (MoveUtxos.plan (values ++ values.extract 0 1) none none (some (Amount.ofSats 1000))))
+    (refused "duplicateInput" (MoveUtxos.choose (values ++ values.extract 0 1) none))
   -- Two inputs and one output are predicted at 178 virtual bytes.
   let rich := #[(coin 0xa1 0, Amount.ofSats 5000), (coin 0xa2 1, Amount.ofSats 2000000)]
   let costly := fun allow sats => do
-    let plan ← MoveUtxos.plan rich none none (some (Amount.ofSats sats))
+    let plan ← absoluteMove rich sats
     MoveUtxos.accept (some .regtest) (address 5) allow plan (bare ⟨2, spends, #[pay (2005000 - sats) 5], 0⟩)
   check "move: a fee above 10000 sat/vB is refused unless allowed"
     (feeOf (costly false 1780000) == some 1780000 && refused "feeTooHigh" (costly false 1780001) &&

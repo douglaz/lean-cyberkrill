@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.PsbtCommands
+import Std.Data.HashMap
 
 namespace Cyberkrill.MoveUtxos
 open Lean Bitcoin
@@ -53,11 +54,11 @@ def select (ordered : List (CoreRpc.Input × Amount)) (maximum : Option Amount) 
     total := ⟨total.msat + value.msat⟩
   return (inputs, total)
 
-/-- The fee for spending this many inputs to one output: predicted from a rate, or a given fee
-rounded down to a whole satoshi. Exactly one of the two must be present. -/
-def resolveFee (inputs : Nat) (feeRate fee : Option Amount) : Except Error Amount :=
+/-- The fee at the predicted weight, or a given fee rounded down to a whole satoshi.
+Exactly one of the two must be present. -/
+def resolveFee (weight : Nat) (feeRate fee : Option Amount) : Except Error Amount :=
   match feeRate, fee with
-  | some rate, none => .ok (Fee.estimateFee (Fee.estimateWeight inputs 1) rate)
+  | some rate, none => .ok (Fee.estimateFee weight rate)
   | none, some fee => .ok (Amount.ofSats (fee.msat / 1000))
   | none, none => .error (.onchain "missingFee: Specify either --fee-rate or --fee")
   | some _, some _ => .error (.onchain "feeConflict: Specify only one fee method")
@@ -73,19 +74,28 @@ structure Plan where
   total : Amount
   fee : Amount
   output : Amount
+  weight : Nat
 
 def emptySelection : Error := .onchain "emptySelection: No UTXOs selected"
 
-/-- From what each input is worth: refuse an outpoint offered twice or a fractional-satoshi
-input, select, settle the fee, and send the rest to the one output. -/
-def plan (values : Array (CoreRpc.Input × Amount)) (maximum feeRate fee : Option Amount) :
-    Except Error Plan := do
+/-- Refuse duplicates and fractional satoshis before choosing what to spend. -/
+def choose (values : Array (CoreRpc.Input × Amount)) (maximum : Option Amount) :
+    Except Error (Array CoreRpc.Input × Amount) := do
   unless PsbtCommands.distinct (values.map (·.1)) do throw PsbtCommands.duplicateInput
   unless values.toList.all (fun entry => entry.2.msat % 1000 == 0) do throw .wholeSatRequired
   let (selected, total) := select (order values maximum) maximum
   if selected.isEmpty then throw emptySelection
-  let fee ← resolveFee selected.size feeRate fee
-  return { selected, total, fee, output := ← computeOutput total fee }
+  return (selected, total)
+
+def plan (selection : Array CoreRpc.Input × Amount) (weight : Nat) (feeRate fee : Option Amount) :
+    Except Error Plan := do
+  let (selected, total) := selection
+  let fee ← resolveFee weight feeRate fee
+  return { selected, total, fee, output := ← computeOutput total fee, weight }
+
+def withinCeiling (allowHighFee : Bool) (weight feeSats : Nat) : Except Error Unit :=
+  if !allowHighFee && feeSats > Fee.ceilingRate * Fee.vbytes weight then .error PsbtCommands.feeTooHigh
+  else .ok ()
 
 /-- The command's answer once the node's PSBT spends exactly the selected inputs, in order, to
 the destination alone, for exactly the planned amount. A PSBT that carries its inputs' values
@@ -96,30 +106,99 @@ def accept (net : Option Address.Network) (destination : String) (allowHighFee :
   match ← PsbtCommands.checkedTotalIn? tx fields with
   | some total => unless total * 1000 = plan.total.msat do throw PsbtCommands.feeMismatch
   | none => pure ()
-  PsbtCommands.withinCeiling allowHighFee tx (plan.fee.msat / 1000)
+  withinCeiling allowHighFee plan.weight (plan.fee.msat / 1000)
   return { psbt, feeSats := plan.fee.msat / 1000, changePosition := .null }
+
+structure Prevout where
+  script : ByteArray
+  address : Option String
+
+private def hexField (raw : Json) : Option ByteArray :=
+  (raw.getObjValAs? String "hex").toOption.bind Hex.decode
+
+/-- The output an input spends, from a serialized transaction that has the txid it names. -/
+def spentOutput (bytes : ByteArray) (input : CoreRpc.Input) : Option TxOutput := do
+  let previous ← (parseTransaction bytes).toOption
+  let point ← PsbtCommands.outpoint input
+  Psbt.spentOutput? ⟨point, .empty, 0⟩ previous.transaction
+
+private def outputAddress (raw : Json) (index : Nat) : Option String := do
+  let output ← (← (raw.getObjValAs? (Array Json) "vout").toOption)[index]?
+  let script ← (output.getObjVal? "scriptPubKey").toOption
+  (script.getObjValAs? String "address").toOption
+
+/-- What an input is worth and its script, from Core's `getrawtransaction` answer. Both come from the
+serialized transaction, never from the decoded fields beside it. The address only serves to ask
+the wallet for a script, which is checked in turn. -/
+def readPrevout (raw : Json) (input : CoreRpc.Input) : Except Error (Amount × Prevout) := do
+  let some output := (hexField raw).bind (spentOutput · input) |
+    throw (.onchain CoreRpc.Error.invalidResult.message)
+  return (Amount.ofSats output.amount.toNat, ⟨output.scriptPubKey, outputAddress raw input.vout⟩)
+
+/-- Whether Core itself refused the call. Before version 28 it answers a refusal with HTTP 500,
+or 404 for a method it does not have. -/
+def refusedByCore : CoreRpc.Error → Bool
+  | .rpc .. => true
+  | .http status => status == 500 || status == 404
+  | _ => false
+
+private def walletScript (client : CoreRpc.Client) (address : Option String) :
+    ExceptT Error IO Json := do
+  let some address := address | return .null
+  match ← client.call "getaddressinfo" #[.str address] with
+  | .ok raw => return raw
+  | .error e => if refusedByCore e then return .null else throw (.onchain e.message)
+
+/-- Whether an output script shows only the hash of the script that unlocks it. -/
+def hidesScript (script : ByteArray) : Bool :=
+  match Address.fromScript .mainnet script with
+  | .ok (.p2sh ..) => true
+  | .ok (.witness _ 0 program) => program.size == 32
+  | _ => false
+
+/-- The size of a script-hash input, given what Core's wallet says about its address. A P2SH script
+is in `hex` and a witness script inside it in `embedded.hex`; a P2WSH script is in `hex`. -/
+def revealedSize (script : ByteArray) (info : Json) : Option Fee.InputSize :=
+  match Address.fromScript .mainnet script with
+  | .ok (.p2sh ..) =>
+    Fee.inputSize script (hexField info) ((info.getObjVal? "embedded").toOption.bind hexField)
+  | _ => Fee.inputSize script none (hexField info)
+
+private def predictInput (client : CoreRpc.Client) (prevout : Prevout) (byRate : Bool) :
+    ExceptT Error IO (Option Fee.InputSize) := do
+  if byRate && hidesScript prevout.script then
+    return revealedSize prevout.script (← walletScript client prevout.address)
+  return Fee.inputSize prevout.script
 
 /-- Expand and fetch every input before selection, retaining one supplied
 client, exact values and the original lookup order. -/
 def fetch (client : CoreRpc.Client) (args : Args) (maximum : Option Amount) :
-    IO (Except Error PsbtCommands.Result) := do
-  let inputs ← match ← PsbtCommands.expand client args.inputs with
-    | .error e => return .error e
-    | .ok inputs => pure inputs
+    IO (Except Error PsbtCommands.Result) := ExceptT.run do
+  let inputs ← ExceptT.mk (PsbtCommands.expand client args.inputs)
   let mut values := #[]
+  let mut prevouts : Std.HashMap (String × Nat) Prevout := {}
   for input in inputs do
-    let raw ← match ← client.call "getrawtransaction" #[.str input.txid, .bool true] with
-      | .error e => return .error (.onchain e.message)
-      | .ok raw => pure raw
-    match PsbtCommands.requestedValue raw input.vout with
-    | .error e => return .error e
-    | .ok amount => values := values.push (input, amount)
-  let plan ← match plan values maximum args.feeRate args.fee with
-    | .error e => return .error e
-    | .ok plan => pure plan
-  match ← client.createPsbt plan.selected #[(args.destination, plan.output)] with
-  | .error e => return .error (.onchain e.message)
-  | .ok psbt =>
-    return accept (PsbtCli.network args.network).toOption args.destination args.allowHighFee plan psbt
+    let raw ← ExceptT.mk <| (client.call "getrawtransaction" #[.str input.txid, .bool true]).map
+      (·.mapError (fun e => .onchain e.message))
+    let (amount, prevout) ← readPrevout raw input
+    values := values.push (input, amount)
+    prevouts := prevouts.insert (input.txid, input.vout) prevout
+  let selection ← choose values maximum
+  let byRate := args.feeRate.isSome
+  let mut sizes := []
+  for input in selection.1 do
+    let some prevout := prevouts[(input.txid, input.vout)]? |
+      throw (.onchain CoreRpc.Error.invalidResult.message)
+    let size ← predictInput client prevout byRate
+    if byRate && size.isNone then
+      throw (.onchain s!"unknownInputSize: Cannot predict the size of input {input.txid}:{input.vout}; give the total with --fee")
+    sizes := size.getD Fee.p2wpkhSize :: sizes
+  let net := (PsbtCli.network args.network).toOption
+  let outputSize := (net.bind fun network =>
+    (Address.decodeScript network args.destination).toOption.map ByteArray.size).getD 22
+  let planned ← plan selection (Fee.transactionWeight sizes [outputSize]) args.feeRate args.fee
+  let psbt ← ExceptT.mk <| (client.createPsbt planned.selected #[(args.destination, planned.output)]).map
+    (·.mapError (fun e => .onchain e.message))
+  accept net args.destination args.allowHighFee planned psbt
 
 end Cyberkrill.MoveUtxos
