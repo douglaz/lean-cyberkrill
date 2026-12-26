@@ -1,6 +1,6 @@
 # Release and licensing
 
-The [v1.0.0 release](https://github.com/douglaz/lean-cyberkrill/releases/tag/v1.0.0) ships the
+The [v1.1.0 release](https://github.com/douglaz/lean-cyberkrill/releases/tag/v1.1.0) ships the
 static binary. The [plan](../plan.md) records the scope, the decisions and the v1 requirements
 for proofs about the app's own money code and for the static release.
 
@@ -31,12 +31,12 @@ or provenance file beside them.
 
 ### Third-party notices and Phase 10b obligations
 
-`v1.0.0` keeps the monorepo layout through 1.1 and uses the LGPL-3.0 §4(d)(0)
+The packages stay in one repository through 1.1. `v1.1.0` uses the LGPL-3.0 §4(d)(0)
 source-to-relink route for GNU GMP 6.3.0, which the Lean 4.35.0 runtime links statically.
 Build the release assets with `nix build .#release-bundle`.
 
-- `cyberkrill-v1.0.0-x86_64-linux-static` is the standalone static binary.
-- `cyberkrill-v1.0.0-x86_64-linux-static.tar.gz` includes the same binary, `LICENSE-MIT`,
+- `cyberkrill-v1.1.0-x86_64-linux-static` is the standalone static binary.
+- `cyberkrill-v1.1.0-x86_64-linux-static.tar.gz` includes the same binary, `LICENSE-MIT`,
   `LICENSE-APACHE`, [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md), the accompanying
   third-party licence texts, and [`RELEASE-NOTICES.txt`](RELEASE-NOTICES.txt). The GMP
   licence files `COPYINGv3` and `COPYING.LESSERv3` are included as `licenses/GPL-3.0.txt`
@@ -46,20 +46,20 @@ Build the release assets with `nix build .#release-bundle`.
 - `SHA256SUMS` covers the standalone binary and both archives. Run `sha256sum -c SHA256SUMS`
   from the bundle directory to verify them.
 
-Distribute the assets together with access to the application source at the `v1.0.0`
+Distribute the assets together with access to the application source at the `v1.1.0`
 tag. The tag supplies the source, build instructions and `flake.lock`. The release notice
 shows how to override the static GMP source in `flake.nix` and run
 `nix build .#cyberkrill-static` to relink with a modified library.
 
 ## Quick install (`cyberkrill.sh`)
 
-Download the Bash wrapper at the `v1.0.0` tag, make it executable, and run it pinned to
+Download the Bash wrapper at the `v1.1.0` tag, make it executable, and run it pinned to
 the same release on `x86_64-linux`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/douglaz/lean-cyberkrill/v1.0.0/cyberkrill.sh -o cyberkrill.sh &&
+curl -fsSL https://raw.githubusercontent.com/douglaz/lean-cyberkrill/v1.1.0/cyberkrill.sh -o cyberkrill.sh &&
   chmod +x cyberkrill.sh &&
-  CYBERKRILL_RELEASE_TAG=v1.0.0 ./cyberkrill.sh version
+  CYBERKRILL_RELEASE_TAG=v1.1.0 ./cyberkrill.sh version
 ```
 
 The wrapper uses `curl` with trusted CA certificates, GNU coreutils and tar, `awk`, `gzip`, and
@@ -77,7 +77,7 @@ beside the binary.
 - `--` passes everything after it to the binary. The wrapper also stops parsing its own flags at the first subcommand or other argument.
 
 Set `CYBERKRILL_INSTALL_DIR` to choose the install directory, `CYBERKRILL_RELEASE_TAG` to
-pin a release such as `v1.0.0`, or `CYBERKRILL_NO_UPDATE=1` to skip periodic checks.
+pin a release such as `v1.1.0`, or `CYBERKRILL_NO_UPDATE=1` to skip periodic checks.
 `CYBERKRILL_REPO` selects the GitHub release repository. Changing the repository or pinned tag
 requires a matching install. If the update fails, the wrapper can only run a binary already installed
 from the requested repository and, when pinned, the requested tag. The installer reserves
