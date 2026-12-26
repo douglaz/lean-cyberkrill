@@ -47,11 +47,11 @@ fn fd_path(fd: RawFd) -> PathBuf {
 
 /// Whether a failed rename here surely leaves the old file in place, and `has_access_acl` sees every
 /// access control list. Network and FUSE file systems promise neither.
-fn replaces_safely(directory: &File) -> io::Result<bool> {
+fn replaces_safely(file: &File) -> io::Result<bool> {
     // SAFETY: statfs is plain data, for which zero is a valid value.
     let mut info: libc::statfs = unsafe { std::mem::zeroed() };
     // SAFETY: the descriptor is live and info is writable for the call.
-    if unsafe { libc::fstatfs(directory.as_raw_fd(), &mut info) } != 0 {
+    if unsafe { libc::fstatfs(file.as_raw_fd(), &mut info) } != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(matches!(
@@ -73,8 +73,17 @@ fn writable(fd: RawFd) -> bool {
     flags >= 0 && flags & libc::O_ACCMODE != libc::O_RDONLY
 }
 
-fn other_open_file(file: &File, old: &Metadata, fds: ReadDir) -> io::Result<Option<RawFd>> {
-    let mut other = None;
+fn other_open_file(
+    path: &Path,
+    file: &File,
+    old: &Metadata,
+    fds: ReadDir,
+) -> io::Result<Option<RawFd>> {
+    let named = match path.as_os_str().as_bytes() {
+        b"/dev/stderr" | b"/dev/fd/2" | b"/proc/self/fd/2" => libc::STDERR_FILENO,
+        _ => libc::STDOUT_FILENO,
+    };
+    let (mut stream, mut other) = (None, None);
     for entry in fds {
         let entry = entry?;
         let Some(fd) = entry
@@ -89,18 +98,22 @@ fn other_open_file(file: &File, old: &Metadata, fds: ReadDir) -> io::Result<Opti
         }
         match entry.path().metadata() {
             Ok(metadata) if same_file(old, &metadata) => {
-                // Preserve the shared offset when the shell redirected a standard stream.
+                // Preserve the shared offset when the shell redirected a standard stream. The two
+                // may have different offsets, so take the one that the path names.
                 if matches!(fd, libc::STDOUT_FILENO | libc::STDERR_FILENO) && writable(fd) {
-                    return Ok(Some(fd));
+                    if stream.is_none() || fd == named {
+                        stream = Some(fd);
+                    }
+                } else {
+                    other = Some(fd);
                 }
-                other = Some(fd);
             }
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
     }
-    Ok(other)
+    Ok(stream.or(other))
 }
 
 fn direct_open_file(file: File, fd: RawFd, content: &[u8]) -> io::Result<()> {
@@ -334,7 +347,7 @@ fn proc_fds() -> io::Result<Option<ReadDir>> {
     }
 }
 
-fn existing(file: File, content: &[u8]) -> io::Result<()> {
+fn existing(path: &Path, file: File, content: &[u8]) -> io::Result<()> {
     let old = file.metadata()?;
     if !old.is_file() {
         return direct(file, content, false);
@@ -342,8 +355,11 @@ fn existing(file: File, content: &[u8]) -> io::Result<()> {
     let Some(fds) = proc_fds()? else {
         return direct(file, content, true);
     };
-    if let Some(fd) = other_open_file(&file, &old, fds)? {
+    if let Some(fd) = other_open_file(path, &file, &old, fds)? {
         return direct_open_file(file, fd, content);
+    }
+    if !replaces_safely(&file)? {
+        return direct(file, content, true);
     }
     // Find write and sync failures before truncating a file that must stay in place.
     let replaceable = old.nlink() <= 1 && !has_access_acl(&file)?;
@@ -365,7 +381,13 @@ pub fn write(path: &[u8], content: &[u8]) -> io::Result<()> {
     let path = Path::new(OsStr::from_bytes(path));
     match path.metadata() {
         // Only with O_CREAT does Linux refuse another user's file or pipe in a shared folder like /tmp.
-        Ok(_) => return existing(output().create(true).truncate(false).open(path)?, content),
+        Ok(_) => {
+            return existing(
+                path,
+                output().create(true).truncate(false).open(path)?,
+                content,
+            )
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
@@ -374,7 +396,7 @@ pub fn write(path: &[u8], content: &[u8]) -> io::Result<()> {
             let file = output().create(true).truncate(false).open(path)?;
             // Protect data if the target appeared after the first open.
             if file.metadata()?.len() != 0 {
-                return existing(file, content);
+                return existing(path, file, content);
             }
             return direct(file, content, false);
         }
