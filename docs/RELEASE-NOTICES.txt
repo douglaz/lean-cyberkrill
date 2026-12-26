@@ -1,4 +1,4 @@
-cyberkrill v1.0.0 static release
+cyberkrill v1.1.0 static release
 
 This binary statically links GNU GMP 6.3.0, used by the Lean 4.35.0 runtime,
 under the GNU Lesser General Public License, version 3 or later. See
@@ -9,10 +9,10 @@ to build the linked library.
 Relinking under LGPL-3.0 section 4(d)(0)
 
 The application source and pinned build instructions are available at
-https://github.com/douglaz/lean-cyberkrill/tree/v1.0.0
+https://github.com/douglaz/lean-cyberkrill/tree/v1.1.0
 
 1. Clone https://github.com/douglaz/lean-cyberkrill.git and check out
-   v1.0.0 with its flake.lock.
+   v1.1.0 with its flake.lock.
 2. Extract and modify the GMP source from gmp-6.3.0.tar.xz. Place the
    modified source in a directory named gmp-6.3.0 inside the checkout.
    Replace the src assignment in the gmpStatic override in flake.nix

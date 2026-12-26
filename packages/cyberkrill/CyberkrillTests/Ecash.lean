@@ -176,7 +176,9 @@ private def ecashInPaths : IO Unit := do
   -- Other text can stand where the end was. Here it fills the second of two notes with a key that is zero.
   let twoNotes := base64 [fourBytes, notes [⟨1, [noteV1, noteV1]⟩]]
   let filled := (twoNotes.take 184).toString.pushn 'A' 46
-  check "a filled note is no ecash" (Ecash.decode filled).toOption.isNone
+  check "a filled note is no ecash" (match Ecash.decode (filled ++ "==") with
+    | .error .spendKey => true
+    | _ => false)
   n.refused "cut ecash and more text" "" ["generate-mnemonic", "-o", filled ++ ".json"]
   -- One part cannot be ecash: nothing names the federation.
   let onePart := Bitcoin.Base64.encode ⟨((writeParts [notes [⟨1, [noteV1]⟩]]).dropLast).toArray⟩

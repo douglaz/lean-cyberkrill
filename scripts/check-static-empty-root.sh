@@ -92,7 +92,7 @@ sys.exit(0 if eval(sys.argv[2]) else 1)' "$work/out/$1.stdout" "$2"
 
     run version -- version
     show version
-    [[ $status == 0 ]] && json version 'j == {"version": "1.0.0"}' || fail version
+    [[ $status == 0 ]] && json version 'j == {"version": "1.1.0"}' || fail version
 
     run convert-amount -- convert-amount 0.001
     show convert-amount
