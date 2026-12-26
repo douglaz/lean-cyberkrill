@@ -79,8 +79,9 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 
 A command replaces an ordinary output file only after its result is ready and fully written.
 Missing output folders and output paths that name directories are still caught before a request
-by the commands that check their paths early. The check looks at the folder in the path itself: a
-link into a missing folder fails only when the result is written.
+by the commands that check their paths early. When a symbolic link is the final component and its
+target is inside a missing folder, the command fails when writing the result. With `-o link/report`,
+if `link` points to a missing folder, the command refuses the path before the request.
 [Output files](cli-usage.md#output-files) covers the direct-write cases and private files.
 
 ### PSBTs
