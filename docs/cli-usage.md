@@ -52,16 +52,16 @@ file or folder. When one of them refuses the name, nothing is written.
 
 - **The name itself.** Every command refuses `-o`, `--psbt-output` and `--cache-dir` when the path holds
   ecash that `fm-decode-ecash` accepts, whatever text touches it. Ecash that has lost its end is refused
-  too, if a spend key has begun before the cut; as Base64, only with two to four parts, all of them
-  known, and amounts that are powers of two, which is what Fedimint writes by default.
+  too, if a spend key has begun before the cut. For cut Base64 ecash this is sure only in the layout
+  that Fedimint writes by default.
 - **The input.** `fm-decode-ecash` refuses a path that repeats any 16 characters in a row of its input.
   White space, letter case and the choice of Base64 alphabet do not matter. No other command creates a
   file whose name repeats, in the same sense, text that the command was given and could not read. So
   damaged ecash given to the wrong command does not end up in a name.
   A name may repeat a valid invite, invoice, LNURL, offer, payment link, Lightning address or amount.
-  It may never repeat the `--comment` of `ln-generate-invoice`, a signing key or an RPC user name or
-  password. When a name repeats text for Bitcoin Core, such as an address, the file is created only once
-  Bitcoin Core has accepted that text.
+  It may never repeat the `--comment` of `ln-generate-invoice`, a signing key, or an RPC user name or
+  password given as a flag. When a name repeats text for Bitcoin Core, such as an address, the file is
+  created only once Bitcoin Core has accepted that text.
 
 A piece of ecash without its beginning, or Base64 ecash in changed letter case, looks like any other
 letters and digits. It is noticed only when the command was also given that text and compares it.
