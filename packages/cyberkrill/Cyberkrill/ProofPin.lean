@@ -466,6 +466,24 @@ example : type_of% @accept_rounds_up = (∀ {answer : Answer} {request : Request
       quote.rate.msat * 10 ^ (-decimal.power).toNat <
         decimal.coefficient * 10 ^ decimal.power.toNat + 10 ^ (-decimal.power).toNat) := rfl
 
+example {answer : Answer} {request : Request} {now : Int} {expected : String} {quote : Quote}
+    (ok : accept answer request now expected = .ok quote) :
+    ∃ decimal, rateDecimal quote.serverRate = some decimal ∧
+      ∀ rate : Nat, (decimal.numerator ≤ rate * decimal.denominator ∧
+        rate * decimal.denominator < decimal.numerator + decimal.denominator) ↔ rate = quote.rate.msat := by
+  obtain ⟨decimal, parsed, used⟩ := accept_rounds_up ok
+  refine ⟨decimal, parsed, fun rate => ⟨?_, fun same => same.symm ▸ used⟩⟩
+  intro bounds
+  have ordered (a b : Nat) (lower : decimal.numerator ≤ b * decimal.denominator)
+      (upper : a * decimal.denominator < decimal.numerator + decimal.denominator) : a ≤ b := by
+    apply Nat.le_of_not_gt
+    intro greater
+    have order := Nat.mul_le_mul_right decimal.denominator (Nat.succ_le_of_lt greater)
+    rw [Nat.succ_mul] at order
+    omega
+  exact Nat.le_antisymm (ordered rate quote.rate.msat used.1 bounds.2)
+    (ordered quote.rate.msat rate bounds.1 used.2)
+
 example : type_of% @accept_matches_request = (∀ {answer : Answer} {request : Request} {now : Int}
     {expected : String} {quote : Quote}, accept answer request now expected = .ok quote →
     (PriceFeed.preparedFields answer.body "stale" = [] ∨

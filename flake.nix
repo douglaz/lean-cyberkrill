@@ -204,7 +204,7 @@
       localSuite =
         assert recordingPkgs.bitcoind.version == "31.1";
         pkgs.runCommand "cyberkrill-local-suite" {
-          nativeBuildInputs = [ recordingPkgs.bitcoind pkgs.coreutils pkgs.curl augurServer ];
+          nativeBuildInputs = [ recordingPkgs.bitcoind pkgs.coreutils pkgs.curl pkgs.util-linux augurServer ];
           CYBERKRILL_BIN = "${cyberkrill}/bin/cyberkrill";
         } ''
           export HOME=$TMPDIR

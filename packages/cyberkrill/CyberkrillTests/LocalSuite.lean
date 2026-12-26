@@ -290,8 +290,10 @@ def psbtCommand (node : Node) (command : String) (more : Array String) : Array S
 private def withAugur (args : Array String) (test : String → IO Unit) : IO Unit :=
   IO.FS.withTempDir fun dir => do
     -- Port zero lets the OS bind an available port without a probe-and-bind race.
+    -- The parent-death signal also reaches the watchdog when the suite cannot run its cleanup.
     let child ← IO.Process.spawn {
-      cmd := "timeout", args := #["--kill-after=2s", "59s", "bitcoin-augur-server",
+      cmd := "setpriv", args := #["--pdeathsig", "TERM", "timeout", "--kill-after=5s", "600s",
+        "bitcoin-augur-server",
         "--host", "127.0.0.1", "--port", "0", "--interval-secs", "1", "--min-fee-rate", "2",
         "--data-dir", dir.toString, "--log-filter", "bitcoin_augur_server::server=info"] ++ args
       cwd := some dir, stdin := .null, stdout := .null, stderr := .piped
@@ -314,23 +316,25 @@ private def augurFlags (url : String) : Array String :=
   #["--augur-url", url ++ "/", "--augur-blocks=6", "--augur-confidence", "0.80"]
 
 private def augurEstimate (url : String) : Array String :=
-  #["onchain-estimate-fee", "--network", "regtest", "--timeout", "2s"] ++ augurFlags url
+  #["onchain-estimate-fee", "--network", "regtest"] ++ augurFlags url
 
 private def waitAugur (url : String) : IO Json := do
-  let deadline := (← IO.monoMsNow) + 50000
+  let deadline := (← IO.monoMsNow) + 360000
   repeat
-    let answer ← run "curl" #["--noproxy", "*", "--max-time", "2", "--fail", "--silent",
-      url ++ "/fees/target/6"] 3
+    let answer ← run "curl" #["--noproxy", "*", "--max-time", "30", "--fail", "--silent",
+      url ++ "/fees/target/6"] 35
     if answer.exitCode == 0 then
       let body ← json "Augur target" answer.stdout
       if let .ok rate := do
+        if (body.getObjVal? "stale").toOption.any (· != Json.bool false) then
+          throw "Augur estimates are stale"
         let estimates ← body.getObjVal? "estimates"
         let target ← estimates.getObjVal? "6"
         let probabilities ← target.getObjVal? "probabilities"
         let confidence ← probabilities.getObjVal? "0.80"
         confidence.getObjVal? "fee_rate"
       then return rate
-    if (← IO.monoMsNow) ≥ deadline then fail "Augur quote" "No rate for target 6 at 0.80 within 50 seconds"
+    if (← IO.monoMsNow) ≥ deadline then fail "Augur quote" "No fresh rate for target 6 at 0.80 within 360 seconds"
     IO.sleep 250
 
 def augurFees (ctx : Context) : IO Unit := withNode .cookie fun node => do
@@ -344,8 +348,8 @@ def augurFees (ctx : Context) : IO Unit := withNode .cookie fun node => do
     withAugur rpc fun url => do
       ctx.expect "Core starts in initial block download"
         (← bool (← node.callJson none "getblockchaininfo") "initialblockdownload")
-      let health ← run "curl" #["--noproxy", "*", "--max-time", "2", "--silent", "--output",
-        "/dev/null", "--write-out", "%{http_code}", url ++ "/health"] 3
+      let health ← run "curl" #["--noproxy", "*", "--max-time", "30", "--silent", "--output",
+        "/dev/null", "--write-out", "%{http_code}", url ++ "/health"] 35
       ctx.expect "Augur health returns HTTP 503 during initial block download"
         (health.exitCode == 0 && health.stdout == "503") health.describe
       let result ← ctx.cyberkrill (augurEstimate url ++ #["-o", output.toString])
@@ -401,6 +405,8 @@ def augurFees (ctx : Context) : IO Unit := withNode .cookie fun node => do
         ctx.refuses "malformed input precedes Augur lookup"
           (psbtCommand node "onchain-move-utxos" #["--inputs", "broken", "--destination", destination] ++
             augurFlags fake ++ outputFlags) "invalidInput"
+        ctx.refuses "a zero maximum precedes Augur lookup"
+          (move ++ #["--max-amount", "0sat"] ++ augurFlags fake ++ outputFlags) "emptySelection"
       ctx.refuses "Core authentication fails before a quote"
         (#["onchain-move-utxos", "--rpc-url", node.url "spend", "--network", "regtest",
           "--inputs", coins[1]!.outpoint, "--destination", destination] ++ augurFlags url ++

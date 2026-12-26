@@ -42,10 +42,20 @@ def augurQuotes : IO Unit := do
       q.blocks == 6 && q.confidence == .p80 && q.network == "main"))
   for age in [300000, -120000] do
     verify "inclusive timestamp limit" ((quote good (snapshot + age)).isOk)
+  verify "leap day" (Augur.timestampMs "2024-02-29T00:00:00Z" == some 1709164800000)
   for chain in ["test", "testnet4", "signet", "regtest"] do
     verify s!"network {chain}" ((quote (answer selected (network := s!"\"network\":\"{chain}\""))
       (chain := chain)).isOk)
   refusal "invalid JSON" "augurJson:" "{"
+  refusal "leading zero" "augurJson:" (answer (target "6" (rate "0.80" "01")))
+  refusal "null target object" "augurQuote: Probabilities is missing" (answer "\"6\":null")
+  refusal "numeric marker in a string" "augurRate: Fee rate must be a JSON number"
+    (answer (target "6" (rate "0.80" "\"n0\"")))
+  refusal "indexed key marker" "augurQuote: Requested target is missing"
+    (answer (target "s4:6" (rate "0.80" "1")))
+  let longRate := "1" ++ String.ofList (List.replicate 4096 '0') ++ "e-4097"
+  verify "long decimal in range" ((quote (answer (target "6" (rate "0.80" longRate)))).toOption.any
+    (fun q => q.rate.msat == 100 && q.serverRate == longRate))
   for stale in ["true", "null", "\"false\""] do
     refusal s!"stale {stale}" "augurStale:" (answer selected (extra := "\"stale\":" ++ stale))
   refusal "repeated stale marker" "augurStale:"
@@ -90,6 +100,17 @@ def augurArguments : IO Unit := do
     verify s!"invalid URL {url}" (!(Augur.baseUrl url).isOk)
   let flags := ["--augur-url=http://127.0.0.1", "--augur-blocks", "6"]
   let estimate := "onchain-estimate-fee" :: flags
+  verify "mixed case and trailing-dot localhost become a literal"
+    ((Augur.baseUrl "HTTP://LOCALHOST.:80/a").toOption == some "http://127.0.0.1:80/a")
+  verify "percent escapes and dot segments stay in the path"
+    ((Augur.baseUrl "https://augur.invalid/a/../b%20c").toOption == some "https://augur.invalid/a/../b%20c")
+  for url in ["http://localhost.invalid", "https://%6cocalhost", "http://0177.0.0.1",
+      "http://[::ffff:127.0.0.1]", "http://localhost:", "http://localhost:0"] do
+    verify s!"refused authority {url}" (!(Augur.baseUrl url).isOk)
+  let denied ← Augur.fetch { request with base := "file:///fees" } "main" {}
+  verify "a directly constructed request still validates the URL" (match denied with
+    | .error e => e.message.startsWith "augurUrl:"
+    | .ok _ => false)
   let .ok (.estimateFee request chain (some out) timeouts) :=
       parseCommand (estimate ++ ["--network=testnet4", "--timeout=1s", "-o", "quote.json"]) |
     throw (IO.userError "Augur estimate argument parsing")
@@ -101,12 +122,25 @@ def augurArguments : IO Unit := do
     verify "Augur help" (match parseCommand (argv ++ flags ++ ["--help"]) with
       | .ok (.help text) => (text.splitOn "--augur-confidence").length > 1
       | _ => false)
+  for (name, value) in [("--augur-url", "-h"), ("--augur-blocks", "-6"), ("--augur-confidence", "-0.80")] do
+    for option in [[name, value], [name ++ "=" ++ value]] do
+      verify "invalid Augur operand before help"
+        (!(parseCommand (["onchain-estimate-fee"] ++ option ++ ["--help"])).isOk)
+  for argv in [move, funded, ["onchain-estimate-fee"], ["onchain-create-psbt"], ["version"]] do
+    verify "Augur options after help are ignored" (match parseCommand (argv ++ ["--help"] ++ flags) with
+      | .ok (.help _) => true
+      | _ => false)
   for argv in [move ++ flags ++ ["--fee-rate=1sat"], move ++ flags ++ ["--fee=1sat"],
       funded ++ flags ++ ["--fee-rate=1sat"], funded ++ flags ++ ["--conf-target=6"],
       funded ++ flags ++ ["--estimate-mode=economical"],
       ["onchain-create-psbt", "--inputs", "unused:0", "--outputs", "unused:1sat"] ++ flags,
       ["onchain-estimate-fee", "--augur-url=https://augur.invalid"],
       ["onchain-estimate-fee", "--augur-blocks=6"],
+      ["onchain-estimate-fee", "--"] ++ flags,
+      ["onchain-create-psbt"] ++ flags ++ ["--help"],
+      ["version"] ++ flags ++ ["--help"],
+      estimate ++ ["--augur-url", "http://localhost", "--help"],
+      estimate ++ ["--augur-blocks=7"],
       estimate ++ ["--augur-confidence=0.8"], estimate ++ ["--augur-confidence=nan"],
       ["onchain-estimate-fee", "--augur-url=https://augur.invalid", "--augur-blocks=2"],
       ["onchain-estimate-fee", "--augur-url=https://augur.invalid", "--augur-blocks=145"]] do

@@ -74,6 +74,8 @@ structure Plan where
   fee : Amount
   output : Amount
 
+def emptySelection : Error := .onchain "emptySelection: No UTXOs selected"
+
 /-- From what each input is worth: refuse an outpoint offered twice or a fractional-satoshi
 input, select, settle the fee, and send the rest to the one output. -/
 def plan (values : Array (CoreRpc.Input × Amount)) (maximum feeRate fee : Option Amount) :
@@ -81,7 +83,7 @@ def plan (values : Array (CoreRpc.Input × Amount)) (maximum feeRate fee : Optio
   unless PsbtCommands.distinct (values.map (·.1)) do throw PsbtCommands.duplicateInput
   unless values.toList.all (fun entry => entry.2.msat % 1000 == 0) do throw .wholeSatRequired
   let (selected, total) := select (order values maximum) maximum
-  if selected.isEmpty then throw (.onchain "emptySelection: No UTXOs selected")
+  if selected.isEmpty then throw emptySelection
   let fee ← resolveFee selected.size feeRate fee
   return { selected, total, fee, output := ← computeOutput total fee }
 

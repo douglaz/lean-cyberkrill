@@ -72,7 +72,9 @@ private def decimalSyntax (text : String) (jsonNumber := false) : Bool := Id.run
 
 /-- Preserve numeric tokens without asking Lean's JSON parser to expand them.
 Original JSON strings (including keys) get an `s` prefix; numeric tokens become
-`n` plus their index. The disjoint encodings cannot be supplied by input values.
+`n` plus their index. With `preserveKeys`, strings also get a unique index and
+the caller supplies the body size bound.
+The disjoint encodings cannot be supplied by input values.
 Check the complete grammar, Unicode and reference container limit first. -/
 def prepareJson (body : String) (preserveKeys := false) : Option (Json × Array String) := do
   let (encoded, numbers) ← Id.run do
@@ -115,7 +117,7 @@ def prepareJson (body : String) (preserveKeys := false) : Option (Json × Array 
         let chars := rest.takeWhile (fun ch => "0123456789eE+.-".contains ch)
         rest := rest.drop chars.length
         let token := String.ofList (c :: chars)
-        unless token.length ≤ 2048 && decimalSyntax token true do return none
+        unless (preserveKeys || token.length ≤ 2048) && decimalSyntax token true do return none
         -- A numeric value cannot be an object key. Encoding it as a string
         -- must not repair invalid original JSON, including nested keys.
         if (rest.dropWhile (fun ch => " \t\r\n".contains ch)).head? == some ':' then return none

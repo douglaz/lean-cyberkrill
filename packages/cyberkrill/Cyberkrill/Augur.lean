@@ -53,7 +53,8 @@ def baseUrl (text : String) : Except Error String := do
     let host := (String.ofList chars).toLower
     unless !host.isEmpty && chars.all (fun c => c.isAlphanum || "-._".contains c) do throw invalid
     let localName := host == "localhost" || host == "localhost."
-    let localIP := (Std.Net.IPv4Addr.ofString host).any (fun ip => ip.octets[0] == 127)
+    let localIP := (Std.Net.IPv4Addr.ofString host).any (fun ip =>
+      ip.octets[0] == 127 && toString ip == host)
     -- Keep cleartext localhost on loopback regardless of resolver configuration.
     pure (if scheme == "http" && localName then "127.0.0.1" else host,
       authority.drop chars.length, localName || localIP)
@@ -84,8 +85,11 @@ structure Answer where
   body : Json
   numbers : Array String
 
+def maxAnswerBytes : Nat := 16384
+
 def parseAnswer (body : ByteArray) : Except Error Answer := do
   let error := Error.onchain "augurJson: Invalid Augur JSON"
+  unless body.size ≤ maxAnswerBytes do throw error
   let some text := String.fromUTF8? body | throw error
   let some (value@(.obj _), numbers) := PriceFeed.prepareJson text (preserveKeys := true) | throw error
   return ⟨value, numbers⟩
@@ -142,7 +146,7 @@ def roundUp (n d : Nat) : Nat := n / d + if n % d == 0 then 0 else 1
 def invalidRate : Error := .onchain "augurRate: Fee rate must be positive"
 def rateOverflow : Error := .onchain "augurRate: Fee rate exceeds the millisatoshi range"
 
-def coefficientLimit : Nat := 10 ^ 2048
+def coefficientLimit : Nat := 10 ^ maxAnswerBytes
 
 def boundedRate (msat : Nat) : Except Error Nat :=
   if msat ≤ 18446744073709551615 then .ok msat else .error rateOverflow
@@ -153,9 +157,9 @@ def roundedMsat (value : Decimal) : Except Error Nat :=
   | .ofNat power =>
     if power ≤ 19 then boundedRate (value.coefficient * 10 ^ power) else .error rateOverflow
   | .negSucc power =>
-    -- Tokens have at most 2048 characters. This branch handles a rate
+    -- The answer bounds the number of coefficient digits. This branch handles a rate
     -- below 1 msat without expanding an arbitrarily large power of ten.
-    if power < 2048 then boundedRate (roundUp value.coefficient (10 ^ (power + 1)))
+    if power < maxAnswerBytes then boundedRate (roundUp value.coefficient (10 ^ (power + 1)))
     else if value.coefficient < coefficientLimit then .ok 1 else .error rateOverflow
 
 /-- Read the UTC spelling used by Augur. The calendar validates month lengths
@@ -245,9 +249,12 @@ def responseStatus (status : UInt32) : Except Error Unit :=
   | _ => .error (.onchain s!"augurHttp: Unexpected HTTP {status}")
 
 def fetch (request : Request) (expected : String) (timeouts : TimeoutConfig) : IO (Except Error Quote) := do
-  let response ← HttpRust.requestDetailed {
-    url := request.base ++ "/fees/target/" ++ toString request.blocks
-    maxResponseBytes := 16384
+  let base ← match baseUrl request.base with
+    | .ok base => pure base
+    | .error error => return .error error
+  let response ← HttpRust.requestWithStatus {
+    url := base ++ "/fees/target/" ++ toString request.blocks
+    maxResponseBytes := maxAnswerBytes.toUSize
     connectTimeoutMs := timeouts.connect 5000
     totalTimeoutMs := timeouts.total 30000 }
   let now ← Timestamp.now

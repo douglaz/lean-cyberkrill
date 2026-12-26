@@ -75,8 +75,11 @@ private def psbtFlags (funded : Bool) : Array Cli.Flag :=
     ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++
     (if funded then #[⟨none, "conf-target", "Confirmation target (unsigned 32-bit)", String⟩,
       ⟨none, "estimate-mode", "Core fee estimation mode", String⟩] ++ augurFlags else #[]) ++
-    TimeoutFlags.flags "5s for Bitcoin Core, none for a price feed"
-      "30s for each Bitcoin Core call, 8s for each price feed"
+    TimeoutFlags.flags
+      (if funded then "5s for Bitcoin Core or Augur, none for a price feed"
+       else "5s for Bitcoin Core, none for a price feed")
+      (if funded then "30s for each Bitcoin Core call or Augur quote, 8s for each price feed"
+       else "30s for each Bitcoin Core call, 8s for each price feed")
 
 private def parser : Cli.Cmd :=
   Cli.Cmd.mk "cyberkrill" none "Bitcoin, Lightning and Fedimint tools"
@@ -95,8 +98,8 @@ private def parser : Cli.Cmd :=
           allowHighFee,
           ⟨some "o", "output", "Write JSON to a file", String⟩,
           ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++ augurFlags ++
-          TimeoutFlags.flags "5s for Bitcoin Core, none for a price feed"
-            "30s for each Bitcoin Core call, 8s for each price feed")
+          TimeoutFlags.flags "5s for Bitcoin Core or Augur, none for a price feed"
+            "30s for each Bitcoin Core call or Augur quote, 8s for each price feed")
         (run := fun _ => pure 0),
       Cli.Cmd.mk "onchain-estimate-fee" none "Request an Augur fee quote for a confirmation target"
         (flags := augurFlags ++ #[
@@ -288,9 +291,6 @@ private def throughHelp (valueFlags : List String) : List String → List String
     else flag :: throughHelp valueFlags rest
   | [] => []
 
--- These two flags are strings in the dependency parser, but their reference
--- types are an enum and u32. Check their parse-time values in argv order,
--- before a later help return. Mnemonic count semantics stay in execution.
 private def validateOnchainValue (name value : String) : Except Error Unit := do
   match name with
   | "--fee-rate" | "--fee" => discard (parseFee value)
@@ -301,6 +301,8 @@ private def validateOnchainValue (name value : String) : Except Error Unit := do
   | _ => unless (PsbtCommands.unsigned32 value).isSome do
       throw (.onchain "invalidConfTarget: Expected an unsigned 32-bit decimal")
 
+-- Check typed option values in argument order before a later help return.
+-- Mnemonic count semantics stay in execution.
 private def validateTypedArgs (command : String) (args : List String) : Except Error Unit := do
   let valueFlags := commandValueFlags command
   if command == "onchain-create-psbt" || augurCommands.contains command then
@@ -683,11 +685,9 @@ private def outputsWith (services : Services) (text : String) (timeouts : Timeou
     | .error e => return .error e
     | .ok parsed => pure parsed
   if let some net := checkNetwork then
-    for (address, amount) in parsed do
+    for (address, _) in parsed do
       unless (Bitcoin.Address.decodeScript net address).isOk do
         return .error (.onchain "invalidOutputs: Expected an address on the selected network")
-      if let .inl bitcoin := amount then
-        if (exactWholeSat bitcoin).isOk == false then return .error .wholeSatRequired
   let amounts ← match ← convertAmounts services (parsed.map (·.2)) .wholeSat timeouts with
     | .error e => return .error e
     | .ok amounts => pure amounts
@@ -853,6 +853,8 @@ def execute (version : String) (services : Services)
     let maximum ← match maximumResult with
       | .error e => return .error e
       | .ok maximum => pure maximum
+    if args.augur.isSome && maximum.any (fun cap => cap.msat == 0) then
+      return .error MoveUtxos.emptySelection
     let (client, quote, writer) ← match ← prepareFeeClient services args.rpc args.timeouts
         args.augur args.allowHighFee openOutput earlyWriter with
       | .ok prepared => pure prepared

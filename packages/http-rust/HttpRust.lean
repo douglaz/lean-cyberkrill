@@ -80,9 +80,7 @@ inductive Error where
   | transport (code : UInt32) (message : String)
   deriving Repr
 
-/-- A final acquired response may have a failed body/trailer read. Receive,
-partial-file and malformed-trailer errors enter this channel; byte limits and
-deadlines remain transport errors. -/
+/-- A final acquired response may have a failed body or trailer read. -/
 structure AcquiredResponse extends Response where
   bodyError : Option Error := none
   /-- Detailed values preserve arbitrary accepted bytes and first-field identity.
@@ -282,7 +280,7 @@ without embedded credentials are accepted. NUL in C-string inputs, invalid heade
 names, CR/LF in values, GET bodies, and basic credentials beside an `Authorization`
 header return a structured error before connecting.
 HTTPS selects SSL_CERT_FILE per request, then the test hook, then system probes. -/
-private def requestImpl (req : Request) (detailed : Bool) :
+private def requestImpl (req : Request) (detailed : Bool) (keepStatusOnBodyLimit := false) :
     IO (Except Error AcquiredResponse) := do
   if hasNul req.url || !(req.url.startsWith "http://" || req.url.startsWith "https://") then
     return invalid
@@ -303,9 +301,11 @@ private def requestImpl (req : Request) (detailed : Bool) :
     req.basicAuth.isSome user password req.maxResponseBytes req.connectTimeoutMs
     req.totalTimeoutMs req.caFallback.isSome fallback
   let code := raw.code
-  if code == 1000 then return .error (.tooLarge req.maxResponseBytes)
+  let bodyLimit : Option Error := if code == 1000 then some (.tooLarge req.maxResponseBytes)
+    else if code == 28 then some (.timeout code "Request timed out") else none
+  if let some error := bodyLimit then
+    unless keepStatusOnBodyLimit && raw.status != 0 do return .error error
   if code == 6 || code == 7 then return .error (.connect code "Connection failed")
-  if code == 28 then return .error (.timeout code "Request timed out")
   if code == 35 || code == 77 then return .error (.tls code "TLS or certificate failure")
   -- A status alone does not prove final headers were acquired. Require a completed final
   -- header block; the native side returns none for a failure before it.
@@ -320,7 +320,7 @@ private def requestImpl (req : Request) (detailed : Bool) :
     if !acquired then return .error (.transport 8 (describe 8))
     let invalidTrailer := parsed.invalidTrailer
     bodyError := if invalidTrailer then some (.transport 8 "Invalid response trailer")
-      else if incomplete then some (.transport code (describe code))
+      else if incomplete then bodyLimit.or (some (.transport code (describe code)))
       else if shortContentLength raw.status parsed.headers raw.body.size then
         some (.transport 18 (describe 18))
       else none
@@ -341,6 +341,10 @@ private def requestImpl (req : Request) (detailed : Bool) :
 Interim or incomplete final headers never count as acquired responses. -/
 def requestDetailed (req : Request) : IO (Except Error AcquiredResponse) :=
   requestImpl req true
+
+/-- Keep a complete response head even if the body then exceeds its size or time limit. -/
+def requestWithStatus (req : Request) : IO (Except Error AcquiredResponse) :=
+  requestImpl req true true
 
 /-- Check delivered HTTP/1 response heads and trailers without a request, using
 the detailed operation's byte grammar and aggregate header work bound. -/

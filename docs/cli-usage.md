@@ -167,7 +167,8 @@ cyberkrill onchain-estimate-fee --augur-url "$AUGUR_URL" --augur-blocks 6 --augu
 
 Supply the base URL and a whole confirmation target from 3 to 144 blocks. The confidence is
 `0.05`, `0.20`, `0.50`, `0.80` (default) or `0.95`. The URL can include a base path. Use HTTPS
-or HTTP on loopback. The command makes one request to `/fees/target/N` without following redirects.
+or HTTP on loopback. Leave user information, queries and fragments out of the URL. The
+command makes one request to `/fees/target/N` without following redirects.
 It checks that the server names the chain given by `--network` (mainnet by default) and that the
 snapshot is at most five minutes old and at most two minutes ahead of the local clock.
 
@@ -181,7 +182,8 @@ Use `-o` to save it. An unusable quote leaves the output file alone and reports 
 include it as `augur_quote` in the JSON. A refused quote creates no PSBT and leaves existing
 output files untouched. The 10,000 sat/vB ceiling and `--allow-high-fee` apply.
 
-The server decides the fee rate within the ceiling, so use one you trust or run yourself.
+When you create a PSBT with a quote, the server decides the fee rate within the ceiling.
+Use a server you trust or run one yourself.
 The server learns the requesting IP address, the target and the time. How often transactions
 at these rates confirm within the requested target has yet to be measured.
 
@@ -219,8 +221,9 @@ cyberkrill onchain-list-utxos --addresses bc1q… --bitcoin-dir "$HOME/.bitcoin"
 | Price history (`onchain-dca-report`), each lookup with its redirects | none of its own | 30 s |
 | Augur fee quote | 5 s | 30 s |
 
-A request that runs out of time fails by name: `rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or a
-`timeout` in the transport error of an invoice request or a price feed.
+Transport deadlines report `rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or a `timeout`
+in the transport error of an invoice request, a price feed or an Augur quote.
+An Augur response with a completed HTTP error status reports that status.
 
 ## Signing
 

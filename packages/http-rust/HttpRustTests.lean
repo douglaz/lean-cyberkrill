@@ -271,6 +271,16 @@ private def runCase (name http tls closed ca : String) : IO Unit := do
     let result ← requestDetailed { base with url := http ++ "/head-then-stall", totalTimeoutMs := 300 }
     check "B2 detailed body timeout" (isTimeout result)
     check "B2 timeout bound" ((← IO.monoMsNow) - start <= 1500)
+    let .ok stalled ← requestWithStatus { base with url := http ++ "/head-then-stall", totalTimeoutMs := 300 }
+      | throw <| IO.userError "assertion failed: B2 acquired head before timeout"
+    check "B2 deadline retains status when requested" (stalled.status == 200 && stalled.body.isEmpty &&
+      match stalled.bodyError with | some (.timeout _ _) => true | _ => false)
+    let .ok oversized ← requestWithStatus { base with
+      url := http ++ "/status-503/oversize"
+      maxResponseBytes := 64 }
+      | throw <| IO.userError "assertion failed: B2 acquired head before size limit"
+    check "B2 byte limit retains status when requested" (oversized.status == 503 && oversized.body.isEmpty &&
+      match oversized.bodyError with | some (.tooLarge limit) => limit == 64 | _ => false)
   | _ => throw <| IO.userError s!"unknown case: {name}"
 
 /-- The endpoint launcher cleans up after itself, so a failed case leaves nothing running. -/

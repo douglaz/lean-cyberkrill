@@ -18,7 +18,6 @@ private theorem roundUp_bounds (n d : Nat) (positive : 0 < d) :
   · simp [zero, Nat.add_mul, Nat.mul_comm (n / d) d]
     omega
 
-set_option exponentiation.threshold 2048 in
 private theorem roundedMsat_bounds (value : Decimal) (msat : Nat)
     (ok : roundedMsat value = .ok msat) :
     value.numerator ≤ msat * value.denominator ∧
@@ -35,7 +34,7 @@ private theorem roundedMsat_bounds (value : Decimal) (msat : Nat)
         · simp [roundedMsat, boundedRate, zero, small, range] at ok
       · simp [roundedMsat, zero, small] at ok
     | negSucc k =>
-      by_cases small : k < 2048
+      by_cases small : k < maxAnswerBytes
       · by_cases range : roundUp n (10 ^ (k + 1)) ≤ 18446744073709551615
         · have eq : roundUp n (10 ^ (k + 1)) = msat := by
             simpa [roundedMsat, boundedRate, zero, small, range] using ok
