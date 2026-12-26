@@ -801,12 +801,13 @@ def execute (version : String) (services : Services)
         try services.writeOrdinaryFile path result.psbt catch _ => return .error .outputFailure
       return .ok (lightningOutput result.json.pretty writer false)
   | .listUtxos args => do
-    -- Read once and before the file is created: it is an input like the others.
-    let content ← match args.walletFile with
+    let readWallet : IO (Option String) := match args.walletFile with
       | none => pure none
       | some path => try some <$> services.readFile path catch _ => pure none
+    -- An input like the others, so it is read before a file is created. Without one it is read when needed.
+    let early ← if args.output.isSome then some <$> readWallet else pure none
     let .ok writer ← prepareCoreOutput services args.output args.rpc
-      [some args.network, args.descriptor, args.addresses, args.walletFile, content]
+      [some args.network, args.descriptor, args.addresses, args.walletFile, early.join]
       | return .error .outputFailure
     unless ListUtxos.networkValid args.network do
       return .error (.onchain "invalidNetwork: Expected mainnet, bitcoin, testnet, signet or regtest")
@@ -817,7 +818,7 @@ def execute (version : String) (services : Services)
     let wallet ← match args.walletFile with
       | none => pure none
       | some _ =>
-        let some content := content
+        let some content ← early.elim readWallet pure
           | return .error (.onchain "walletReadFailure: Cannot read wallet export")
         match Frozenkrill.parse content with
         | .error _ => return .error (.onchain "invalidWallet: Invalid frozenkrill export")

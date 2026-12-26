@@ -81,6 +81,10 @@ def listBoundaries : IO Unit := do
     let (status, out, err) ← runCase services (["onchain-list-utxos", "-o", "unused"] ++ args)
     check ("list runtime " ++ message) (status == 1 && out.isEmpty && err.startsWith message)
     check ("list writer before " ++ message) ((← events.get) == expected)
+  events.set []
+  let (status, out, err) ← runCase services ["onchain-list-utxos", "--network", "bad", "--wallet-file", "unused"]
+  check "list network before the wallet file" (status == 1 && out.isEmpty && err.startsWith "invalidNetwork" &&
+    (← events.get).isEmpty)
   let refused := { services with openOrdinaryFile := fun _ => throw (IO.userError "output-secret") }
   let (status, out, err) ← runCase refused ["onchain-list-utxos", "--network", "bad", "-o", "unused"]
   check "list output failure precedence" (status == 1 && out.isEmpty && err.startsWith "outputFailure")
