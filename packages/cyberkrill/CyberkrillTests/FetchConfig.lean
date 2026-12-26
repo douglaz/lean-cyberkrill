@@ -164,9 +164,16 @@ def fetchConfigSecret : IO Unit := withEndpoint false fun endpoint => do
   check s!"the secret stops at another origin and does not come back: {sent}"
     (sent.map (·.2) == (Array.replicate 3 #[true, false, false]).flatten &&
       (← seen.get).map (·.url.startsWith endpoint.url) == (Array.replicate 3 #[true, false, true]).flatten)
-  -- A refusal explains more than a guardian that cannot be reached.
+  -- A guardian that denied one request denied access, whatever it answered to the others.
+  for (path, statuses) in [("/config-403/status-404", "403, 403, 404"), ("/get-401/status-404", "401, 404, 404"),
+      ("/config-404/status-403", "404, 404, 403")] do
+    let (err, _) ← run [guardian path] (some secret)
+    check s!"answers {statuses}: {err}" (err == refusal)
+  let (err, _) ← run [guardian "/status-404"] (some secret)
+  check s!"no denied request: {err}" (err.startsWith "fmAllGuardiansFailed: fmHttpStatus")
+  -- One guardian that denied access explains more than how the others failed.
   let closed := s!"ws://127.0.0.1:{endpoint.closedPort}/"
-  for urls in [[closed, guardian "/status-403"], [guardian "/status-403", closed]] do
+  for urls in [[closed, guardian "/status-403"], [guardian "/config-403/status-404", guardian "/status-404", closed]] do
     let (err, _) ← run urls none
     check s!"a refusal among other failures: {err}"
       (err.startsWith "fmAllGuardiansFailed: fmAccessDenied:")
@@ -207,6 +214,6 @@ def fetchConfigSecret : IO Unit := withEndpoint false fun endpoint => do
         (match FetchConfig.requestUrl address secret (FetchConfig.apiUrl address) with
           | .error (.unsupportedUrlForm _) => true
           | _ => false)
-  IO.println "config API secret and Iroh: 11 fetches, 10 addresses"
+  IO.println "config API secret and Iroh: 15 fetches, 10 addresses"
 
 end CyberkrillTests

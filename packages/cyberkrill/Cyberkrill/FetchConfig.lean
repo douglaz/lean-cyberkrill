@@ -243,8 +243,11 @@ def Limits.withTimeouts (limits : Limits) (timeouts : TimeoutConfig) : Limits wh
   connectTimeoutMs := timeouts.connect limits.connectTimeoutMs
   totalTimeoutMs := timeouts.total limits.totalTimeoutMs
 
-private def decodeBody (secret : Bool) (r : HttpRust.AcquiredResponse) : Except FetchError Json := do
-  if r.status == 401 || r.status == 403 then throw (.unauthorized secret)
+/-- Whether the answer is a 401 or 403. -/
+private def denied (answer : Except FetchError HttpRust.AcquiredResponse) : Bool :=
+  answer.toOption.any fun r => r.status == 401 || r.status == 403
+
+private def decodeBody (r : HttpRust.AcquiredResponse) : Except FetchError Json := do
   unless successful r do throw (.transport "fmHttpStatus")
   if r.bodyError.isSome then throw (.decode "fmBodyRead")
   let some text := String.fromUTF8? r.body | throw (.decode "fmUtf8Decode")
@@ -269,7 +272,8 @@ def rpcConfig (reply : Json) : Except FetchError Json := do
 
 /-- A guardian's configuration, and whether it came as a reply to `client_config`. Every request
 carries the invite's API secret when it has one, and then nothing is asked of a host other than the
-one the address names. -/
+one the address names. A guardian that gives no configuration and answered any request with 401 or 403
+denied access, whatever its other answers were. -/
 private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.AcquiredResponse))
     (limits : Limits) (secret : Option String) (guardian : String) : IO (Except FetchError (Json × Bool)) := do
   let url ← match requestUrl guardian secret.isSome (configUrl guardian) with
@@ -284,7 +288,9 @@ private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Err
   let post := fun (url body : String) => response request secret.isSome { req with
     url, method := .post, body := some body.toUTF8
     headers := req.headers.push ("Content-Type", "application/json") } 10
-  let decodeBody := decodeBody secret.isSome
+  let settle := fun (answers : List (Except FetchError HttpRust.AcquiredResponse))
+      (outcome : Except FetchError (Json × Bool)) =>
+    if answers.any denied then outcome.mapError fun _ => .unauthorized secret.isSome else outcome
   let get ← response request secret.isSome req 10
   let result ← match get with
     | .ok r => if successful r then pure get else post url "{}"
@@ -296,12 +302,12 @@ private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Err
     | .ok _, .ok value => isRpcReply value
     | .ok r, .error _ => !successful r
     | .error _, _ => get.toOption.any (!successful ·)
-  unless asked do return config.map (·, false)
+  unless asked do return settle [get, result] (config.map (·, false))
   let api ← match requestUrl guardian secret.isSome (apiUrl guardian) with
-    | .error e => return .error (urlError e)
+    | .error e => return settle [get, result] (.error (urlError e))
     | .ok api => pure api
   let reply ← post api clientConfigRequest
-  return (reply >>= decodeBody >>= rpcConfig).map (·, true)
+  return settle [get, result, reply] ((reply >>= decodeBody >>= rpcConfig).map (·, true))
 
 def field (j : Json) (key : String) : Option Json := (j.getObjVal? key).toOption
 def string (j : Json) (key : String) : Option String := (field j key).bind (·.getStr?.toOption)
@@ -423,7 +429,7 @@ def fetch (input : String) (request := HttpRust.requestDetailed)
   for guardian in guardians do
     match ← fromGuardian request limits invite.apiSecret guardian.url with
     | .error e =>
-      -- A 401 or 403 explains more than a guardian that cannot be reached.
+      -- One guardian that denied access explains more than how the others failed.
       unless refused do last := e.message
       refused := refused || (e matches .unauthorized _)
     | .ok (config, rpc) =>

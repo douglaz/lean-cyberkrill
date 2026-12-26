@@ -4,7 +4,8 @@
 """Loopback endpoint for the native binding's transport tests. It echoes requests and stands for no service.
 
 Path segments ask for transport behaviour, in any combination: `delay-<ms>` waits before replying,
-`status-<code>` replies with that status, and `redirect-<n>` answers 302 to the same path with
+`status-<code>` replies with that status, `get-<code>` does so to a GET and `config-<code>` when the
+path ends in `/config`, both before `status`, and `redirect-<n>` answers 302 to the same path with
 `n` one lower until it is zero. `away` redirects to this server under another host name, which is
 another origin, and from there `back` to the first one."""
 import argparse
@@ -47,7 +48,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         options = {}
         for segment in segments:
             name, _, value = segment.partition("-")
-            if name in ("delay", "status", "redirect") and value.isdigit():
+            if name in ("delay", "status", "redirect", "get", "config") and value.isdigit():
                 options[name] = int(value)
         if "delay" in options:
             time.sleep(options["delay"] / 1000)
@@ -128,6 +129,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pass
             return
         status = options.get("status", 200)
+        if segments[-1] == "config":
+            status = options.get("config", status)
+        if self.command == "GET":
+            status = options.get("get", status)
         if self.path == "/auth":
             expected = "Basic " + base64.b64encode(b"synthetic-user:synthetic-password").decode()
             status = 200 if self.headers.get("Authorization") == expected else 401
