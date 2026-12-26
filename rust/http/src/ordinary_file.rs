@@ -45,6 +45,34 @@ fn fd_path(fd: RawFd) -> PathBuf {
     Path::new(PROC_FDS).join(fd.to_string())
 }
 
+/// Whether a failed rename here surely leaves the old file in place, and `has_access_acl` sees every
+/// access control list. Network and FUSE file systems promise neither.
+fn replaces_safely(directory: &File) -> io::Result<bool> {
+    // SAFETY: statfs is plain data, for which zero is a valid value.
+    let mut info: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: the descriptor is live and info is writable for the call.
+    if unsafe { libc::fstatfs(directory.as_raw_fd(), &mut info) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(matches!(
+        info.f_type as u64,
+        0xEF53 // ext2, ext3 and ext4
+            | 0x5846_5342 // XFS
+            | 0x9123_683E // Btrfs
+            | 0xF2F5_2010 // F2FS
+            | 0xCA45_1A4E // bcachefs
+            | 0x2FC1_2FC1 // ZFS
+            | 0x0102_1994 // tmpfs
+            | 0x794C_7630 // overlayfs
+    ))
+}
+
+fn writable(fd: RawFd) -> bool {
+    // SAFETY: F_GETFL reads only the descriptor's flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    flags >= 0 && flags & libc::O_ACCMODE != libc::O_RDONLY
+}
+
 fn other_open_file(file: &File, old: &Metadata, fds: ReadDir) -> io::Result<Option<RawFd>> {
     let mut other = None;
     for entry in fds {
@@ -62,12 +90,10 @@ fn other_open_file(file: &File, old: &Metadata, fds: ReadDir) -> io::Result<Opti
         match entry.path().metadata() {
             Ok(metadata) if same_file(old, &metadata) => {
                 // Preserve the shared offset when the shell redirected a standard stream.
-                if fd == libc::STDOUT_FILENO {
+                if matches!(fd, libc::STDOUT_FILENO | libc::STDERR_FILENO) && writable(fd) {
                     return Ok(Some(fd));
                 }
-                if other.is_none() || fd == libc::STDERR_FILENO {
-                    other = Some(fd);
-                }
+                other = Some(fd);
             }
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -86,14 +112,7 @@ fn direct_open_file(file: File, fd: RawFd, content: &[u8]) -> io::Result<()> {
         }
         // SAFETY: shared is a new fd. Recheck the inode in case fd was reused.
         let stream = unsafe { File::from_raw_fd(shared) };
-        // SAFETY: F_GETFL reads only the descriptor's flags.
-        let flags = unsafe { libc::fcntl(shared, libc::F_GETFL) };
-        if flags < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if flags & libc::O_ACCMODE != libc::O_RDONLY
-            && same_file(&file.metadata()?, &stream.metadata()?)
-        {
+        if writable(shared) && same_file(&file.metadata()?, &stream.metadata()?) {
             return direct(stream, content, false);
         }
     }
@@ -238,6 +257,9 @@ fn replace(
         Err(error) if cannot_create(&error) => return Ok(false),
         Err(error) => return Err(error),
     };
+    if !replaces_safely(&directory)? {
+        return Ok(false);
+    }
     let parent = fd_path(directory.as_raw_fd());
     let target = parent.join(name);
     // The descriptor can write even with mode 000. A write-only target, or a target
@@ -284,7 +306,7 @@ fn replace(
     match renamed {
         Ok(()) => Ok(true),
         Err(error) if cannot_rename(&error) => Ok(false),
-        // NFS and others have no exclusive rename. Creating the new file directly is exclusive too.
+        // Older ZFS has no exclusive rename. Creating the new file directly is exclusive too.
         Err(error)
             if old.is_none()
                 && matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS)) =>

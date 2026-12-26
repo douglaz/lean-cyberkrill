@@ -213,7 +213,8 @@ incomplete:
   kept;
 - a file in a folder where you cannot create files or that hands down an access control list, and a
   file mounted on its own, as into a container;
-- a new file on a file system without a rename that refuses to replace, such as NFS;
+- a file on a network drive, a FUSE mount, or any file system other than ext2 to ext4, XFS, Btrfs,
+  F2FS, bcachefs, ZFS, tmpfs and overlayfs;
 - any file when Linux's `/proc` is not available.
 
 If the program is killed during a replacement, a `.cyberkrill-*.tmp` file may stay in the folder.
