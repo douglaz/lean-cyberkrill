@@ -7,7 +7,7 @@ open Lake DSL
 open System (FilePath)
 
 package secp256k1 where
-  version := v!"1.1.0"
+  version := v!"1.2.0"
   description := "Pure Lean secp256k1 validation, ECDSA verification and recovery with k256 signing"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]

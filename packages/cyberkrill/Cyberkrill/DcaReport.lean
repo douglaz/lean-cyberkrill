@@ -320,7 +320,7 @@ def historyResponse (context : Context) (timeouts : TimeoutConfig) (url : String
     if elapsed ≥ limit then return .error (transportError (.timeout 28 ""))
     let response ← match ← context.request {
         url, connectTimeoutMs := timeouts.connect 0, totalTimeoutMs := (limit - elapsed).toUInt32,
-        maxResponseBytes := 1048576, headers := #[("User-Agent", "cyberkrill/1.1.0")] } with
+        maxResponseBytes := 1048576, headers := #[("User-Agent", "cyberkrill/1.2.0")] } with
       | .error e => return .error (transportError e)
       | .ok response => pure response
     unless [301, 302, 303, 307, 308].contains response.status.toNat do return .ok response
