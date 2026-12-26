@@ -374,6 +374,10 @@ example : selected (some ⟨3000⟩) = (#[0, 2], 4000) := by simp [selected, sel
 example : selected (some ⟨6000⟩) = (#[0, 2, 1], 5000) := by simp [selected, select, offered_order]
 example : sum offered.toList < 6000 ∧ ¬ sum offered.toList < 5000 := by decide
 
+-- A refused script lookup leaves the size unknown; a lost connection or a time limit is reported.
+example : ([.rpc (some (-18)) none, .http 500, .http 404].all refusedByCore &&
+    [.timeout, .transport, .malformed, .http 401, .http 503].all (!refusedByCore ·)) = true := by decide
+
 example : resolveFee 438 (some ⟨1150⟩) none = .ok ⟨127000⟩ := by decide
 example : resolveFee 438 none (some ⟨1999⟩) = .ok ⟨1000⟩ := by decide
 example : resolveFee 438 none none = .error (.onchain "missingFee: Specify either --fee-rate or --fee") ∧

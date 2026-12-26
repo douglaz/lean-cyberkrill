@@ -619,6 +619,25 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
   let rates := #["--fee-rate", "3sats"]
   ctx.refuses "move-utxos above the Taproot fee ceiling"
     (move #[examples[2]!] #["--fee", "990001sats"]) "feeTooHigh"
+  -- The node's own log shows when the command asks the wallet for a script: with a rate, for a
+  -- selected script hash, after every input is fetched and before the PSBT is built.
+  let (legacy, nested, unknownCoin) := (examples[0]!, examples[1]!, examples[7]!)
+  for (name, arguments, refused, expected) in [
+      ("by rate, an unknown redeem script", move #[legacy, nested, unknownCoin] rates, true,
+        #["getaddressinfo", "getaddressinfo"]),
+      ("by rate, a known redeem script", move #[legacy, nested] rates, false, #["getaddressinfo", "createpsbt"]),
+      ("by rate, an unselected unknown script",
+        move #[unknownCoin, coins[0]!] (rates ++ #["--max-amount", "0.05btc"]), false, #["createpsbt"]),
+      ("by total fee, an unknown redeem script", move #[unknownCoin] #["--fee", "500sats"], false, #["createpsbt"])] do
+    let before := (← node.served).size
+    let r ← ctx.cyberkrill arguments
+    let calls := (← node.served).extract before
+    let message := s!"unknownInputSize: Cannot predict the size of input {unknownCoin.outpoint}; give the total with --fee\n"
+    ctx.expect s!"move-utxos {name}"
+      (calls.filter (· != "getrawtransaction") == expected &&
+        calls.takeWhile (· == "getrawtransaction") == calls.filter (· == "getrawtransaction") &&
+        (if refused then r.exitCode == 1 && r.stdout.isEmpty && r.stderr == message else r.exitCode == 0))
+      s!"{calls}\n{r.describe}"
   for (kind, inputs, target, legacySlack) in [
       ("P2PKH", #[examples[0]!], destination, 3),
       ("nested P2WPKH", #[examples[1]!], destination, 0),
@@ -630,13 +649,6 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
     let sent ← movedTo target name inputs inputs rates none
     ctx.expect s!"{name}: fee fits Core's measured size" (feeFits sent.fee 3 sent legacySlack)
       s!"fee {sent.fee}, vsize {sent.vsize}"
-  let unknownCoin := examples[7]!
-  ctx.refuses "move-utxos by rate with unknown redeem script"
-    (move #[unknownCoin] rates) "unknownInputSize"
-  let given ← ctx.succeeds "move-utxos by total fee with unknown redeem script"
-    (move #[unknownCoin] #["--fee", "500sats"])
-  ctx.expect "move-utxos reports the total fee for the unknown script" ((← nat given "fee_sats") == 500)
-    given.compress
   let byRate := coins.extract 0 3
   let sent ← moved "move-utxos --fee-rate" byRate byRate rates none
   ctx.expect "move-utxos --fee-rate predicted the fee for the size Core measured"

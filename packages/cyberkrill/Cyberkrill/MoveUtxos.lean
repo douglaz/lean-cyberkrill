@@ -54,8 +54,8 @@ def select (ordered : List (CoreRpc.Input × Amount)) (maximum : Option Amount) 
     total := ⟨total.msat + value.msat⟩
   return (inputs, total)
 
-/-- The fee at the predicted weight, or a given fee
-rounded down to a whole satoshi. Exactly one of the two must be present. -/
+/-- The fee at the predicted weight, or a given fee rounded down to a whole satoshi.
+Exactly one of the two must be present. -/
 def resolveFee (weight : Nat) (feeRate fee : Option Amount) : Except Error Amount :=
   match feeRate, fee with
   | some rate, none => .ok (Fee.estimateFee weight rate)
@@ -125,13 +125,19 @@ private def readPrevout (raw : Json) (index : Nat) : Except Error (Amount × Pre
   let some bytes := scriptHex script | throw invalid
   return (amount, ⟨bytes, (script.getObjValAs? String "address").toOption⟩)
 
+/-- Whether Core itself refused the call. Before version 28 it answers a refusal with HTTP 500,
+or 404 for a method it does not have. -/
+def refusedByCore : CoreRpc.Error → Bool
+  | .rpc .. => true
+  | .http status => status == 500 || status == 404
+  | _ => false
+
 private def walletScript (client : CoreRpc.Client) (address : Option String) :
     ExceptT Error IO Json := do
   let some address := address | return .null
   match ← client.call "getaddressinfo" #[.str address] with
   | .ok raw => return raw
-  | .error (.rpc ..) => return .null
-  | .error e => throw (.onchain e.message)
+  | .error e => if refusedByCore e then return .null else throw (.onchain e.message)
 
 private def predictInput (client : CoreRpc.Client) (prevout : Prevout) (byRate : Bool) :
     ExceptT Error IO (Option Fee.InputSize) := do
