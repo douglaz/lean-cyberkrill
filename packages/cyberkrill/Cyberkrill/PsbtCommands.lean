@@ -5,6 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Cyberkrill.CoreRpc
 import Cyberkrill.Fiat
 import Cyberkrill.Psbt
+import Cyberkrill.Augur
 import Bitcoin.Fee
 
 namespace Cyberkrill.PsbtCommands
@@ -17,6 +18,7 @@ structure Args where
   feeRate : Option Amount := none
   confTarget : Option Nat := none
   estimateMode : Option String := none
+  augur : Option Augur.Request := none
   descriptor : Option String := none
   walletFile : Option String := none
   rpc : RpcFlags := {}
@@ -113,6 +115,13 @@ def parseOutputs (s : String) : Except Error (Array (String × Amount)) := do
 private def rpc {α : Type} (action : IO (Except CoreRpc.Error α)) : IO (Except Error α) := do
   return (← action).mapError (fun e => .onchain e.message)
 
+private def explicitInput (input : String) : Except Error CoreRpc.Input := do
+  let [txid, index] := input.splitOn ":" |
+    throw (.onchain "invalidInput: Expected txid:vout or descriptor")
+  let some vout := unsigned32 index |
+    throw (.onchain "invalidVout: Expected an unsigned 32-bit decimal")
+  return { txid, vout }
+
 def expand (client : CoreRpc.Client) (inputs : Array String) : IO (Except Error (Array CoreRpc.Input)) := do
   let mut result := #[]
   for input in inputs do
@@ -124,12 +133,9 @@ def expand (client : CoreRpc.Client) (inputs : Array String) : IO (Except Error 
         for u in values do
           result := result.push { txid := u.txid, vout := u.vout }
     else
-      let parts := input.splitOn ":"
-      unless parts.length == 2 do
-        return .error (.onchain "invalidInput: Expected txid:vout or descriptor")
-      let some vout := unsigned32 parts[1]! |
-        return .error (.onchain "invalidVout: Expected an unsigned 32-bit decimal")
-      result := result.push { txid := parts[0]!, vout }
+      match explicitInput input with
+      | .ok point => result := result.push point
+      | .error e => return .error e
   if result.isEmpty then return .error (.onchain "emptyInputs: No valid inputs after expansion")
   return .ok result
 
@@ -169,9 +175,9 @@ structure Result where
   feeSats : Nat
   changePosition : Json
 
-def Result.json (result : Result) : Json := Json.mkObj [
+def Result.json (result : Result) (quote : Option Augur.Quote := none) : Json := Json.mkObj <| [
   ("psbt", .str result.psbt), ("fee_sats", toJson result.feeSats),
-  ("change_position", result.changePosition)]
+  ("change_position", result.changePosition)] ++ (quote.map (fun q => [("augur_quote", q.json)])).getD []
 
 def mismatch : Error := .onchain "psbtRequestMismatch: The node's PSBT is not the transaction requested"
 def feeMismatch : Error := .onchain "psbtFeeMismatch: The fee reported is not the fee the PSBT pays"
@@ -189,6 +195,13 @@ def outpoint (input : CoreRpc.Input) : Option OutPoint :=
 /-- No outpoint is named twice. An input that names none is left for the node to refuse. -/
 def distinct (inputs : Array CoreRpc.Input) : Bool :=
   decide (inputs.toList.filterMap outpoint).Nodup
+
+/-- Local checks for inputs before requesting a quote. Descriptor expansion still needs Core. -/
+def validateExplicitInputs (inputs : Array String) : Except Error Unit := do
+  let inputs ← ((inputs.map Amount.trimInput).filter (!descriptorLike ·)).mapM explicitInput
+  unless inputs.all (fun input => (outpoint input).isSome) do
+    throw (.onchain "invalidInput: Expected a 32-byte transaction id")
+  unless distinct inputs do throw duplicateInput
 
 /-- What was asked of the node, as a transaction carries it: every input as an outpoint and every
 output as its script and whole satoshis. None when an input names no outpoint, an address is not

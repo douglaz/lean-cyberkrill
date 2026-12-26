@@ -184,7 +184,7 @@ def timeoutPropagation : IO Unit := do
     let (status, out, _) ← runCase services [command, "--help"]
     check s!"{command} documents its limits" (status == 0 &&
       (out.splitOn "--connect-timeout").length == 2 && (out.splitOn "--timeout").length == 2)
-  counted "commands documenting their limits" networkCommands.length 8
+  counted "commands documenting their limits" networkCommands.length 9
 
 /-- Real transfers to the loopback endpoint, which waits before it replies. Each command ends
 inside a generous limit, with the error its reply deserves, and is cut off with a named timeout

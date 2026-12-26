@@ -22,6 +22,7 @@ import CyberkrillTests.PaymentLinks
 import CyberkrillTests.Ecash
 import CyberkrillTests.Timeouts
 import CyberkrillTests.DcaReport
+import CyberkrillTests.Augur
 
 open CyberkrillTests
 
@@ -76,6 +77,8 @@ def main (args : List String) : IO UInt32 := do
       dcaCache
       dcaLookups
       dcaCommand
+      augurQuotes
+      augurArguments
     | _ => throw (IO.userError "usage: CyberkrillTests")
     return 0
   catch e =>

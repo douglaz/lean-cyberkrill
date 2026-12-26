@@ -11,7 +11,12 @@
     flake = false;
   };
 
-  outputs = { self, nixpkgs, wycheproof, lean4-cli }:
+  inputs.augur-src = {
+    url = "github:douglaz/bitcoin-augur-rust/b72e3bacd82bc87bff0eceff8ab129f352ba661a";
+    flake = false;
+  };
+
+  outputs = { self, nixpkgs, wycheproof, lean4-cli, augur-src }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -195,10 +200,11 @@
 
       # The Local suite: the built binary against a throwaway regtest Bitcoin Core node. The
       # build sandbox gives it loopback and no other network.
+      augurServer = import ./nix/augur-server.nix { inherit pkgs; src = augur-src; };
       localSuite =
         assert recordingPkgs.bitcoind.version == "31.1";
         pkgs.runCommand "cyberkrill-local-suite" {
-          nativeBuildInputs = [ recordingPkgs.bitcoind pkgs.coreutils ];
+          nativeBuildInputs = [ recordingPkgs.bitcoind pkgs.coreutils pkgs.curl augurServer ];
           CYBERKRILL_BIN = "${cyberkrill}/bin/cyberkrill";
         } ''
           export HOME=$TMPDIR

@@ -159,11 +159,37 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
   current value to unrealized profit, so missing prices can overstate the gain.
 - `-o` writes the file only once the whole report exists; a failed report leaves none.
 
+## Augur fee quotes
+
+```bash
+cyberkrill onchain-estimate-fee --augur-url "$AUGUR_URL" --augur-blocks 6 --augur-confidence 0.80
+```
+
+Supply the base URL and a whole confirmation target from 3 to 144 blocks. The confidence is
+`0.05`, `0.20`, `0.50`, `0.80` (default) or `0.95`. The URL can include a base path. Use HTTPS
+or HTTP on loopback. The command makes one request to `/fees/target/N` without following redirects.
+It checks that the server names the chain given by `--network` (mainnet by default) and that the
+snapshot is at most five minutes old and at most two minutes ahead of the local clock.
+
+The JSON includes `fee_rate_sat_vb` rounded up to 0.001 sat/vB, the exact text of the server's
+number in `server_fee_rate_sat_vb`, `blocks`, `confidence`, `mempool_update_time` and `network`.
+Use `-o` to save it. An unusable quote leaves the output file alone and reports the reason.
+
+`onchain-move-utxos` accepts the same Augur flags in place of `--fee-rate` or `--fee`.
+`onchain-create-funded-psbt` accepts them in place of `--fee-rate`, `--conf-target` or
+`--estimate-mode`. Both commands check the quote against the chain Bitcoin Core reports and
+include it as `augur_quote` in the JSON. A refused quote creates no PSBT and leaves existing
+output files untouched. The 10,000 sat/vB ceiling and `--allow-high-fee` apply.
+
+The server decides the fee rate within the ceiling, so use one you trust or run yourself.
+The server learns the requesting IP address, the target and the time. How often transactions
+at these rates confirm within the requested target has yet to be measured.
+
 ## Time limits
 
 Every command that makes a request takes two flags: `convert-amount`, `ln-generate-invoice`,
 `fm-fetch-config`, `onchain-list-utxos`, `onchain-create-psbt`, `onchain-create-funded-psbt`,
-`onchain-move-utxos` and `onchain-dca-report`.
+`onchain-move-utxos`, `onchain-estimate-fee` and `onchain-dca-report`.
 
 ```bash
 cyberkrill convert-amount 100USD --timeout 3s                       # each price feed gets 3 seconds
@@ -189,8 +215,9 @@ cyberkrill onchain-list-utxos --addresses bc1q… --bitcoin-dir "$HOME/.bitcoin"
 | Price feeds (`convert-amount` and fiat amounts elsewhere), each feed | none of its own | 8 s |
 | Invoice requests (`ln-generate-invoice`), each hop | 1 s | 2 s |
 | Federation configuration (`fm-fetch-config`), each request | 10 s | 60 s |
-| Bitcoin Core RPC (the five `onchain-` commands above), each call | 5 s, the HTTP client's default | 30 s |
+| Bitcoin Core RPC, each call | 5 s, the HTTP client's default | 30 s |
 | Price history (`onchain-dca-report`), each lookup with its redirects | none of its own | 30 s |
+| Augur fee quote | 5 s | 30 s |
 
 A request that runs out of time fails by name: `rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or a
 `timeout` in the transport error of an invoice request or a price feed.

@@ -287,6 +287,127 @@ def feeFits (fee rate : Nat) (sent : Sent) : Bool :=
 def psbtCommand (node : Node) (command : String) (more : Array String) : Array String :=
   #[command] ++ connect node "spend" ++ #["--network", "regtest"] ++ more
 
+private def withAugur (args : Array String) (test : String → IO Unit) : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    -- Port zero lets the OS bind an available port without a probe-and-bind race.
+    let child ← IO.Process.spawn {
+      cmd := "timeout", args := #["--kill-after=2s", "59s", "bitcoin-augur-server",
+        "--host", "127.0.0.1", "--port", "0", "--interval-secs", "1", "--min-fee-rate", "2",
+        "--data-dir", dir.toString, "--log-filter", "bitcoin_augur_server::server=info"] ++ args
+      cwd := some dir, stdin := .null, stdout := .null, stderr := .piped
+      env := #[("NO_COLOR", some "1")] }
+    try
+      for _ in [:30] do
+        let line ← child.stderr.getLine
+        if line.isEmpty then break
+        if let [_, url] := line.splitOn "HTTP server listening on " then
+          let url := url.trimAscii.toString
+          unless url.startsWith "http://127.0.0.1:" do fail "Augur bind" line
+          test url
+          return
+      fail "Augur bind" "Server did not announce a loopback address"
+    finally
+      try child.kill catch _ => pure ()
+      discard child.wait
+
+private def augurFlags (url : String) : Array String :=
+  #["--augur-url", url ++ "/", "--augur-blocks=6", "--augur-confidence", "0.80"]
+
+private def augurEstimate (url : String) : Array String :=
+  #["onchain-estimate-fee", "--network", "regtest", "--timeout", "2s"] ++ augurFlags url
+
+private def waitAugur (url : String) : IO Json := do
+  let deadline := (← IO.monoMsNow) + 50000
+  repeat
+    let answer ← run "curl" #["--noproxy", "*", "--max-time", "2", "--fail", "--silent",
+      url ++ "/fees/target/6"] 3
+    if answer.exitCode == 0 then
+      let body ← json "Augur target" answer.stdout
+      if let .ok rate := do
+        let estimates ← body.getObjVal? "estimates"
+        let target ← estimates.getObjVal? "6"
+        let probabilities ← target.getObjVal? "probabilities"
+        let confidence ← probabilities.getObjVal? "0.80"
+        confidence.getObjVal? "fee_rate"
+      then return rate
+    if (← IO.monoMsNow) ≥ deadline then fail "Augur quote" "No rate for target 6 at 0.80 within 50 seconds"
+    IO.sleep 250
+
+def augurFees (ctx : Context) : IO Unit := withNode .cookie fun node => do
+  let rpc := #[ "--rpc-url", s!"http://127.0.0.1:{node.port}",
+    "--rpc-cookie-file", ((System.FilePath.mk node.cookieDir) / ".cookie").toString ]
+  IO.FS.withTempDir fun dir => do
+    let output := dir / "report.json"
+    let raw := dir / "out.psbt"
+    IO.FS.writeFile output "keep report"
+    IO.FS.writeFile raw "keep PSBT"
+    withAugur rpc fun url => do
+      ctx.expect "Core starts in initial block download"
+        (← bool (← node.callJson none "getblockchaininfo") "initialblockdownload")
+      let health ← run "curl" #["--noproxy", "*", "--max-time", "2", "--silent", "--output",
+        "/dev/null", "--write-out", "%{http_code}", url ++ "/health"] 3
+      ctx.expect "Augur health returns HTTP 503 during initial block download"
+        (health.exitCode == 0 && health.stdout == "503") health.describe
+      let result ← ctx.cyberkrill (augurEstimate url ++ #["-o", output.toString])
+      -- This server's target endpoint returns an empty stale estimate while
+      -- its health endpoint is unavailable.
+      ctx.expect "Augur refuses the stale target response during initial block download"
+        (result.exitCode == 1 && result.stdout.isEmpty && result.stderr.startsWith "augurStale:" &&
+          (← IO.FS.readFile output) == "keep report") result.describe
+      node.prepare
+      let coins ← node.pay "spend" #[20000000, 30000000]
+      node.mine
+      let _ ← node.pay "spend" #[10000000]
+      let destination ← node.call (some "miner") "getnewaddress"
+      let funded := psbtCommand node "onchain-create-funded-psbt"
+        #["--inputs", coins[0]!.outpoint, "--outputs", s!"{destination}:10000000sats"]
+      let move := psbtCommand node "onchain-move-utxos"
+        #["--inputs", coins[1]!.outpoint, "--destination", destination]
+      let serverRate ← waitAugur url
+      let quote ← ctx.succeeds "Augur standalone estimate" (augurEstimate url)
+      let original ← str quote "server_fee_rate_sat_vb"
+      ctx.expect "Augur standalone reports the rate for the requested target and confidence"
+        ((Json.parse original).toOption == some serverRate && (← nat quote "blocks") == 6 &&
+          (← str quote "confidence") == "0.80" && (← str quote "network") == "regtest" &&
+          !(← str quote "mempool_update_time").isEmpty) quote.compress
+      let results ← [("Augur funded PSBT", funded), ("Augur move", move)].mapM fun (name, command) =>
+        ctx.succeeds name (command ++ augurFlags url)
+      for result in results do
+        let used ← field result "augur_quote"
+        let rounded ← field used "fee_rate_sat_vb"
+        let .num rate := rounded | fail "Augur rounded rate" rounded.compress
+        let .num server := serverRate | fail "Augur server rate" serverRate.compress
+        let msat := rate.mantissa.toNat * 1000 / 10 ^ rate.exponent
+        let scaled := server.mantissa.toNat * 1000
+        let denom := 10 ^ server.exponent
+        let sent ← node.signAndMine "spend" (← str result "psbt")
+        ctx.expect "Core mined the PSBT at the quoted rate, within signature size and satoshi rounding"
+          ((← str used "server_fee_rate_sat_vb") == original &&
+            scaled ≤ msat * denom && msat * denom < scaled + denom &&
+            (← nat result "fee_sats") == sent.fee &&
+            msat * sent.vsize ≤ 1000 * (sent.fee + 1) &&
+            1000 * sent.fee ≤ msat * (sent.vsize + sent.inputs.size) + 1000) result.compress
+      withAugur #["--test-mode"] fun fake => do
+        let _ ← waitAugur fake
+        let outputFlags := #["-o", output.toString, "--psbt-output", raw.toString]
+        let before ← node.served
+        ctx.refuses "test-mode network is refused" (augurEstimate fake ++ #["-o", output.toString]) "augurNetwork"
+        ctx.refuses "funded PSBT refuses test-mode network" (funded ++ augurFlags fake ++ outputFlags) "augurNetwork"
+        ctx.refuses "move refuses test-mode network" (move ++ augurFlags fake ++ outputFlags) "augurNetwork"
+        ctx.expect "Augur refusals preserve both files and stop before PSBT creation"
+          ((← IO.FS.readFile output) == "keep report" && (← IO.FS.readFile raw) == "keep PSBT" &&
+            ((← node.served).extract before.size).all
+              (fun method => method != "createpsbt" && method != "walletcreatefundedpsbt"))
+        ctx.refuses "malformed input precedes Augur lookup"
+          (psbtCommand node "onchain-move-utxos" #["--inputs", "broken", "--destination", destination] ++
+            augurFlags fake ++ outputFlags) "invalidInput"
+      ctx.refuses "Core authentication fails before a quote"
+        (#["onchain-move-utxos", "--rpc-url", node.url "spend", "--network", "regtest",
+          "--inputs", coins[1]!.outpoint, "--destination", destination] ++ augurFlags url ++
+          #["-o", output.toString, "--psbt-output", raw.toString]) "rpcHttp"
+      ctx.expect "A Core failure still opens the report file before returning"
+        ((← IO.FS.readFile output).isEmpty && (← IO.FS.readFile raw) == "keep PSBT")
+
 /-- Core mined the PSBT; it spent these inputs, paid these outputs and left this fee. -/
 def expectMined (ctx : Context) (node : Node) (name psbt : String) (inputs : Array String)
     (outputs : Array (String × Nat)) (fee : Nat) : IO Sent := do
@@ -738,6 +859,7 @@ open CyberkrillTests.Suite CyberkrillTests.Regtest CyberkrillTests.LocalSuite in
 def main : IO UInt32 := do
   try
     let ctx ← Context.new
+    augurFees ctx
     -- Cookie authentication through --bitcoin-dir.
     withNode .cookie fun node => do
       let bought ← buy node

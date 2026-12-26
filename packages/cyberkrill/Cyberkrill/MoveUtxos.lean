@@ -12,6 +12,7 @@ structure Args where
   destination : String
   feeRate : Option Amount := none
   fee : Option Amount := none
+  augur : Option Augur.Request := none
   maxAmount : Option String := none
   descriptor : Option String := none
   walletFile : Option String := none
