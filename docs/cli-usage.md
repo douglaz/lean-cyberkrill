@@ -58,7 +58,9 @@ file or folder. When one of them refuses the name, nothing is written.
   White space, letter case and the choice of Base64 alphabet do not matter. No other command creates a
   file whose name repeats, in the same sense, text that the command was given and could not read. So
   damaged ecash given to the wrong command does not end up in a name.
-  A name may repeat a valid invite, invoice, LNURL, offer, payment link, Lightning address or amount.
+  A name may repeat a valid invite, invoice, LNURL, offer, payment link, Lightning address or amount,
+  but not an invite that holds an API secret, nor the secret, also when `--skip-api-secret` leaves it
+  out. A secret shorter than 16 characters is not found this way: choose a name without it yourself.
   It may never repeat the `--comment` of `ln-generate-invoice`, a signing key or an RPC user name or
   password. When a name repeats text for Bitcoin Core, such as an address, the file is created only once
   Bitcoin Core has accepted that text.

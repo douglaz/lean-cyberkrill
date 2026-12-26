@@ -224,6 +224,27 @@ private def inputsInPaths : IO Unit := do
   { n with services := walletFile }.refused "a wallet file" ""
     ["onchain-list-utxos", "--wallet-file", "w", "-o", ((base64 v1).drop 40).toString] (named := false)
 
+/-- No file is named after an invite that holds an API secret, nor after the secret. -/
+private def secretInvitesInPaths : IO Unit := do
+  let n ← Naming.new
+  let secret := "made-up API secret"
+  let invite : Invite := ⟨Ecash.hex federation, [⟨2, "wss://a.example/"⟩], some secret⟩
+  let fed1 ← getOk "invite with a secret" (FedimintInvite.encode invite)
+  let json := InviteCli.render invite
+  for text in [fed1, prefixed (inviteRawParts invite ⟨federation.toArray⟩)] do
+    for path in [text ++ ".json", s!"a/{(text.drop 60).take 16}", "MADE-UP API SECRET"] do
+      for command in ["fm-decode-invite", "fm-fetch-config"] do
+        n.refused "an invite with a secret" "" [command, text, "-o", path]
+  for path in [secret, s!"x{secret}.txt"] do
+    for extra in [[], ["--skip-api-secret"]] do
+      n.refused "the secret of an invite" json (["fm-encode-invite", "-", "-o", path] ++ extra)
+  n.refused "the invite it writes" json ["fm-encode-invite", "-", "-o", fed1]
+  -- The name may show what is left without the secret, and a secret under 16 characters is not found.
+  let plain ← getOk "invite without a secret" (FedimintInvite.encode { invite with apiSecret := none })
+  n.allowed "an invite without its secret" json ["fm-encode-invite", "-", "--skip-api-secret", "-o", plain]
+  n.allowed "a short secret" (InviteCli.render { invite with apiSecret := some "short secret" })
+    ["fm-encode-invite", "-", "-o", "short secret"]
+
 /-- An input its reader accepts may give the report its name, and ordinary names pass. -/
 private def ordinaryPaths : IO Unit := do
   let n ← Naming.new
@@ -351,6 +372,6 @@ private def invites : IO Unit := do
   check "a secret written the old way" (err == "invalidInvite: " ++ PartError.secret.message ++ "\n")
 
 def ecash : IO Unit := do
-  ecashReports; ecashRefusals; ecashArguments; ecashInPaths; inputsInPaths; ordinaryPaths; randomPaths; ecashFiles; ecashLongest; invites
+  ecashReports; ecashRefusals; ecashArguments; ecashInPaths; inputsInPaths; secretInvitesInPaths; ordinaryPaths; randomPaths; ecashFiles; ecashLongest; invites
 
 end CyberkrillTests

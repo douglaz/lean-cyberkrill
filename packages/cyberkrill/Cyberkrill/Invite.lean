@@ -12,6 +12,12 @@ open Lean FedimintInvite
 def decode (input : String) : Except Error Invite :=
   (FedimintInvite.decode input).mapError .invite
 
+/-- The text of an invite that holds an API secret, and the secret. No file may be named after them. -/
+def secrets (input : String) : List String :=
+  match decode input with
+  | .ok { apiSecret := some secret, .. } => [input, secret]
+  | _ => []
+
 def render (invite : Invite) : String :=
   (Json.mkObj [("federation_id", toJson invite.federationId),
     ("guardians", toJson (invite.guardians.map fun g =>
@@ -44,5 +50,9 @@ def encode (input : String) (skipSecret : Bool) : Except Error String := do
   let invite ← parseJson input
   let invite := if skipSecret then { invite with apiSecret := none } else invite
   (FedimintInvite.encode invite).mapError .invite
+
+/-- The API secret in the JSON that `encode` reads. -/
+def jsonSecret (input : String) : List String :=
+  ((parseJson input).toOption.bind (·.apiSecret)).toList
 
 end Cyberkrill.InviteCli

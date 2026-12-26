@@ -693,15 +693,15 @@ private def prepareDecodeOutput (services : Services) (path : Option String) :
 
 /-- Whether an output file's name repeats a piece of one of these texts. A text that its reader refuses
 may be anything, damaged ecash included, so no file may be named after it. An accepted one is an
-invite, an invoice or the like, and a name may show it. -/
+invite, an invoice or the like, and a name may show it, unless it is an invite with an API secret. -/
 private def nameRepeats (path : Option String) (texts : List String) : Bool :=
   path.any fun path => texts.any (EcashCli.sharesRun path)
 
 private def executeDecoder (services : Services) (input path : Option String)
-    (decode : String → Except Error String) : IO (Except Error Output) := do
+    (decode : String → Except Error String) (secrets : String → List String := fun _ => []) : IO (Except Error Output) := do
   let .ok text ← lightningInput services input false | return .error .inputFailure
   let decoded := decode text
-  if !decoded.isOk && nameRepeats path [text] then return .error .ecashName
+  if nameRepeats path (if decoded.isOk then secrets text else [text]) then return .error .ecashName
   match decoded with
   | .error e => return .error e
   | .ok report =>
@@ -728,7 +728,8 @@ def execute (version : String) (services : Services)
       let .ok writer ← prepareDecodeOutput services args.output | return .error .outputFailure
       return .ok (lightningOutput report.pretty writer false)
   | .fetchConfig invite path timeouts => do
-    if !(InviteCli.decode invite).isOk && nameRepeats path [invite] then return .error .ecashName
+    if nameRepeats path (if (InviteCli.decode invite).isOk then InviteCli.secrets invite else [invite]) then
+      return .error .ecashName
     let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
     match ← FetchConfig.fetch invite services.configRequest services.stderr
         (configLimits.withTimeouts timeouts) with
@@ -840,12 +841,15 @@ def execute (version : String) (services : Services)
       | none => { stdout := report ++ "\n" }
       | some path => { file := some (path, report ++ "\n") }
   | .decodeInvite input path =>
-    executeDecoder services input path fun text => (InviteCli.decode text).map InviteCli.render
+    executeDecoder services input path (fun text => (InviteCli.decode text).map InviteCli.render)
+      InviteCli.secrets
   | .encodeInvite input skipSecret path => do
     let .ok text ← lightningInput services (some input) true | return .error .inputFailure
     let invite ← match InviteCli.encode text skipSecret with
       | .ok invite => pure invite
       | .error e => return .error e
+    -- `--skip-api-secret` leaves the secret out of the invite, but it is still in the input.
+    if nameRepeats path (InviteCli.jsonSecret text ++ InviteCli.secrets invite) then return .error .ecashName
     let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
     return .ok (match writer with
       | none => { stdout := invite ++ "\n" }
