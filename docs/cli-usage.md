@@ -204,7 +204,8 @@ saved first. If its write fails, the report is left alone. An error writing the 
 leave the new raw PSBT in place.
 
 The program writes directly to devices, pipes, terminals, the new target of a dangling link,
-and files it already has open, such as redirected standard output. It also writes directly
+and files it already has open. A writable redirected standard stream keeps its position in
+the file, including append mode. The program also writes directly
 when the file has more than one hard link, an access control list would be lost or inherited,
 ownership cannot be kept, the folder forbids temporary files, the system refuses to replace
 the file because of a mount or permissions, or Linux's `/proc` file descriptor listing is

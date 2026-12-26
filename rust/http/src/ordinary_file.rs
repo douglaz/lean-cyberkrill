@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const PROC_FDS: &str = "/proc/self/fd";
+const TEMP_ATTEMPTS: usize = 128;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 fn output() -> OpenOptions {
@@ -126,7 +127,7 @@ struct Temporary {
 
 impl Temporary {
     fn create(parent: &Path, target: &Path, mode: u32) -> io::Result<(Self, File)> {
-        loop {
+        for _ in 0..TEMP_ATTEMPTS {
             let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!(".cyberkrill-{}-{n}.tmp", std::process::id()));
             if path == target {
@@ -143,6 +144,7 @@ impl Temporary {
                 Err(error) => return Err(error),
             }
         }
+        Err(io::Error::from_raw_os_error(libc::EEXIST))
     }
 
     fn owns_name(&self) -> io::Result<bool> {
@@ -238,8 +240,10 @@ fn replace(
     };
     let parent = fd_path(directory.as_raw_fd());
     let target = parent.join(name);
+    // The descriptor can write even with mode 000. A write-only target, or a target
+    // owned by another user, must not expose any contents while ownership is set.
     let (temp, mut file) =
-        match Temporary::create(&parent, &target, if old.is_some() { 0o600 } else { 0o666 }) {
+        match Temporary::create(&parent, &target, if old.is_some() { 0 } else { 0o666 }) {
             Ok(pair) => pair,
             Err(error) if cannot_create(&error) => return Ok(false),
             Err(error) => return Err(error),

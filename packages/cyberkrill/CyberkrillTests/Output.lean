@@ -163,17 +163,68 @@ before=$(stat -c %i target)
 write target
 test "$(stat -c %i target)" = "$before"
 cmp expected hard
+mkdir shared-dir
+# A sandbox may allow sticky directories and forbid setting setgid.
+chmod 3700 shared-dir 2>/dev/null || chmod 1700 shared-dir
+printf old > shared-dir/write-only
+chmod 200 shared-dir/write-only
+write shared-dir/write-only
+test "$(stat -c %a shared-dir/write-only)" = 200
+chmod 600 shared-dir/write-only
+chmod 500 shared-dir
+before=$(stat -c %i shared-dir/write-only)
+write shared-dir/write-only
+cmp expected shared-dir/write-only
+if [ ! -w shared-dir ]; then
+  test "$(stat -c %i shared-dir/write-only)" = "$before"
+fi
+chmod 700 shared-dir
+long=$(printf '%0255d' 0)
+write "./$long"
+cmp expected "$long"
+(
+  odd=$(printf 'non-utf8-\377')
+  trap 'rm -f -- raw-name-link "$odd"' EXIT
+  printf old > "$odd"
+  ln -s "$odd" raw-name-link
+  write raw-name-link
+  test -L raw-name-link
+  cmp expected "$odd"
+)
+for path in . .. absent-dir/; do
+  if write "$path"; then exit 1; fi
+done
+test ! -e absent-dir
 if write /dev/full; then exit 1; fi
 printf old > locked
 chmod 400 locked
-if write locked; then exit 1; fi
-test "$(cat locked)" = old
-{ printf before; write /dev/stdout; printf after; } > shared
+if [ ! -w locked ]; then
+  if write locked; then exit 1; fi
+  test "$(cat locked)" = old
+fi
 { printf before; cat expected; printf after; } > expected-shared
-cmp expected-shared shared
-set -- .cyberkrill-*.tmp
-test "$*" = '.cyberkrill-*.tmp'
-test ! -e "$1"
+for path in /dev/stdout /dev/fd/1 /proc/self/fd/1 shared; do
+  { printf before; write "$path"; printf after; } > shared
+  cmp expected-shared shared
+  printf before > shared
+  { write "$path"; printf after; } >> shared
+  cmp expected-shared shared
+done
+test -z "$(find . -name '.cyberkrill-*.tmp' -print)"
+mkdir collisions
+printf old > collisions/target
+collision_status=0
+(cd collisions && sh -ec '
+  n=0
+  while [ "$n" -lt 128 ]; do
+    : > ".cyberkrill-$$-$n.tmp"
+    n=$((n + 1))
+  done
+  exec "$0" --ordinary-output target 2>../collision.err
+' "$0") || collision_status=$?
+test "$collision_status" = 1
+test "$(cat collision.err)" = "outputFailure: Cannot write output"
+test "$(cat collisions/target)" = old
 "#, (← IO.appPath).toString, dir.toString] }
   check s!"ordinary writer file rules: {result.stderr}" (result.exitCode == 0 && result.stdout.isEmpty)
   let (status, _, err) ← runCase productionServices (ordinaryReportArgs ++ ["-o", (dir / "nul").toString ++ "\x00suffix"])
