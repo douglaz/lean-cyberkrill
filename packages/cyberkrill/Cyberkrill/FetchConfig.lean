@@ -186,9 +186,12 @@ def requestUrl (guardian : String) (withSecret : Bool) (url : String) :
 def isAuthorization (field : String × String) : Bool := field.1.toLower == "authorization"
 
 /-- The request that follows a redirect to `next`. POST switches to GET on 301/302/303, dropping its
-body and content headers; 307/308 retain them, as in tower-http 0.6.8. The API secret stays with the
-guardian it is for: a redirect to another origin drops it, and nothing puts it back on a later hop. -/
-def redirected (req : HttpRust.Request) (status : Nat) (next : String) : HttpRust.Request :=
+body and content headers; 307/308 retain them, as in tower-http 0.6.8. A redirect to another origin
+drops the header with the API secret, and nothing puts it back on a later hop. A guardian can put the
+secret in a URL it redirects through, so no hop names the last URL in `Referer` when the first request
+carried the secret (`withSecret`), whether or not the header is still there. -/
+def redirected (withSecret : Bool) (req : HttpRust.Request) (status : Nat) (next : String) :
+    HttpRust.Request :=
   let previous := req.url
   let toGet := [301, 302, 303].contains status
   let fields := req.headers.filter fun h =>
@@ -200,12 +203,12 @@ def redirected (req : HttpRust.Request) (status : Nat) (next : String) : HttpRus
     url := next
     method := if toGet then .get else req.method
     body := if toGet then none else req.body
-    headers := if previous.startsWith "https://" && next.startsWith "http://" then fields
+    headers := if withSecret || previous.startsWith "https://" && next.startsWith "http://" then fields
       else fields.push ("Referer", referer) }
 
 /-- Each hop reaches the supplied capability, so tests guard every destination. -/
 private def response (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.AcquiredResponse))
-    (req : HttpRust.Request) (remaining : Nat) : IO (Except FetchError HttpRust.AcquiredResponse) := do
+    (withSecret : Bool) (req : HttpRust.Request) (remaining : Nat) : IO (Except FetchError HttpRust.AcquiredResponse) := do
   if req.url.utf8ByteSize > 8192 then return .error (.transport "fmUrlLimit")
   let result ← request req
   let r ← match result with
@@ -224,7 +227,7 @@ private def response (request : HttpRust.Request → IO (Except HttpRust.Error H
       | .ok (some next) =>
         match remaining with
         | 0 => return .error (.transport "fmRedirectLimit")
-        | n + 1 => return ← response request (redirected req r.status.toNat next) n
+        | n + 1 => return ← response request withSecret (redirected withSecret req r.status.toNat next) n
   return .ok r
 
 private def successful (r : HttpRust.AcquiredResponse) : Bool := 200 ≤ r.status.toNat && r.status.toNat < 300
@@ -278,11 +281,11 @@ private def fromGuardian (request : HttpRust.Request → IO (Except HttpRust.Err
     connectTimeoutMs := limits.connectTimeoutMs
     totalTimeoutMs := limits.totalTimeoutMs
     maxResponseBytes := 1048576 }
-  let post := fun (url body : String) => response request { req with
+  let post := fun (url body : String) => response request secret.isSome { req with
     url, method := .post, body := some body.toUTF8
     headers := req.headers.push ("Content-Type", "application/json") } 10
   let decodeBody := decodeBody secret.isSome
-  let get ← response request req 10
+  let get ← response request secret.isSome req 10
   let result ← match get with
     | .ok r => if successful r then pure get else post url "{}"
     | .error _ => post url "{}"

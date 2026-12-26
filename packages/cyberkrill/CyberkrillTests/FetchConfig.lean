@@ -136,6 +136,8 @@ def fetchConfigSecret : IO Unit := withEndpoint false fun endpoint => do
     let (code, out, err) ← runCase services ["fm-fetch-config", invite]
     check s!"no secret in the output: {err}" (code == 1 && out.isEmpty &&
       [secret.getD "synthetic", (header.2.drop 6).toString, invite].all fun s => (err.splitOn s).length == 1)
+    check "no Referer beside a secret" (secret.isNone ||
+      (← seen.get).all fun req => req.headers.all (·.1 != "Referer"))
     check "no secret outside its header" ((← seen.get).all fun req =>
       req.headers.all fun h => h == header || (h.2.splitOn "synthetic").length == 1)
     return (err, (← seen.get).map fun req => ((req.url.drop endpoint.url.length).toString, req.headers.contains header))
@@ -150,8 +152,13 @@ def fetchConfigSecret : IO Unit := withEndpoint false fun endpoint => do
   let withSecret ← seen.get
   let (err, _) ← run [guardian within] none
   check s!"secret wanted: {err}" (err.startsWith "fmAllGuardiansFailed: fmAccessDenied:" && err != refusal)
-  check "without a secret only that header is missing" ((← seen.get).map (·.headers) ==
-    withSecret.map (·.headers.filter (· != header)))
+  let plain := (← seen.get).map (·.headers)
+  let referer := ("Referer", endpoint.url ++ within ++ "/config")
+  let json := ("Content-Type", "application/json")
+  check "requests without a secret" (plain ==
+    #[#[], #[referer], #[json], #[referer], #[json], #[("Referer", endpoint.url ++ within)]])
+  check "a secret adds its header and takes Referer away" (withSecret.map (·.headers) ==
+    plain.map fun headers => #[header] ++ headers.filter (·.1 != "Referer"))
   let (err, sent) ← run [guardian "/away/status-401"] (some secret)
   check s!"redirect to another origin: {err}" (err == refusal)
   check s!"the secret stops at another origin and does not come back: {sent}"

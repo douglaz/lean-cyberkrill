@@ -477,8 +477,8 @@ theorem requestUrl_ok_iff (guardian url sent : String) (withSecret : Bool) :
 
 /-- After a redirect the API secret is still there exactly when the next URL has the origin of the
 last one. Once dropped it stays dropped, whatever the later hops are. -/
-theorem redirected_authorization (req : HttpRust.Request) (status : Nat) (next : String) :
-    (redirected req status next).headers.filter isAuthorization =
+theorem redirected_authorization (withSecret : Bool) (req : HttpRust.Request) (status : Nat) (next : String) :
+    (redirected withSecret req status next).headers.filter isAuthorization =
       if sameOrigin req.url next then req.headers.filter isAuthorization else #[] := by
   have referer (value : String) : isAuthorization ("Referer", value) = false := by
     simp only [isAuthorization]
@@ -502,6 +502,13 @@ theorem redirected_authorization (req : HttpRust.Request) (status : Nat) (next :
     simp only [Bool.false_or, Bool.false_eq_true, ↓reduceIte, Array.filter_eq_empty_iff]
     intro h _
     cases isAuthorization h <;> simp
+
+/-- When the first request carried the API secret, no redirect sends a `Referer`. -/
+theorem redirected_referer (req : HttpRust.Request) (status : Nat) (next : String) :
+    (redirected true req status next).headers.filter (·.1.toLower == "referer") = #[] := by
+  simp only [redirected, Bool.true_or, ↓reduceIte, Array.filter_filter, Array.filter_eq_empty_iff]
+  intro h _
+  cases same : h.1.toLower == "referer" <;> simp_all
 
 /-- Case and the default port do not change an origin. -/
 example : origin? "https://Guardian.example:8443/config" = some (true, "guardian.example".toList, 8443) ∧

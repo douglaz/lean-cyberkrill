@@ -692,9 +692,13 @@ example : type_of% @validate_duplicatePeers = (∀ (config endpoints : Json) (id
     (_duplicates : ¬ (peers.map (·.peerId)).Nodup),
     (validate config id rpc).isOk = false) := rfl
 
-example : type_of% @redirected_authorization = (∀ (req : HttpRust.Request) (status : Nat) (next : String),
-    (redirected req status next).headers.filter isAuthorization =
+example : type_of% @redirected_authorization = (∀ (withSecret : Bool) (req : HttpRust.Request)
+    (status : Nat) (next : String),
+    (redirected withSecret req status next).headers.filter isAuthorization =
       if sameOrigin req.url next then req.headers.filter isAuthorization else #[]) := rfl
+
+example : type_of% @redirected_referer = (∀ (req : HttpRust.Request) (status : Nat) (next : String),
+    (redirected true req status next).headers.filter (·.1.toLower == "referer") = #[]) := rfl
 
 example : type_of% @sameOrigin_iff = (∀ (a b : String),
     sameOrigin a b = true ↔ ∃ origin, origin? a = some origin ∧ origin? b = some origin) := rfl
