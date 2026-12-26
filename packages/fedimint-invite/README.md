@@ -59,7 +59,8 @@ Where it differs from Fedimint:
 
 - a signature is not checked to be a point on its curve, and a guardian's address is not checked to
   be a URL, so some payloads Fedimint refuses are accepted;
-- a guardian's address is given as the invite writes it, where Fedimint puts it in normal form;
+- a guardian's address is read and written as it is given. Fedimint puts it in normal form, and its
+  writer leaves out the query and fragment and puts fixed words in place of a user name and password;
 - a `fed1…` text with the older bech32 checksum is refused. Fedimint reads one but never writes one;
 - a sum or a v2 denomination that does not fit in 64 bits is refused;
 - v2 ecash needs a note and a federation, and its invite must be for that federation. Fedimint's

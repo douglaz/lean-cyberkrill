@@ -29,7 +29,8 @@ reason is one of these.
 - An API secret in a `fed1…` invite is written and read as Fedimint does, with its own length inside
   the part. The Reference leaves that length out: Fedimint refuses almost every invite with a secret it
   writes, and so does the port, and a few parse with another secret. The Reference shows a secret
-  Fedimint wrote with a stray first character. Invites without a secret are the same in all three.
+  Fedimint wrote with a stray first character. The port and the Reference write the same text for an
+  invite without a secret.
 - The contents of a `fed1…` invite are read by Fedimint's rules: an unknown part is skipped, the first
   federation ID and the first secret count, the last guardian for a peer id counts, lengths are
   minimal and nothing may follow the last part. The Reference stops at an unknown part, uses the last
@@ -38,6 +39,9 @@ reason is one of these.
   scans it for guardian addresses and takes the last 32 bytes as the federation ID, so it can report an
   ID nobody wrote.
 - `fm-encode-invite` refuses an invite without a federation ID or a guardian, which Fedimint does not read.
+- `fm-encode-invite` writes a guardian's address as the JSON gives it, as the Reference does. Fedimint
+  writes it in normal form, without its query and fragment, and with fixed words in place of a user name
+  and password.
 - Not a difference from the Reference, but one from Fedimint: Fedimint also reads a `fed1…` text whose
   checksum is the older bech32 one. It never writes such a text. The port refuses it, so that an accepted
   invite always carries a valid bech32m checksum.
@@ -114,9 +118,11 @@ reason is one of these.
 - When the invite holds an API secret, `fm-fetch-config` sends it to the guardian as Fedimint's own client
   does, as `Authorization: Basic` credentials with the user name `fedimint`. A redirect to another
   scheme, host or port drops it for good. The Reference never sends it, so a federation that needs one
-  refuses it. Without a secret the requests are the same as before. A 401 or 403 is reported as
-  `fmAccessDenied`. A guardian address with a user name and password is refused before any request, with
-  or without a secret.
+  refuses it. After a redirect the port sends no `Referer` when the invite holds a secret, because a guardian
+  can put the secret in a URL. Without a secret each request is as it was, but when an invite lists one peer
+  twice, only its last address is asked. A 401 or 403 from any guardian is reported as `fmAccessDenied`
+  when none gives a configuration. A guardian address with a user name and password is refused before any
+  request, with or without a secret.
 - With an API secret, `fm-fetch-config` also refuses an address (`fmInvalidUrl`) when its host, after
   percent-decoding, holds an ASCII character other than a letter, a digit, `-`, `.` or `_`, or when
   replacing `wss://` with `https://` and then `ws://` with `http://` everywhere in it, as the Reference
