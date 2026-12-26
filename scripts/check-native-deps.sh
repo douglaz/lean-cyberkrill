@@ -61,7 +61,8 @@ printf 'native dependency audit (%s, %s): %s\n' "$([[ $static == 1 ]] && echo st
 symbols=$(nm --defined-only -- "$exe" 2>&1) || usage_error "nm failed for $exe: $symbols"
 secp_entries=(lck_rs_secp_sign lck_secp_sign)
 http_entries=(lck_rs_http_perform lck_rs_http_response_free lck_rs_http_version
-    lck_rs_private_file_write lck_http_request lck_http_version lck_write_private_file)
+    lck_rs_private_file_write lck_rs_ordinary_file_write lck_http_request lck_http_version
+    lck_write_private_file lck_write_ordinary_file)
 case $package in
     app) entries=("${secp_entries[@]}" "${http_entries[@]}") ;;
     secp256k1) entries=("${secp_entries[@]}") ;;
@@ -82,7 +83,7 @@ symbol_type_and_name() {
         }
     '
 }
-binding_prefix='^(lck_rs_secp_|lck_secp_|lck_rs_http_|lck_http_|lck_rs_private_file_|lck_write_private_file)'
+binding_prefix='^(lck_rs_secp_|lck_secp_|lck_rs_http_|lck_http_|lck_rs_(private|ordinary)_file_|lck_write_(private|ordinary)_file)'
 binding_names() {
     symbol_type_and_name | awk -v re="$binding_prefix" -v text_only="${1:-0}" '
         {

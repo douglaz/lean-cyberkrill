@@ -11,28 +11,26 @@ def moveBoundaries : IO Unit := do
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
     price := fun _ _ => throw (IO.userError "unexpected price request")
-    openOrdinaryFile := fun _ => do
-      events.modify (· ++ ["open"])
-      return fun _ => events.modify (· ++ ["json"])
+    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["json"])
     coreClient := fun _ => do
       events.modify (· ++ ["client"])
       throw (IO.userError "unexpected Core client")
     move := fun _ _ _ => do
       events.modify (· ++ ["move"])
       throw (IO.userError "unexpected move") }
-  for (name, extras, error, expected) in [
-      ("missing-fee", [], "missingFee:", ["open"]),
-      ("missing-before-network", ["--network", "bad"], "missingFee:", ["open"]),
-      ("network-before-backend", ["--fee", "1sat", "--network", "bad", "--wallet-file", "x"], "invalidNetwork:", ["open"]),
-      ("floor", ["--fee", "1sat", "--max-amount", "0.1sat"], "lessThanOneSat:", ["open"]),
-      ("typed-fee", ["--fee", "bare"], "feeUnitRequired:", []),
-      ("typed-maximum", ["--max-amount", "broken"], "invalidNumber:", []),
-      ("fee-exclusive", ["--fee-rate", "1sat", "--fee", "1sat"], "invalidArguments:", [])] do
+  for (name, extras, error) in [
+      ("missing-fee", [], "missingFee:"),
+      ("missing-before-network", ["--network", "bad"], "missingFee:"),
+      ("network-before-backend", ["--fee", "1sat", "--network", "bad", "--wallet-file", "x"], "invalidNetwork:"),
+      ("floor", ["--fee", "1sat", "--max-amount", "0.1sat"], "lessThanOneSat:"),
+      ("typed-fee", ["--fee", "bare"], "feeUnitRequired:"),
+      ("typed-maximum", ["--max-amount", "broken"], "invalidNumber:"),
+      ("fee-exclusive", ["--fee-rate", "1sat", "--fee", "1sat"], "invalidArguments:")] do
     events.set []
     let (status, out, err) ← runCase services
       (["onchain-move-utxos", "--inputs", "a:0", "--destination", "destination", "-o", "json"] ++ extras)
     check ("move runtime ordering " ++ name) (status == 1 && out.isEmpty && err.startsWith error &&
-      (← events.get) == expected)
+      (← events.get).isEmpty)
 
   for (extra, error) in [
       (["--wallet-file", "unread"], "unsupportedWalletFile:"),
@@ -42,7 +40,7 @@ def moveBoundaries : IO Unit := do
     let (status, out, err) ← runCase services
       (["onchain-move-utxos", "--inputs", "a:0", "--destination", "destination", "--fee", "1sat", "-o", "json"] ++ extra)
     check ("move backend refusal " ++ error) (status == 1 && out.isEmpty && err.startsWith error &&
-      (← events.get) == ["open"])
+      (← events.get).isEmpty)
   for (value, index, expected) in [
       ("{\"vout\":[{\"n\":9,\"value\":0.00000001},{}]}", 0, some 1000),
       ("{\"txid\":false,\"vout\":[{}, {\"value\":0.00000002}]}", 1, some 2000),

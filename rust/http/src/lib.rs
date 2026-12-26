@@ -8,6 +8,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::{ptr, slice};
 
 mod http;
+mod ordinary_file;
 mod private_file;
 
 /// A borrowed byte slice; `ptr` may be null when `len` is zero.
@@ -145,6 +146,21 @@ pub unsafe extern "C" fn lck_rs_private_file_write(path: LckBytes, content: LckB
         // SAFETY: the caller guarantees readable slices.
         let (path, content) = unsafe { (path.as_slice(), content.as_slice()) };
         private_file::write(path, content)
+    }))
+    .unwrap_or(libc::EIO)
+}
+
+/// Writes ordinary output. Returns 0, or an errno value.
+///
+/// # Safety
+/// Both slices must be readable for the call.
+#[no_mangle]
+pub unsafe extern "C" fn lck_rs_ordinary_file_write(path: LckBytes, content: LckBytes) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller guarantees readable slices.
+        let (path, content) = unsafe { (path.as_slice(), content.as_slice()) };
+        ordinary_file::write(path, content)
+            .map_or_else(|error| error.raw_os_error().unwrap_or(libc::EIO), |()| 0)
     }))
     .unwrap_or(libc::EIO)
 }

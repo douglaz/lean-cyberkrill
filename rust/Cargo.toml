@@ -7,7 +7,7 @@
 # and three static libraries package them, one per kind of executable:
 #
 #   secp/        lck-secp-core: the secp256k1 curve operations over k256
-#   http/        lck-http-core: HTTP(S) over ureq and rustls, and the app's private-file writer
+#   http/        lck-http-core: HTTP(S) over ureq and rustls, and the app's file writers
 #   lck-secp/    liblck_secp.a    = lck-secp-core               (the secp256k1 package alone)
 #   lck-http/    liblck_http.a    = lck-http-core               (the http-rust package alone)
 #   lck-native/  liblck_native.a  = lck-secp-core + lck-http-core (any build with both, the app)

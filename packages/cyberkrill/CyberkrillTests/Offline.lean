@@ -7,8 +7,7 @@ import CyberkrillTests.Support
 namespace CyberkrillTests
 open Cyberkrill Lean
 
-/-- Acquisition failures cannot touch a later boundary. Successful writes use
-the closure returned by the one ordinary open, never the private writer. -/
+/-- Acquisition failures cannot touch a later boundary. An ordinary output uses one write. -/
 def offlineBoundaries : IO Unit := do
   let primary ← getOk "offline primary" ((← load "../fedimint-invite/test-data/primary.json").getArr?)
   counted "offline primary fixtures" primary.size 3
@@ -22,7 +21,7 @@ def offlineBoundaries : IO Unit := do
     readStdin := do events.modify (· ++ ["stdin"]); throw (IO.userError "unavailable")
     readFile := fun p => do events.modify (· ++ ["read:" ++ p]); throw (IO.userError "unavailable")
     pathExists := fun p => do events.modify (· ++ ["exists:" ++ p]); return true
-    openOrdinaryFile := fun p => do events.modify (· ++ ["open:" ++ p]); throw (IO.userError "unavailable")
+    writeOrdinaryFile := fun p _ => do events.modify (· ++ ["write:" ++ p]); throw (IO.userError "unavailable")
     writeFile := fun _ _ => throw (IO.userError "private writer reached") }
   let typedHelp := [
     (["convert-amount", "--as=x", "-hx"], false),
@@ -58,7 +57,7 @@ def offlineBoundaries : IO Unit := do
   let cases := [
     (["onchain-decode-psbt", "source", "--network=bad", "-o", "dest"], [], "invalidNetwork"),
     (["fm-decode-invite", "-o", "dest"], ["stdin"], "inputFailure"),
-    (["fm-decode-invite", invite, "-o", "dest"], ["open:dest"], "outputFailure"),
+    (["fm-decode-invite", invite, "-o", "dest"], ["write:dest"], "outputFailure"),
     (["fm-encode-invite", "source", "-o", "dest"], ["read:source"], "inputFailure"),
     (["onchain-decode-psbt", "source", "-o", "dest"], ["exists:source", "read:source"], "inputFailure")]
   for (args, expected, error) in cases do
@@ -66,17 +65,16 @@ def offlineBoundaries : IO Unit := do
     let (code, out, err) ← runCase service args
     check ("offline error order " ++ error) (code == 1 && out.isEmpty && err.startsWith (error ++ ":"))
     check ("offline boundary events " ++ error) ((← events.get) == expected)
-  -- Opening a file empties it, so a decoder that refuses its input must leave an earlier report alone.
   for command in ["fm-decode-invite", "ln-decode-invoice", "ln-decode-lnurl", "ln-decode-offer", "decode-uri"] do
     events.set []
     let (code, out, err) ← runCase service [command, "bad", "-o", "dest"]
-    check ("offline refused input opens nothing " ++ command) (code == 1 && out.isEmpty && !err.isEmpty &&
+    check ("offline refused input writes nothing " ++ command) (code == 1 && out.isEmpty && !err.isEmpty &&
       err != Error.outputFailure.message ++ "\n" && (← events.get).isEmpty)
   let good := { service with readStdin := pure "{", readFile := fun _ => pure "{" }
   for command in ["fm-encode-invite", "onchain-decode-psbt"] do
     events.set []
     let (code, out, _) ← runCase good [command, "-", "-o", "dest"]
-    check ("offline late open " ++ command) (code == 1 && out.isEmpty &&
+    check ("offline late write " ++ command) (code == 1 && out.isEmpty &&
       (← events.get) == if command == "onchain-decode-psbt" then ["exists:-"] else [])
   for (command, input, content, newline) in [
       ("fm-decode-invite", invite, "", false),
@@ -87,19 +85,17 @@ def offlineBoundaries : IO Unit := do
     let calls ← IO.mkRef 0
     let service := { service with
       readFile := fun p => do events.modify (· ++ ["read:" ++ p]); return content
-      openOrdinaryFile := fun p => do
+      writeOrdinaryFile := fun p value => do
         calls.modify (· + 1)
-        events.modify (· ++ ["open:" ++ p])
-        return fun value => do
-          events.modify (· ++ ["write:" ++ p])
-          written.set value }
+        events.modify (· ++ ["write:" ++ p])
+        written.set value }
     let (code, out, err) ← runCase service [command, input, "-o", "dest"]
-    check ("offline retained writer " ++ command) (code == 0 && out.isEmpty && err.isEmpty && (← calls.get) == 1)
+    check ("offline ordinary writer " ++ command) (code == 0 && out.isEmpty && err.isEmpty && (← calls.get) == 1)
     let value ← written.get
     check ("offline writer newline " ++ command) (!value.isEmpty && value.endsWith "\n" == newline)
     check ("offline final writer event " ++ command) ((← events.get).getLast? == some "write:dest")
     let failing := { service with
-      openOrdinaryFile := fun _ => pure (fun _ => throw (IO.userError "do not disclose this exception")) }
+      writeOrdinaryFile := fun _ _ => throw (IO.userError "do not disclose this exception") }
     let (code, out, err) ← runCase failing [command,input,"-o","dest"]
     check ("offline failed write " ++ command) (code == 1 && out.isEmpty && err == Error.outputFailure.message ++ "\n")
   events.set []
@@ -108,7 +104,7 @@ def offlineBoundaries : IO Unit := do
     readStdin := pure psbt }
   let (code, out, err) ← runCase literalServices ["onchain-decode-psbt", "-"]
   check "offline dash literal" (code == 1 && out.isEmpty && err.startsWith "psbtBase64:" && (← events.get).isEmpty)
-  IO.println "offline injected IO: network/read/open/decode/write order, one writer, failures and dash routing"
+  IO.println "offline injected IO: read/decode/write order, one writer, failures and dash routing"
 
 /-- A number that would be expanded into a power of ten beyond any use, and nesting deep enough
 to exhaust the stack, are refused by every reader of a file or of a node's reply. -/

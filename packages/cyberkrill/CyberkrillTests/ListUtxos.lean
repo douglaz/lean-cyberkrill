@@ -10,9 +10,7 @@ open Lean Cyberkrill
 private def listSplit : IO Unit := do
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
-    openOrdinaryFile := fun _ => do
-      events.modify (· ++ ["open"])
-      return fun _ => events.modify (· ++ ["write"])
+    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["write"])
     readFile := fun _ => do events.modify (· ++ ["read"]); pure "{}"
     coreClient := fun _ => do events.modify (· ++ ["client"]); throw (IO.userError "unexpected Core client")
     listUtxos := fun _ _ _ => do events.modify (· ++ ["rpc"]); throw (IO.userError "unexpected RPC") }
@@ -53,13 +51,11 @@ private def listSplit : IO Unit := do
   check "list split inventory" (count == 126)
   IO.println s!"list split values: {count} injected/parser checks; refusals have zero side effects"
 
-def listBoundaries : IO Unit := do
+def listBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
   listSplit
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
-    openOrdinaryFile := fun _ => do
-      events.modify (· ++ ["open"])
-      return fun _ => events.modify (· ++ ["write"])
+    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["write"])
     readFile := fun _ => do
       events.modify (· ++ ["read"])
       throw (IO.userError "private-wallet-sentinel")
@@ -72,21 +68,20 @@ def listBoundaries : IO Unit := do
     check "list confirmation defaults" (args.minConf == 1 && args.maxConf == 9999999)
   | _ => check "list confirmation defaults" false
   for (args, expected, message) in [
-      (["--network", "bad"], ["open"], "invalidNetwork"),
-      -- The wallet file is compared with the output's name, so it is read first.
-      (["--wallet-file", "unused"], ["read", "open"], "walletReadFailure"),
-      ([], ["open"], "missingSource"),
-      (["--descriptor", "unused", "--bitcoin-dir", "unused"], ["open"], "unsupportedBackend")] do
+      (["--network", "bad"], [], "invalidNetwork"),
+      (["--wallet-file", "unused"], ["read"], "walletReadFailure"),
+      ([], [], "missingSource"),
+      (["--descriptor", "unused", "--bitcoin-dir", "unused"], [], "unsupportedBackend")] do
     events.set []
     let (status, out, err) ← runCase services (["onchain-list-utxos", "-o", "unused"] ++ args)
     check ("list runtime " ++ message) (status == 1 && out.isEmpty && err.startsWith message)
-    check ("list writer before " ++ message) ((← events.get) == expected)
+    check ("list actions before " ++ message) ((← events.get) == expected)
   events.set []
   let (status, out, err) ← runCase services ["onchain-list-utxos", "--network", "bad", "--wallet-file", "unused"]
   check "list network before the wallet file" (status == 1 && out.isEmpty && err.startsWith "invalidNetwork" &&
     (← events.get).isEmpty)
-  let refused := { services with openOrdinaryFile := fun _ => throw (IO.userError "output-secret") }
-  let (status, out, err) ← runCase refused ["onchain-list-utxos", "--network", "bad", "-o", "unused"]
+  let (status, out, err) ← runCase services
+    ["onchain-list-utxos", "--network", "bad", "-o", dir.toString]
   check "list output failure precedence" (status == 1 && out.isEmpty && err.startsWith "outputFailure")
   for args in [["--min-conf", "+0", "--max-conf=4294967295"], ["--min-conf=2", "--max-conf", "1"]] do
     match parseCommand ("onchain-list-utxos" :: args) with

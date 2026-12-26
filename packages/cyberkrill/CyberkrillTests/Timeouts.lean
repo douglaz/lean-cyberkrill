@@ -148,10 +148,10 @@ def timeoutPropagation : IO Unit := do
     check "limits of a history lookup"
       (result.toOption.isNone && (← seen.get) == #[("history", connect, total)])
   IO.println "limits reach a history lookup: 4/4"
-  -- A bad limit is refused while the arguments are read: nothing is asked for and nothing opened.
-  let opened ← IO.mkRef false
-  let guarded := { services with openOrdinaryFile := fun _ => do
-    opened.set true
+  -- A bad limit is refused while the arguments are read: nothing is asked for or written.
+  let wrote ← IO.mkRef false
+  let guarded := { services with writeOrdinaryFile := fun _ _ => do
+    wrote.set true
     throw (IO.userError "unexpected output file") }
   let mut refusals := 0
   for (args, _, _, _) in families do
@@ -164,7 +164,7 @@ def timeoutPropagation : IO Unit := do
       let expected := if args.head? == some "convert-amount" then
         err == invalidTimeout || err.startsWith "invalidArguments:" else err == invalidTimeout
       check s!"refused limit {flags} for {args}: {err}"
-        (status == 1 && out.isEmpty && expected && (← seen.get).isEmpty && !(← opened.get))
+        (status == 1 && out.isEmpty && expected && (← seen.get).isEmpty && !(← wrote.get))
       let (status, out, err) ← runCase guarded (args ++ flags)
       check s!"refused limit {flags} for {args} without an output file: {err}"
         (status == 1 && out.isEmpty && err == invalidTimeout && (← seen.get).isEmpty)

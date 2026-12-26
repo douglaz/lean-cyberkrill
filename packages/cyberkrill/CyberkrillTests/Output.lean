@@ -116,4 +116,106 @@ def outputBoundaries : IO Unit := do
     check s!"output control {i} entropy calls" ((← calls.get) == 1)
   outputEqualsAll
 
+private def ordinaryReportArgs : List String :=
+  ["decode-uri", "bitcoin:?sp=payment&label=" ++ "".pushn 'x' 1600]
+
+def ordinaryOutputChild (path : String) : IO UInt32 :=
+  runWith version productionServices (ordinaryReportArgs ++ ["-o", path])
+
+def ordinaryOutputFiles : IO Unit := IO.FS.withTempDir fun dir => do
+  let (status, report, err) ← runCase productionServices ordinaryReportArgs
+  check "ordinary output report exceeds the file size limit" (status == 0 && err.isEmpty &&
+    report.utf8ByteSize > 1024)
+  IO.FS.writeFile (dir / "expected") report
+  let result ← IO.Process.output { cmd := "sh", args := #["-c", r#"
+set -eux
+cd "$1"
+write() { "$0" --ordinary-output "$1"; }
+printf old > limited
+if (trap '' XFSZ; ulimit -f 1; write limited); then exit 1; fi
+test "$(cat limited)" = old
+for mask in 022 077; do
+  (umask "$mask"; write "new-$mask")
+  cmp expected "new-$mask"
+done
+test "$(stat -c %a new-022)" = 644
+test "$(stat -c %a new-077)" = 600
+umask 022
+for mode in 600 640; do
+  printf old > target
+  chmod "$mode" target
+  before=$(stat -c '%d:%i:%u:%g' target)
+  ln -s target link
+  write link
+  test -L link
+  test "$(stat -c %a target)" = "$mode"
+  test "$(stat -c '%d:%i:%u:%g' target)" != "$before"
+  test "$(stat -c '%u:%g' target)" = "${before#*:*:}"
+  cmp expected target
+  rm link
+done
+ln -s absent dangling
+write dangling
+test -L dangling
+cmp expected absent
+ln target hard
+before=$(stat -c %i target)
+write target
+test "$(stat -c %i target)" = "$before"
+cmp expected hard
+if write /dev/full; then exit 1; fi
+printf old > locked
+chmod 400 locked
+if write locked; then exit 1; fi
+test "$(cat locked)" = old
+{ printf before; write /dev/stdout; printf after; } > shared
+{ printf before; cat expected; printf after; } > expected-shared
+cmp expected-shared shared
+set -- .cyberkrill-*.tmp
+test "$*" = '.cyberkrill-*.tmp'
+test ! -e "$1"
+"#, (← IO.appPath).toString, dir.toString] }
+  check s!"ordinary writer file rules: {result.stderr}" (result.exitCode == 0 && result.stdout.isEmpty)
+  let (status, _, err) ← runCase productionServices (ordinaryReportArgs ++ ["-o", (dir / "nul").toString ++ "\x00suffix"])
+  check "ordinary writer refuses NUL" (status == 1 && err == Error.outputFailure.message ++ "\n" &&
+    !(← (dir / "nul").pathExists))
+
+/-- Failures injected at the request boundary, with the real writer and existing files. -/
+def outputRequestFailures : IO Unit := IO.FS.withTempDir fun dir => do
+  let invites ← getOk "published invites" ((← load "../fedimint-invite/test-data/primary.json").getArr?)
+  let invite ← text invites[0]! "encoded"
+  let report := (dir / "report").toString
+  let raw := (dir / "raw").toString
+  let services := { productionServices with
+    configRequest := fun _ => pure (.error (.transport 7 ""))
+    lnurlRequest := fun _ => pure (.error (.transport 7 ""))
+    coreClient := fun _ => pure { url := "unused" }
+    listUtxos := fun _ _ _ => pure (.error .transport)
+    psbt := fun _ _ _ => pure (.error (.onchain CoreRpc.Error.transport.message))
+    move := fun _ _ _ => pure (.error (.onchain CoreRpc.Error.transport.message)) }
+  let psbt := ["--inputs", "input:0", "--outputs", "destination:1sat"]
+  let rawFlag := ["--psbt-output", raw]
+  IO.FS.writeFile report "old report"
+  IO.FS.writeFile raw "old PSBT"
+  for (args, reason) in [
+      (["fm-fetch-config", invite], "fmAllGuardiansFailed: fmTransport"),
+      (["ln-generate-invoice", "user@wallet.example", "1sat"], "lnurlTransport:"),
+      (["onchain-list-utxos", "--addresses", "address"], "rpcTransport:"),
+      ("onchain-create-psbt" :: psbt ++ rawFlag, "rpcTransport:"),
+      ("onchain-create-funded-psbt" :: psbt ++ rawFlag, "rpcTransport:"),
+      (["onchain-move-utxos", "--inputs", "input:0", "--destination", "address",
+        "--fee", "1sat"] ++ rawFlag, "rpcTransport:")] do
+    let (status, out, err) ← runCase services (args ++ ["-o", report])
+    check s!"{args.head!}: request failure preserves files" (status == 1 && out.isEmpty &&
+      err.startsWith reason && (← IO.FS.readFile report) == "old report" &&
+      (← IO.FS.readFile raw) == "old PSBT")
+  let ready := { services with psbt := fun _ _ _ => pure (.ok ⟨"new PSBT", 0, .null⟩) }
+  let common := "onchain-create-psbt" :: psbt
+  let (status, out, err) ← runCase ready (common ++ ["-o", report, "--psbt-output", "/dev/full"])
+  check "raw PSBT failure leaves report alone" (status == 1 && out.isEmpty &&
+    err == Error.outputFailure.message ++ "\n" && (← IO.FS.readFile report) == "old report")
+  let (status, out, err) ← runCase ready (common ++ ["-o", "/dev/full"] ++ rawFlag)
+  check "raw PSBT written before a report that fails" (status == 1 && out.isEmpty &&
+    err == Error.outputFailure.message ++ "\n" && (← IO.FS.readFile raw) == "new PSBT")
+
 end CyberkrillTests

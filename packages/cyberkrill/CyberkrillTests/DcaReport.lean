@@ -398,8 +398,8 @@ writes nothing once it is refused. -/
 def dcaCommand : IO Unit := do
   let events ← IO.mkRef #[]
   let services := fun (home : Option String) => { productionServices with
-    openOrdinaryFile := fun _ => do
-      events.modify (·.push "open")
+    writeOrdinaryFile := fun _ _ => do
+      events.modify (·.push "write")
       throw (IO.userError "unexpected output file")
     dca := {
       home := pure home

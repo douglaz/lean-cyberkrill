@@ -8,19 +8,17 @@ import HttpRustTestSupport
 namespace CyberkrillTests
 open Cyberkrill Lean HttpRustTestSupport
 
-def fetchConfigOrdering : IO Unit := do
+def fetchConfigOrdering : IO Unit := IO.FS.withTempDir fun dir => do
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
-    openOrdinaryFile := fun _ => do
-      events.modify (· ++ ["open"])
-      throw (IO.userError "synthetic open failure")
+    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["write"])
     configRequest := fun _ => do
       events.modify (· ++ ["network"])
       throw (IO.userError "unexpected network request") }
-  let (status, out, err) ← runCase services ["fm-fetch-config", "malformed", "-o", "unused"]
-  check "config writer before invite decode" (status == 1 && out.isEmpty && err.startsWith "outputFailure:")
-  check "config no action before writer" ((← events.get) == ["open"])
-  IO.println "config injected ordering: 2/2"
+  let (status, out, err) ← runCase services ["fm-fetch-config", "malformed", "-o", dir.toString]
+  check "config output check before invite decode" (status == 1 && out.isEmpty && err.startsWith "outputFailure:")
+  check "config directory makes no request" (← events.get).isEmpty
+  IO.println "config early output refusal"
   -- A guardian's two URLs, and which replies are JSON-RPC rather than a configuration.
   check "config guardian URLs" (FetchConfig.apiUrl "wss://guardian.example/ws/" == "https://guardian.example/ws/" &&
     FetchConfig.configUrl "wss://guardian.example/ws/" == "https://guardian.example/ws/config")

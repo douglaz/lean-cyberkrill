@@ -1,0 +1,364 @@
+// Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
+// Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
+
+use std::ffi::{CString, OsStr};
+use std::fs::{self, File, Metadata, OpenOptions, ReadDir};
+use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, RawFd};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const PROC_FDS: &str = "/proc/self/fd";
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+fn output() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    options
+}
+
+fn close(file: File) -> io::Result<()> {
+    // SAFETY: close consumes this descriptor. Linux releases it even on error.
+    if unsafe { libc::close(file.into_raw_fd()) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+fn direct(mut file: File, content: &[u8], truncate: bool) -> io::Result<()> {
+    if truncate {
+        file.set_len(0)?;
+    }
+    file.write_all(content)?;
+    close(file)
+}
+
+fn same_file(a: &Metadata, b: &Metadata) -> bool {
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+fn fd_path(fd: RawFd) -> PathBuf {
+    Path::new(PROC_FDS).join(fd.to_string())
+}
+
+fn other_open_file(file: &File, old: &Metadata, fds: ReadDir) -> io::Result<Option<RawFd>> {
+    let mut other = None;
+    for entry in fds {
+        let entry = entry?;
+        let Some(fd) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<RawFd>().ok())
+        else {
+            continue;
+        };
+        if fd == file.as_raw_fd() {
+            continue;
+        }
+        match entry.path().metadata() {
+            Ok(metadata) if same_file(old, &metadata) => {
+                // Preserve the shared offset when the shell redirected a standard stream.
+                if fd == libc::STDOUT_FILENO {
+                    return Ok(Some(fd));
+                }
+                if other.is_none() || fd == libc::STDERR_FILENO {
+                    other = Some(fd);
+                }
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(other)
+}
+
+fn direct_open_file(file: File, fd: RawFd, content: &[u8]) -> io::Result<()> {
+    if matches!(fd, libc::STDOUT_FILENO | libc::STDERR_FILENO) {
+        // SAFETY: fcntl borrows fd and returns a new, owned fd on success.
+        let shared = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+        if shared < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: shared is a new fd. Recheck the inode in case fd was reused.
+        let stream = unsafe { File::from_raw_fd(shared) };
+        // SAFETY: F_GETFL reads only the descriptor's flags.
+        let flags = unsafe { libc::fcntl(shared, libc::F_GETFL) };
+        if flags < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if flags & libc::O_ACCMODE != libc::O_RDONLY
+            && same_file(&file.metadata()?, &stream.metadata()?)
+        {
+            return direct(stream, content, false);
+        }
+    }
+    direct(file, content, true)
+}
+
+fn has_access_acl(file: &File) -> io::Result<bool> {
+    // SAFETY: the name is NUL-terminated and a zero-length buffer asks only for the size.
+    let size = unsafe {
+        libc::fgetxattr(
+            file.as_raw_fd(),
+            c"system.posix_acl_access".as_ptr(),
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if size >= 0 {
+        return Ok(true);
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ENODATA | libc::EOPNOTSUPP) => Ok(false),
+        _ => Err(error),
+    }
+}
+
+struct Temporary {
+    path: PathBuf,
+    inode: Option<(u64, u64)>,
+}
+
+impl Temporary {
+    fn create(parent: &Path, target: &Path, mode: u32) -> io::Result<(Self, File)> {
+        loop {
+            let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!(".cyberkrill-{}-{n}.tmp", std::process::id()));
+            if path == target {
+                continue;
+            }
+            match output().create_new(true).mode(mode).open(&path) {
+                Ok(file) => {
+                    let mut temp = Self { path, inode: None };
+                    let metadata = file.metadata()?;
+                    temp.inode = Some((metadata.dev(), metadata.ino()));
+                    return Ok((temp, file));
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn owns_name(&self) -> io::Result<bool> {
+        let current = self.path.symlink_metadata()?;
+        Ok(self.inode == Some((current.dev(), current.ino())))
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        if self.inode.is_none() || self.owns_name().unwrap_or(false) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn cannot_create(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::EACCES | libc::EPERM | libc::EROFS)
+    )
+}
+
+fn cannot_rename(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::EBUSY | libc::EXDEV | libc::EPERM | libc::EACCES)
+    )
+}
+
+fn keep_owner(file: &File, old: &Metadata) -> io::Result<bool> {
+    let new = file.metadata()?;
+    if new.uid() == old.uid() && new.gid() == old.gid() {
+        return Ok(true);
+    }
+    // SAFETY: fchown borrows the live descriptor.
+    if unsafe { libc::fchown(file.as_raw_fd(), old.uid(), old.gid()) } == 0 {
+        return Ok(true);
+    }
+    let err = io::Error::last_os_error();
+    match err.raw_os_error() {
+        Some(libc::EPERM | libc::EACCES | libc::EINVAL) => Ok(false),
+        _ => Err(err),
+    }
+}
+
+fn rename_new(source: &Path, target: &Path) -> io::Result<()> {
+    let source = CString::new(source.as_os_str().as_bytes())?;
+    let target = CString::new(target.as_os_str().as_bytes())?;
+    // SAFETY: both arguments are live C strings. A newly arrived file must never be replaced.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            source.as_ptr(),
+            libc::AT_FDCWD,
+            target.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+fn changed() -> io::Error {
+    io::Error::from_raw_os_error(libc::ESTALE)
+}
+
+/// Returns false if the caller needs to write directly.
+fn replace(
+    path: &Path,
+    content: &[u8],
+    old: Option<&Metadata>,
+    replaceable: bool,
+) -> io::Result<bool> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path.file_name().ok_or_else(changed)?;
+    // Anchor the temporary file and rename to the same directory, even if it is moved.
+    let directory = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+        .open(parent)
+    {
+        Ok(dir) => dir,
+        Err(error) if cannot_create(&error) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let parent = fd_path(directory.as_raw_fd());
+    let target = parent.join(name);
+    let (temp, mut file) =
+        match Temporary::create(&parent, &target, if old.is_some() { 0o600 } else { 0o666 }) {
+            Ok(pair) => pair,
+            Err(error) if cannot_create(&error) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+    file.write_all(content)?;
+    let mut publish = replaceable && !has_access_acl(&file)?;
+    if let Some(old) = old {
+        publish = publish && keep_owner(&file, old)?;
+        if publish {
+            file.set_permissions(fs::Permissions::from_mode(old.mode() & 0o777))?;
+        }
+    }
+    file.sync_all()?;
+    close(file)?;
+    if !temp.owns_name()? {
+        return Err(changed());
+    }
+    if !publish {
+        return Ok(false);
+    }
+    let renamed = if let Some(old) = old {
+        let current = target.symlink_metadata()?;
+        if !same_file(old, &current)
+            || (old.mode(), old.uid(), old.gid(), old.nlink())
+                != (
+                    current.mode(),
+                    current.uid(),
+                    current.gid(),
+                    current.nlink(),
+                )
+        {
+            return Err(changed());
+        }
+        fs::rename(&temp.path, target)
+    } else {
+        rename_new(&temp.path, &target)
+    };
+    match renamed {
+        Ok(()) => Ok(true),
+        Err(error) if cannot_rename(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn proc_fds() -> io::Result<Option<ReadDir>> {
+    match fs::read_dir(PROC_FDS) {
+        Ok(fds) => Ok(Some(fds)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::PermissionDenied
+                    | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn existing(file: File, content: &[u8]) -> io::Result<()> {
+    let old = file.metadata()?;
+    if !old.is_file() {
+        return direct(file, content, false);
+    }
+    let Some(fds) = proc_fds()? else {
+        return direct(file, content, true);
+    };
+    if let Some(fd) = other_open_file(&file, &old, fds)? {
+        return direct_open_file(file, fd, content);
+    }
+    // Find write and sync failures before truncating a file that must stay in place.
+    let replaceable = old.nlink() <= 1 && !has_access_acl(&file)?;
+    let target = fs::read_link(fd_path(file.as_raw_fd()))?;
+    if !same_file(&old, &target.symlink_metadata()?) {
+        return Err(changed());
+    }
+    if replace(&target, content, Some(&old), replaceable)? {
+        Ok(())
+    } else {
+        direct(file, content, true)
+    }
+}
+
+pub fn write(path: &[u8], content: &[u8]) -> io::Result<()> {
+    if path.contains(&0) {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    let path = Path::new(OsStr::from_bytes(path));
+    match output().open(path) {
+        Ok(file) => return existing(file, content),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    match path.symlink_metadata() {
+        Ok(info) if info.is_symlink() => {
+            let file = output().create(true).truncate(false).open(path)?;
+            // Protect data if the target appeared after the first open.
+            if file.metadata()?.len() != 0 {
+                return existing(file, content);
+            }
+            return direct(file, content, false);
+        }
+        Ok(_) => return Err(changed()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    // Path::file_name strips trailing separators and dots. They cannot name a new file.
+    let leaf = path
+        .as_os_str()
+        .as_bytes()
+        .rsplit(|byte| *byte == b'/')
+        .next();
+    if matches!(leaf, Some(b"" | b"." | b"..")) {
+        return Err(io::Error::from_raw_os_error(libc::ENOENT));
+    }
+    if proc_fds()?.is_some() && replace(path, content, None, true)? {
+        return Ok(());
+    }
+    direct(output().create_new(true).open(path)?, content, false)
+}

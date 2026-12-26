@@ -374,6 +374,9 @@ def augurFees (ctx : Context) : IO Unit := withNode .cookie fun node => do
         ((Json.parse original).toOption == some serverRate && (← nat quote "blocks") == 6 &&
           (← str quote "confidence") == "0.80" && (← str quote "network") == "regtest" &&
           !(← str quote "mempool_update_time").isEmpty) quote.compress
+      for (name, command) in [("funded", funded), ("move", move)] do
+        ctx.refuses s!"{name} PSBT that cannot be written" (command ++ augurFlags url ++
+          #["-o", output.toString, "--psbt-output", "/dev/full"]) "outputFailure"
       let results ← [("Augur funded PSBT", funded), ("Augur move", move)].mapM fun (name, command) =>
         ctx.succeeds name (command ++ augurFlags url)
       for result in results do
@@ -415,9 +418,6 @@ def augurFees (ctx : Context) : IO Unit := withNode .cookie fun node => do
         (psbtCommand node "onchain-create-funded-psbt" #["--inputs", coins[1]!.outpoint, "--outputs",
           s!"{destination}:2000000000sats"] ++ augurFlags url ++
           #["-o", output.toString, "--psbt-output", raw.toString]) "rpcError"
-      for (name, command) in [("funded", funded), ("move", move)] do
-        ctx.refuses s!"{name} PSBT that cannot be written" (command ++ augurFlags url ++
-          #["-o", output.toString, "--psbt-output", dir.toString]) "outputFailure"
       ctx.expect "A failure before or after the quote leaves both files alone"
         ((← IO.FS.readFile output) == "keep report" && (← IO.FS.readFile raw) == "keep PSBT")
 
@@ -445,12 +445,13 @@ def createPsbt (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir fun 
   let (json, raw) := (dir / "psbt.json", dir / "psbt.base64")
   let files := #["-o", json.toString, "--psbt-output", raw.toString]
   -- The addresses are regtest's. Read as mainnet's, which is the default, they name no script.
+  IO.FS.writeFile json "old report"
+  IO.FS.writeFile raw "old PSBT"
   ctx.refuses "create-psbt for another network"
     (#["onchain-create-psbt"] ++ connect node "spend" ++ #["--inputs", coins[0]!.outpoint] ++
-      outputs 59999000 ++ #["-o", (dir / "refused.json").toString, "--psbt-output",
-        (dir / "refused.base64").toString]) "psbtRequestMismatch"
-  ctx.expect "a refused create-psbt writes no PSBT and no JSON"
-    (!(← (dir / "refused.base64").pathExists) && (← IO.FS.readFile (dir / "refused.json")).isEmpty)
+      outputs 59999000 ++ files) "psbtRequestMismatch"
+  ctx.expect "a refused create-psbt preserves its two output files"
+    ((← IO.FS.readFile raw) == "old PSBT" && (← IO.FS.readFile json) == "old report")
   ctx.refuses "create-psbt with an input given twice"
     (create coins[0]! 159998000 #["--inputs", coins[0]!.outpoint]) "duplicateInput"
   ctx.refuses "create-psbt with outputs above the input" (create coins[0]! 60000001 #[])
