@@ -2,6 +2,7 @@
 packages/bitcoin/Bitcoin/Base58.lean	@[csimp] private theorem digits_eq_digitsTR : @digits = @digitsTR := by
 packages/bitcoin/Bitcoin/Base58.lean	@[csimp] private theorem readChars_eq_readCharsTR : readChars = readCharsTR := by
 packages/bitcoin/Bitcoin/Base58.lean	@[csimp] private theorem value_eq_valueTR : @value = @valueTR := by
+packages/cyberkrill/Cyberkrill/App.lean	@[extern "lck_write_ordinary_file"]
 packages/cyberkrill/Cyberkrill/PrivateOutput.lean	@[extern "lck_write_private_file"]
 packages/http-rust/HttpRust.lean	@[extern "lck_http_request"]
 packages/http-rust/HttpRust.lean	@[extern "lck_http_version"]

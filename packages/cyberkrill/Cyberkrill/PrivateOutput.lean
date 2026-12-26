@@ -2,7 +2,7 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
--- The writer is in http-rust's native library (rust/src/private_file.rs); the import puts that
+-- The writer is in http-rust's native library (rust/http/src/private_file.rs); the import puts that
 -- library on the link line of every executable that uses it.
 import HttpRust
 

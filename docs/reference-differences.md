@@ -48,9 +48,8 @@ reason is one of these.
 
 **Names of output files**
 - A path for `-o`, `--psbt-output` or `--cache-dir` is refused when it holds Fedimint ecash or repeats 16
-  characters in a row of some inputs, and a file whose name repeats text for Bitcoin Core is created only
-  once that text was accepted ([which inputs](cli-usage.md#fedimint-ecash-and-invites)). The Reference
-  makes no such check.
+  characters in a row of certain inputs. [Fedimint ecash and invites](cli-usage.md#fedimint-ecash-and-invites)
+  lists the comparisons.
 
 **BOLT #11**
 - The signing hash covers the invoice as written, as BOLT #11 says. The Reference hashes a re-encoding,
@@ -98,6 +97,9 @@ reason is one of these.
   The Reference does not make this check.
 
 **Files and flags**
+- Ordinary files are replaced once the result is ready and fully written. The Reference may empty an
+  output file while checking its inputs or waiting for a reply. [Output files](cli-usage.md#output-files)
+  lists the cases that write directly.
 - `generate-mnemonic -o FILE` creates a new file with mode `0600` and refuses an existing path with
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library

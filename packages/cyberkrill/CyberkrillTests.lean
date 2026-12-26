@@ -38,6 +38,11 @@ def main (args : List String) : IO UInt32 := do
   try
     match args with
     | ["--private-output", path] => return ← privateOutputChild path
+    | ["--ordinary-output", path] => return ← ordinaryOutputChild path
+    | ["--ordinary-output-tests"] =>
+      ordinaryOutputFiles
+      outputRequestFailures
+      generateInvoiceOrdering
     | ["--timeout-transfers"] => timeoutTransfers
     | [] =>
       helpers
@@ -46,6 +51,8 @@ def main (args : List String) : IO UInt32 := do
       mnemonicErrors
       wordCountRejections
       outputBoundaries
+      ordinaryOutputFiles
+      outputRequestFailures
       privateOutput
       offlineBoundaries
       jsonLimits

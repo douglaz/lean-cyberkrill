@@ -2,7 +2,7 @@
 # Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 #
 # The native half of http-rust: HTTP(S) over ureq and rustls with the ring provider, and the
-# app's private-file writer. `packages/http-rust/lean_ffi.c` converts Lean objects to the plain C
+# app's file writers. `packages/http-rust/lean_ffi.c` converts Lean objects to the plain C
 # types these functions take. A library crate: the static libraries in ../lck-http and
 # ../lck-native package it (see ../Cargo.toml).
 [package]

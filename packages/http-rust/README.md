@@ -13,8 +13,9 @@ library comes from the build environment.
   the crates they use; no OpenSSL, no compiled-in CA roots). Every network, TLS, CA-file, deadline
   and size decision is made here. The CA bundle read and the name lookup count against the connect
   limit and run on at most eight helper threads at once; a request waits for a free slot within
-  its connect and total limits. The crate also holds the private-file writer the `cyberkrill` app
-  calls (`rust/http/src/private_file.rs`).
+  its connect and total limits. The crate also holds the app's file writers. `private_file.rs`
+  creates new owner-only files. `ordinary_file.rs` handles replacement and
+  [direct writes](../../docs/cli-usage.md#output-files).
 - `lean_ffi.c`: the shim between Lean objects and the Rust functions. It converts strings and byte
   arrays to pointer and length pairs and back, and holds no other logic.
 

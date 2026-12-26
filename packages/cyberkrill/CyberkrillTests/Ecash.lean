@@ -109,7 +109,6 @@ private def Naming.new : IO Naming := do
   let opened ← IO.mkRef 0
   return { opened, services := { productionServices with
     writeFile := fun _ _ => opened.modify (· + 1)
-    openOrdinaryFile := fun _ => do opened.modify (· + 1); return fun _ => pure ()
     writeOrdinaryFile := fun _ _ => opened.modify (· + 1)
     lnurlRequest := fun _ => pure (.error (.transport 7 ""))
     configRequest := fun _ => pure (.error (.transport 7 ""))
@@ -134,9 +133,9 @@ private def Naming.refused (n : Naming) (label input : String) (args : List Stri
 
 private def Naming.allowed (n : Naming) (label input : String) (args : List String) : IO Unit := do
   n.opened.set 0
-  let (_, _, err) ← runCase { n.services with readStdin := pure input } args
-  check s!"{label}: {args.head!} makes its file" ((← n.opened.get) == 1 &&
-    !err.contains Error.ecashName.message)
+  let (code, out, err) ← runCase { n.services with readStdin := pure input } args
+  check s!"{label}: {args.head!} makes its file" (code == 0 && out.isEmpty &&
+    (← n.opened.get) == 1 && !err.contains Error.ecashName.message)
   n.opened.set 0
 
 /-- Every command that names a file or a folder after an argument. -/
@@ -260,11 +259,16 @@ private def ordinaryPaths : IO Unit := do
   let rows ← getOk "BOLT rows" ((← load "../lightning/test-data/bolt11.json").getObjValAs? (Array Json) "valid")
   let invoice ← text rows[0]! "invoice"
   for (command, input) in [("fm-decode-invite", invite), ("fm-decode-invite", long),
-      ("fm-decode-invite", long.toUpper), ("fm-fetch-config", invite), ("ln-decode-invoice", invoice),
+      ("fm-decode-invite", long.toUpper), ("ln-decode-invoice", invoice),
       ("ln-decode-invoice", invoice.toUpper), ("decode-uri", s!"bitcoin:?lightning={invoice}")] do
     n.allowed "named after its input" "" [command, input, "-o", input ++ ".json"]
-  n.allowed "named after an address" ""
-    ["ln-generate-invoice", "someone@wallet.example", "1sat", "-o", "someone@wallet.example.json"]
+  for (args, reason) in [
+      (["fm-fetch-config", invite, "-o", invite ++ ".json"], "fmAllGuardiansFailed: fmTransport"),
+      (["ln-generate-invoice", "someone@wallet.example", "1sat", "-o", "someone@wallet.example.json"],
+        "lnurlTransport:")] do
+    let (code, out, err) ← runCase n.services args
+    check s!"{args.head!}: a matching name reaches the request without writing"
+      (code == 1 && out.isEmpty && err.startsWith reason && (← n.opened.get) == 0)
   let address := "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080"
   let accepting := { n.services with listUtxos := fun _ _ _ => pure (.ok .null) }
   { n with services := accepting }.allowed "named after an address" ""

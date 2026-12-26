@@ -75,6 +75,13 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
   (`outputPathExists`). The Reference overwrites the file with default permissions.
 - Error messages are fixed texts, so a failure never repeats the mnemonic.
 
+### Output files
+
+A command replaces an ordinary output file only after its result is ready and fully written.
+Missing output folders and output paths that name directories are still caught before a request
+by the commands that check their paths early. [Output files](cli-usage.md#output-files) covers
+the direct-write cases and private files.
+
 ### PSBTs
 
 - **Version 2 PSBTs** (BIP370) are decoded; the Reference fails on them.
@@ -97,8 +104,7 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
   - `insufficientFunds`, `wholeSatRequired`.
   - `feeTooHigh`: a fee above **10,000 sat/vB**, Bitcoin Core's own default ceiling, for the size
     predicted from the inputs and outputs. **`--allow-high-fee`** accepts it.
-  - On a refusal nothing is printed and `--psbt-output` is not written; an `-o` file, opened before
-    the checks, is left empty.
+  - A refusal leaves both output files alone. A successful command saves the raw PSBT before its report.
 - **`--network` matters on these commands.** The addresses are read for the network it names
   (default `mainnet`). A regtest, testnet or signet address needs its `--network`; the Reference
   ignores the flag there.

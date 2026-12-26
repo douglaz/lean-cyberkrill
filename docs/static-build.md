@@ -245,8 +245,9 @@ all six ──► cyberkrill
 
 Pure packages never import the two native bindings. Curve operations that pure code needs (PSBT key
 checks, invoice recovery, verification and signing) arrive as a structure of functions, which the app
-fills from `secp256k1`. The only other native code is the app's private-file writer, which creates a
-mode-`0600` file atomically. It is Rust, in http-rust's crate (`rust/http/src/private_file.rs`).
+fills from `secp256k1`. The app's two file writers also live in http-rust's Rust crate.
+`private_file.rs` creates new owner-only files. `ordinary_file.rs` handles replacement and
+[direct writes](cli-usage.md#output-files).
 
 All the Rust code is one Cargo workspace, [`rust/`](../rust/Cargo.toml), with one `Cargo.lock`. An
 executable links one Rust static library at most (two would each carry Rust's standard library and

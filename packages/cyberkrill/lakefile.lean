@@ -21,8 +21,7 @@ require «fedimint-invite» from ".." / "fedimint-invite"
 require «http-rust» from ".." / "http-rust"
 require Cli from ".lake" / "packages" / "Cli"
 
-/-- The private-file writer `Cyberkrill.PrivateOutput` calls is in http-rust's native library:
-an executable links one Rust static library at most. -/
+/-- Both file writers are in http-rust's native library. -/
 lean_lib Cyberkrill
 
 @[default_target]

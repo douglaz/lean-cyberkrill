@@ -7,29 +7,26 @@ import CyberkrillTests.Support
 namespace CyberkrillTests
 open Lean Cyberkrill
 
-def psbtBoundaries : IO Unit := do
+def psbtBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
   let events ← IO.mkRef ([] : List String)
   let base := { productionServices with
     price := fun _ _ => throw (IO.userError "unexpected price request")
     coreClient := fun _ => do events.modify (· ++ ["client"]); throw (IO.userError "unexpected Core client")
-    openOrdinaryFile := fun _ => do
-      events.modify (· ++ ["open"])
-      return fun _ => events.modify (· ++ ["json"])
+    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["json"])
     readFile := fun _ => throw (IO.userError "unexpected read")
     psbt := fun _ _ _ => throw (IO.userError "unexpected RPC") }
   for command in ["onchain-create-psbt", "onchain-create-funded-psbt"] do
     let common := [command, "--inputs", "synthetic:0", "--outputs", "destination:2sats,destination:1sat", "-o", "output"]
-    for extra in [["--network", "bad"], ["--wallet-file", "unread"],
-        ["--descriptor", "ignored", "--bitcoin-dir", "unused"]] do
+    for (extra, error) in [(["--network", "bad"], "invalidNetwork"),
+        (["--wallet-file", "unread"], "unsupportedWalletFile"),
+        (["--descriptor", "ignored", "--bitcoin-dir", "unused"], "unsupportedBackend")] do
       events.set []
-      let (status, _, _) ← runCase base (common ++ extra)
-      check "PSBT early truncate before execution refusal" (status == 1 && (← events.get) == ["open"])
-      events.set []
-      let services := { base with openOrdinaryFile := fun _ => do
-        events.modify (· ++ ["open"]); throw (IO.userError "private-sentinel") }
-      let (status, _, err) ← runCase services (common ++ extra)
-      check "PSBT writer failure precedence" (status == 1 && err == "outputFailure: Cannot write output\n" &&
-        (← events.get) == ["open"])
+      let (status, _, err) ← runCase base (common ++ extra)
+      check "PSBT execution refusal writes nothing" (status == 1 && err.startsWith error &&
+        (← events.get).isEmpty)
+      let (status, _, err) ← runCase base (common ++ extra ++ ["--psbt-output", dir.toString])
+      check "PSBT early raw output refusal" (status == 1 && err == Error.outputFailure.message ++ "\n" &&
+        (← events.get).isEmpty)
     for (outputs, error) in [
         ("destination:1,234.5e2USD", "invalidOutputs:"),
         ("destination:1msat,other:123,45,678INR", "wholeSatRequired:"),
@@ -47,7 +44,7 @@ def psbtBoundaries : IO Unit := do
       events.set []
       let (status, out, err) ← runCase base [command, "--inputs", "synthetic:0", "--outputs", outputs, "-o", "output"]
       check ("PSBT fiat classification/precedence " ++ outputs) (status == 1 && out.isEmpty && err.startsWith error &&
-        (← events.get) == ["open"])
+        (← events.get).isEmpty)
     for flags in [["--fee-rate", "0.00000001"], ["--bitcoin-dir", "unused", "--rpc-user", "private-sentinel"]] do
       events.set []
       let (status, _, _) ← runCase base (common ++ flags)

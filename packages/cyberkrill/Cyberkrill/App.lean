@@ -566,7 +566,11 @@ structure Output where
   stdout : String := ""
   stderr : String := ""
   file : Option (String × String) := none
-  ordinaryFile : Option ((String → IO Unit) × String) := none
+  ordinaryFile : Option (String × String) := none
+  rawPsbtFile : Option (String × String) := none
+
+@[extern "lck_write_ordinary_file"]
+opaque writeOrdinaryFile (path content : @& String) : IO Unit
 
 /-- Internal injection is intentionally absent from CLI flags and environment. -/
 structure Services where
@@ -577,16 +581,11 @@ structure Services where
   readStdin : IO String := do (← IO.getStdin).readToEnd
   readFile : String → IO String := fun path => IO.FS.readFile path
   pathExists : String → IO Bool := fun path => System.FilePath.pathExists path
-  openOrdinaryFile : String → IO (String → IO Unit) := fun path => do
-    let handle ← IO.FS.Handle.mk path .write
-    return fun text => do
-      handle.putStr text
-      handle.flush
   coreClient : RpcFlags → IO CoreRpc.Client := CoreRpc.Client.ofFlags
   listUtxos : CoreRpc.Client → ListUtxos.Args → Option Frozenkrill.Wallet → IO (Except CoreRpc.Error Json) := ListUtxos.fetch
   psbt : CoreRpc.Client → PsbtCommands.Args → Array (String × Bitcoin.Amount) → IO (Except Error PsbtCommands.Result) := PsbtCommands.fetch
   move : CoreRpc.Client → MoveUtxos.Args → Option Bitcoin.Amount → IO (Except Error PsbtCommands.Result) := MoveUtxos.fetch
-  writeOrdinaryFile : String → String → IO Unit := fun path text => IO.FS.writeFile path text
+  writeOrdinaryFile : String → String → IO Unit := Cyberkrill.writeOrdinaryFile
   price : TimeoutConfig → String → IO PriceFeed.Result :=
     fun timeouts currency => PriceFeed.fetch currency (timeouts := timeouts)
   lnurlRequest : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response) := HttpRust.request
@@ -709,10 +708,15 @@ private def maximumWith (services : Services) (text : String) (timeouts : Timeou
       let some amount := amounts[0]? | return .error .invalidArguments
       return .ok amount
 
-private def lightningOutput (text : String) (writer : Option (String → IO Unit)) (newline : Bool) : Output :=
-  match writer with
-  | none => { stdout := text ++ if newline then "\n" else "" }
-  | some write => { ordinaryFile := some (write, text) }
+private def ordinaryOutput (text : String) (path : Option String) (stdoutNewline : Bool) : Output :=
+  match path with
+  | none => { stdout := text ++ if stdoutNewline then "\n" else "" }
+  | some path => { ordinaryFile := some (path, text) }
+
+private def psbtOutput (result : PsbtCommands.Result) (quote : Option Augur.Quote)
+    (report raw : Option String) : Output :=
+  { ordinaryOutput (result.json quote).pretty report false with
+    rawPsbtFile := raw.map (·, result.psbt) }
 
 private def lightningInput (services : Services) (input : Option String) (fromFile : Bool) :
     IO (Except Error String) := do
@@ -725,15 +729,18 @@ private def lightningInput (services : Services) (input : Option String) (fromFi
       else return .ok value
   catch _ => return .error .inputFailure
 
--- Opening the file empties an existing one, so commands that only decode or encode open it once they
--- have the result. The writer is retained until the JSON write completes.
-private def prepareDecodeOutput (services : Services) (path : Option String) :
-    IO (Except Error (Option (String → IO Unit))) := do
-  try
-    match path with
-    | none => return .ok none
-    | some path => return .ok (some (← services.openOrdinaryFile path))
-  catch _ => return .error .outputFailure
+/-- Refuse an existing directory or a missing parent before requesting data. The writer checks
+permissions and follows links when the finished output is ready. -/
+private def plausibleOutputPath (path : Option String) : IO Bool := do
+  let some path := path | return true
+  if path.contains (Char.ofNat 0) then return true
+  let file : System.FilePath := path
+  if ← file.isDir then return false
+  let some parent := file.parent | return true
+  try return (← parent.metadata).type == .dir
+  catch
+    | .noFileOrDirectory .. | .inappropriateType .. => return false
+    | _ => return true
 
 /-- Whether an output file's name repeats a piece of one of these texts. A text that its reader refuses
 may be anything, damaged ecash included, so no file may be named after it. An accepted one is an
@@ -748,18 +755,7 @@ private def executeDecoder (services : Services) (input path : Option String)
   if nameRepeats path (if decoded.isOk then secrets text else [text]) then return .error .ecashName
   match decoded with
   | .error e => return .error e
-  | .ok report =>
-    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-    return .ok (lightningOutput report writer false)
-
-/-- The output of a command whose texts Bitcoin Core reads. The file is created first, as in the
-Reference, unless its name repeats a piece of a text: then only with the finished report, once Bitcoin
-Core has accepted them all. -/
-private def prepareCoreOutput (services : Services) (path : Option String) (rpc : RpcFlags)
-    (texts : List (Option String)) : IO (Except Error (Option (String → IO Unit))) :=
-  if nameRepeats path (rpc.url :: (rpc.bitcoinDir :: texts).filterMap id) then
-    return .ok (path.map fun path text => do (← services.openOrdinaryFile path) text)
-  else prepareDecodeOutput services path
+  | .ok report => return .ok (ordinaryOutput report path false)
 
 /-- The Core client, with an accepted quote for the chain that Core reports when one was asked for. -/
 private def prepareFeeClient (services : Services) (rpc : RpcFlags) (timeouts : TimeoutConfig)
@@ -785,23 +781,20 @@ def execute (version : String) (services : Services)
     -- The output file is created only once the whole report exists.
     match ← DcaReport.generate args services.dca services.stderr with
     | .error e => return .error e
-    | .ok report =>
-      if args.output.isNone then return .ok { stdout := report.pretty ++ "\n" }
-      let .ok writer ← prepareDecodeOutput services args.output | return .error .outputFailure
-      return .ok (lightningOutput report.pretty writer false)
+    | .ok report => return .ok (ordinaryOutput report.pretty args.output true)
   | .fetchConfig invite path timeouts => do
     if nameRepeats path (if (InviteCli.decode invite).isOk then InviteCli.secrets invite else [invite]) then
       return .error .ecashName
-    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
+    unless ← plausibleOutputPath path do return .error .outputFailure
     match ← FetchConfig.fetch invite services.configRequest services.stderr
         (configLimits.withTimeouts timeouts) with
     | .error e => return .error e
-    | .ok result => return .ok (lightningOutput result.pretty writer false)
+    | .ok result => return .ok (ordinaryOutput result.pretty path false)
   | .generateInvoice address input comment path timeouts => do
     let refused := (if (GenerateInvoice.addressUrl address).isOk then [] else [address]) ++
       if (parseBitcoinOrFiat input).isOk then [] else [input]
     if nameRepeats path refused then return .error .ecashName
-    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
+    unless ← plausibleOutputPath path do return .error .outputFailure
     let parsed ← match parseBitcoinOrFiat input with
       | .error e => return .error e | .ok parsed => pure parsed
     let amounts ← match ← convertAmounts services #[parsed] .millisat timeouts with
@@ -809,19 +802,15 @@ def execute (version : String) (services : Services)
     let some amount := amounts[0]? | return .error .invalidArguments
     match ← GenerateInvoice.fetch address amount comment services.lnurlRequest timeouts with
     | .error e => return .error e
-    | .ok result => return .ok (lightningOutput result.pretty writer false)
+    | .ok result => return .ok (ordinaryOutput result.pretty path false)
   | .estimateFee request chain path timeouts => do
     let quote ← match ← Augur.fetch request chain timeouts with
       | .ok quote => pure quote
       | .error error => return .error error
-    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-    return .ok (lightningOutput quote.json.pretty writer false)
+    return .ok (ordinaryOutput quote.json.pretty path false)
   | .moveUtxos args => do
-    let openOutput := prepareCoreOutput services args.output args.rpc
-      ([some args.network, some args.destination, args.walletFile, args.maxAmount, args.augur.map (·.base)] ++
-        args.inputs.toList.map some)
-    let .ok earlyWriter ← if args.augur.isNone then openOutput else pure (.ok none)
-      | return .error .outputFailure
+    unless (← plausibleOutputPath args.output) && (← plausibleOutputPath args.psbtOutput) do
+      return .error .outputFailure
     if args.feeRate.isNone && args.fee.isNone && args.augur.isNone then
       return .error (.onchain "missingFee: Specify either --fee-rate or --fee")
     if let .error error := Augur.checkFeeMethods args.feeRate.isSome args.fee.isSome args.augur.isSome then
@@ -852,21 +841,10 @@ def execute (version : String) (services : Services)
     let args := { args with feeRate := (quote.map (·.rate)).or args.feeRate }
     match ← services.move client args maximum with
     | .error e => return .error e
-    | .ok result =>
-      if let some path := args.psbtOutput then
-        try
-          services.writeOrdinaryFile path result.psbt
-        catch _ => return .error .outputFailure
-      -- With a quote, the report opens last, so that no earlier failure empties it.
-      let .ok writer ← if args.augur.isSome then openOutput else pure (.ok earlyWriter)
-        | return .error .outputFailure
-      return .ok (lightningOutput (result.json quote).pretty writer false)
+    | .ok result => return .ok (psbtOutput result quote args.output args.psbtOutput)
   | .createPsbt args => do
-    let openOutput := prepareCoreOutput services args.output args.rpc
-      ([some args.network, some args.outputs, args.walletFile, args.estimateMode, args.augur.map (·.base)] ++
-        args.inputs.toList.map some)
-    let .ok earlyWriter ← if args.augur.isNone then openOutput else pure (.ok none)
-      | return .error .outputFailure
+    unless (← plausibleOutputPath args.output) && (← plausibleOutputPath args.psbtOutput) do
+      return .error .outputFailure
     if args.augur.isSome then
       unless args.funded do return .error .invalidArguments
       if let .error error := Augur.checkFeeMethods args.feeRate.isSome
@@ -891,22 +869,9 @@ def execute (version : String) (services : Services)
     let args := { args with feeRate := (quote.map (·.rate)).or args.feeRate }
     match ← services.psbt client args outputs with
     | .error e => return .error e
-    | .ok result =>
-      if let some path := args.psbtOutput then
-        try services.writeOrdinaryFile path result.psbt catch _ => return .error .outputFailure
-      -- With a quote, the report opens last, so that no earlier failure empties it.
-      let .ok writer ← if args.augur.isSome then openOutput else pure (.ok earlyWriter)
-        | return .error .outputFailure
-      return .ok (lightningOutput (result.json quote).pretty writer false)
+    | .ok result => return .ok (psbtOutput result quote args.output args.psbtOutput)
   | .listUtxos args => do
-    let readWallet : IO (Option String) := match args.walletFile with
-      | none => pure none
-      | some path => try some <$> services.readFile path catch _ => pure none
-    -- An input like the others, so it is read before a file is created. Without one it is read when needed.
-    let early ← if args.output.isSome then some <$> readWallet else pure none
-    let .ok writer ← prepareCoreOutput services args.output args.rpc
-      [some args.network, args.descriptor, args.addresses, args.walletFile, early.join]
-      | return .error .outputFailure
+    unless ← plausibleOutputPath args.output do return .error .outputFailure
     unless ListUtxos.networkValid args.network do
       return .error (.onchain "invalidNetwork: Expected mainnet, bitcoin, testnet, signet or regtest")
     if args.descriptor.isSome && args.rpc.bitcoinDir.isSome then
@@ -915,9 +880,9 @@ def execute (version : String) (services : Services)
       return .error (.onchain "missingSource: Provide descriptor, addresses or wallet-file")
     let wallet ← match args.walletFile with
       | none => pure none
-      | some _ =>
-        let some content ← early.elim readWallet pure
-          | return .error (.onchain "walletReadFailure: Cannot read wallet export")
+      | some path =>
+        let content ← try services.readFile path catch _ =>
+          return .error (.onchain "walletReadFailure: Cannot read wallet export")
         match Frozenkrill.parse content with
         | .error _ => return .error (.onchain "invalidWallet: Invalid frozenkrill export")
         | .ok wallet => pure (some wallet)
@@ -925,7 +890,7 @@ def execute (version : String) (services : Services)
       return .error (.onchain "rpcTransport: Cannot initialize Core client")
     match ← services.listUtxos (client.withTimeouts args.timeouts) args wallet with
     | .error e => return .error (.onchain e.message)
-    | .ok result => return .ok (lightningOutput result.pretty writer false)
+    | .ok result => return .ok (ordinaryOutput result.pretty args.output false)
   | .version => pure (.ok { stdout := (Lean.Json.mkObj [("version", .str version)]).compress ++ "\n" })
   | .help text => pure (.ok { stdout := text ++ "\n" })
   | .convert input unit timeouts => convertWith services input unit timeouts
@@ -948,10 +913,7 @@ def execute (version : String) (services : Services)
     -- `--skip-api-secret` leaves the secret out of the invite, but it is still in the input. The invite with
     -- the secret is not compared then: it begins like the one without, which may be the name.
     if nameRepeats path (InviteCli.jsonSecret text ++ InviteCli.secrets invite) then return .error .ecashName
-    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-    return .ok (match writer with
-      | none => { stdout := invite ++ "\n" }
-      | some write => { ordinaryFile := some (write, invite ++ "\n") })
+    return .ok (ordinaryOutput (invite ++ "\n") path false)
   | .decodePsbt input net path => do
     let net ← match PsbtCli.network net with
       | .ok net => pure net
@@ -965,10 +927,7 @@ def execute (version : String) (services : Services)
     let text ← match PsbtCli.decode text net with
       | .ok text => pure text
       | .error e => return .error e
-    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-    return .ok (match writer with
-      | none => { stdout := text ++ "\n" }
-      | some write => { ordinaryFile := some (write, text ++ "\n") })
+    return .ok (ordinaryOutput (text ++ "\n") path false)
   | .decodeInvoice input path => executeDecoder services input path LightningCli.decodeInvoice
   | .decodeOffer input path => executeDecoder services input path PaymentLinks.decodeOffer
   | .decodeUri input path => executeDecoder services input path PaymentLinks.decodeUri
@@ -985,8 +944,7 @@ def execute (version : String) (services : Services)
     let invoice ← match LightningCli.encodeInvoice text key with
       | .ok invoice => pure invoice
       | .error e => return .error e
-    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
-    return .ok (lightningOutput invoice writer true)
+    return .ok (ordinaryOutput invoice path true)
   | .mnemonic words path => do
     let .ok size := entropyBytes words | return .error .invalidWordCount
     let entropy ← try services.entropy size catch _ => return .error .entropyFailure
@@ -1013,7 +971,8 @@ def runWith (version : String) (services : Services) (args : List String)
   | .ok out =>
     try
       if let some (path, text) := out.file then services.writeFile path text
-      if let some (write, text) := out.ordinaryFile then write text
+      if let some (path, text) := out.rawPsbtFile then services.writeOrdinaryFile path text
+      if let some (path, text) := out.ordinaryFile then services.writeOrdinaryFile path text
       if !out.stderr.isEmpty then services.stderr out.stderr
       if !out.stdout.isEmpty then services.stdout out.stdout
       return 0

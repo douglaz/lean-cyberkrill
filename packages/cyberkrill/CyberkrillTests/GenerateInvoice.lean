@@ -7,12 +7,10 @@ import CyberkrillTests.Support
 namespace CyberkrillTests
 open Cyberkrill Lean
 
-def generateInvoiceOrdering : IO Unit := do
+def generateInvoiceOrdering : IO Unit := IO.FS.withTempDir fun dir => do
   let events ← IO.mkRef ([] : List String)
   let service := { productionServices with
-    openOrdinaryFile := fun _ => do
-      events.modify (· ++ ["open"])
-      throw (IO.userError "synthetic open failure")
+    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["write"])
     price := fun _ _ => do
       events.modify (· ++ ["price"])
       throw (IO.userError "unexpected price request")
@@ -21,10 +19,10 @@ def generateInvoiceOrdering : IO Unit := do
       throw (IO.userError "unexpected network request") }
   for amount in ["invalid", "1USD", "1sat"] do
     events.set []
-    let (status, out, err) ← runCase service ["ln-generate-invoice", "user@127.0.0.1:19443", amount, "-o", "unused"]
-    check "LNURL output open precedence" (status == 1 && out.isEmpty && err.startsWith "outputFailure:")
-    check "LNURL no action before writer" ((← events.get) == ["open"])
-  IO.println "LNURL injected writer ordering: 3/3"
+    let (status, out, err) ← runCase service ["ln-generate-invoice", "user@127.0.0.1:19443", amount, "-o", (dir / "missing" / "report").toString]
+    check "LNURL output check precedence" (status == 1 && out.isEmpty && err.startsWith "outputFailure:")
+    check "LNURL missing folder makes no request" (← events.get).isEmpty
+  IO.println "LNURL early output refusals: 3/3"
 
 /-- What `ln-generate-invoice` accepts as the service's invoice, on the BOLT #11 examples: the
 one for 20 mBTC that commits to the hash of a description (`L466`), and one that spells its

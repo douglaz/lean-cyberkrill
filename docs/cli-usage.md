@@ -63,8 +63,7 @@ file or folder. When one of them refuses the name, nothing is written.
   compared, not the invite that would hold it. A secret shorter than 16 characters is not found this way:
   choose a name without it yourself.
   It may never repeat the `--comment` of `ln-generate-invoice`, a signing key, or an RPC user name or
-  password given as a flag. When a name repeats text for Bitcoin Core, such as an address, the file is
-  created only once Bitcoin Core has accepted that text.
+  password given as a flag.
 
 A piece of ecash without its beginning, or Base64 ecash in changed letter case, looks like any other
 letters and digits. It is noticed only when the command was also given that text and compares it.
@@ -174,14 +173,12 @@ snapshot is at most five minutes old and at most two minutes ahead of the local 
 
 The JSON includes `fee_rate_sat_vb` rounded up to 0.001 sat/vB, the exact text of the server's
 number in `server_fee_rate_sat_vb`, `blocks`, `confidence`, `mempool_update_time` and `network`.
-Use `-o` to save it. An unusable quote leaves the output file alone and reports the reason.
+Use `-o` to save it.
 
 `onchain-move-utxos` accepts the same Augur flags in place of `--fee-rate` or `--fee`.
 `onchain-create-funded-psbt` accepts them in place of `--fee-rate`, `--conf-target` or
 `--estimate-mode`. Both commands check the quote against the chain Bitcoin Core reports and
-include it as `augur_quote` in the JSON. A refused quote creates no PSBT. With these flags, a
-command that delivers no PSBT leaves existing output files untouched. The 10,000 sat/vB ceiling
-and `--allow-high-fee` apply.
+include it as `augur_quote` in the JSON. The 10,000 sat/vB ceiling and `--allow-high-fee` apply.
 
 The rate is used as `--fee-rate` would use it, so the signed transaction can end up at a different
 one. `onchain-move-utxos` predicts the size as if every input were P2WPKH and every output script
@@ -196,6 +193,33 @@ When you create a PSBT with a quote, the server decides the fee rate within the 
 Use a server you trust or run one yourself.
 The server learns the requesting IP address, the target and the time. How often transactions
 at these rates confirm within the requested target has yet to be measured.
+
+## Output files
+
+`-o` and `--psbt-output` wait for the command's result. An ordinary file is replaced in one
+step after the new content is fully written. An error before that step leaves the old file as
+it was. The replacement keeps the file's owner, group and read, write and execute permissions.
+A symbolic link stays in place while its target is updated. With both flags, the raw PSBT is
+saved first. If its write fails, the report is left alone. An error writing the report can
+leave the new raw PSBT in place.
+
+Some outputs cannot be replaced that way and are written directly, so a failed write can leave them
+incomplete:
+
+- devices, pipes and terminals, and a new file made through a dangling link;
+- a file the program already has open. When standard output or standard error is redirected to that
+  file, the text goes at the stream's position, also with `>>`;
+- a file with more than one hard link or an access control list, or whose owner or group cannot be
+  kept;
+- a file in a folder where you cannot create files or that hands down an access control list, and a
+  file mounted on its own, as into a container;
+- a file on a network drive, a FUSE mount, or any file system other than ext2 to ext4, XFS, Btrfs,
+  F2FS, bcachefs, ZFS, tmpfs and overlayfs;
+- any file when Linux's `/proc` is not available.
+
+If the program is killed during a replacement, a `.cyberkrill-*.tmp` file may stay in the folder.
+
+`generate-mnemonic -o` and `fm-decode-ecash -o` create owner-only files and refuse existing paths.
 
 ## Time limits
 
@@ -262,8 +286,7 @@ A hand-off to a signer goes like this:
    compare its decoded fee with the saved `fee_sats` before anything is broadcast.
 
 Before a PSBT is printed or written, the three commands that create one check what Bitcoin Core
-sent back against what was asked. When a check fails, no result is printed and the
-`--psbt-output` file is not written; an `-o` file, as a rule opened before the checks, is left empty.
+sent back against what was asked.
 
 | Refusal | When |
 |---|---|
