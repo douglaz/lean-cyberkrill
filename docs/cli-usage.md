@@ -167,7 +167,7 @@ cyberkrill onchain-estimate-fee --augur-url "$AUGUR_URL" --augur-blocks 6 --augu
 
 Supply the base URL and a whole confirmation target from 3 to 144 blocks. The confidence is
 `0.05`, `0.20`, `0.50`, `0.80` (default) or `0.95`. The URL can include a base path. Use HTTPS
-or HTTP on loopback. Leave user information, queries and fragments out of the URL. The
+or HTTP on loopback, where `localhost` means `127.0.0.1`. Leave user information, queries and fragments out of the URL. The
 command makes one request to `/fees/target/N` without following redirects.
 It checks that the server names the chain given by `--network` (mainnet by default) and that the
 snapshot is at most five minutes old and at most two minutes ahead of the local clock.
@@ -179,8 +179,14 @@ Use `-o` to save it. An unusable quote leaves the output file alone and reports 
 `onchain-move-utxos` accepts the same Augur flags in place of `--fee-rate` or `--fee`.
 `onchain-create-funded-psbt` accepts them in place of `--fee-rate`, `--conf-target` or
 `--estimate-mode`. Both commands check the quote against the chain Bitcoin Core reports and
-include it as `augur_quote` in the JSON. A refused quote creates no PSBT and leaves existing
-output files untouched. The 10,000 sat/vB ceiling and `--allow-high-fee` apply.
+include it as `augur_quote` in the JSON. A refused quote creates no PSBT. With these flags, a
+command that ends without a PSBT leaves existing output files untouched. The 10,000 sat/vB ceiling and `--allow-high-fee` apply.
+
+The rate is used as `--fee-rate` would use it, so the finished transaction can pay another one.
+`onchain-move-utxos` predicts the size as if every input were P2WPKH and every output 22 bytes of
+script: Taproot inputs then pay more than the rate, and legacy inputs less. For a funded PSBT,
+Bitcoin Core adds change that is too small to keep to the fee. Check `fee_sats`. On testnet4,
+give the PSBT commands `--network testnet`: the quote is still checked against the chain Core reports.
 
 When you create a PSBT with a quote, the server decides the fee rate within the ceiling.
 Use a server you trust or run one yourself.

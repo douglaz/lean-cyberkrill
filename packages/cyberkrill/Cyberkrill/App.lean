@@ -761,33 +761,23 @@ private def prepareCoreOutput (services : Services) (path : Option String) (rpc 
     return .ok (path.map fun path text => do (← services.openOrdinaryFile path) text)
   else prepareDecodeOutput services path
 
-private abbrev OpenOutput := IO (Except Error (Option (String → IO Unit)))
-
-/-- Delay opening the report for an Augur quote. A failure from Core still
-opens the report just as a failure after an explicit fee does. -/
+/-- The Core client, with an accepted quote for the chain that Core reports when one was asked for. -/
 private def prepareFeeClient (services : Services) (rpc : RpcFlags) (timeouts : TimeoutConfig)
-    (request : Option Augur.Request) (allowHighFee : Bool) (openOutput : OpenOutput)
-    (earlyWriter : Option (String → IO Unit)) :
-    IO (Except Error (CoreRpc.Client × Option Augur.Quote × Option (String → IO Unit))) := do
-  let client ← try some <$> services.coreClient rpc catch _ => pure none
-  let coreFailure (error : Error) :
-      IO (Except Error (CoreRpc.Client × Option Augur.Quote × Option (String → IO Unit))) := do
-    if request.isSome then
-      unless (← openOutput).isOk do return .error .outputFailure
-    return .error error
-  let some client := client | return ← coreFailure (.onchain "rpcTransport: Cannot initialize Core client")
+    (request : Option Augur.Request) (allowHighFee : Bool) :
+    IO (Except Error (CoreRpc.Client × Option Augur.Quote)) := do
+  let client ← try services.coreClient rpc catch _ =>
+    return .error (.onchain "rpcTransport: Cannot initialize Core client")
   let client := client.withTimeouts timeouts
-  let some request := request | return .ok (client, none, earlyWriter)
+  let some request := request | return .ok (client, none)
   let chain ← match ← client.getBlockchainInfo with
     | .ok chain => pure chain
-    | .error error => return ← coreFailure (.onchain error.message)
+    | .error error => return .error (.onchain error.message)
   let quote ← match ← Augur.fetch request chain.chain timeouts with
     | .ok quote => pure quote
     | .error error => return .error error
   if !allowHighFee && quote.rate.msat > 1000 * Bitcoin.Fee.ceilingRate then
     return .error PsbtCommands.feeTooHigh
-  let .ok writer ← openOutput | return .error .outputFailure
-  return .ok (client, some quote, writer)
+  return .ok (client, some quote)
 
 def execute (version : String) (services : Services)
     (configLimits : FetchConfig.Limits := {}) : Command → IO (Except Error Output)
@@ -855,14 +845,17 @@ def execute (version : String) (services : Services)
       | .ok maximum => pure maximum
     if args.augur.isSome && maximum.any (fun cap => cap.msat == 0) then
       return .error MoveUtxos.emptySelection
-    let (client, quote, writer) ← match ← prepareFeeClient services args.rpc args.timeouts
-        args.augur args.allowHighFee openOutput earlyWriter with
+    let (client, quote) ← match ← prepareFeeClient services args.rpc args.timeouts
+        args.augur args.allowHighFee with
       | .ok prepared => pure prepared
       | .error error => return .error error
     let args := { args with feeRate := (quote.map (·.rate)).or args.feeRate }
     match ← services.move client args maximum with
     | .error e => return .error e
     | .ok result =>
+      -- With a quote, the report opens once there is a PSBT to report.
+      let .ok writer ← if args.augur.isSome then openOutput else pure (.ok earlyWriter)
+        | return .error .outputFailure
       if let some path := args.psbtOutput then
         try
           services.writeOrdinaryFile path result.psbt
@@ -891,14 +884,17 @@ def execute (version : String) (services : Services)
     let outputs ← match ← outputsWith services args.outputs args.timeouts net with
       | .error e => return .error e
       | .ok outputs => pure outputs
-    let (client, quote, writer) ← match ← prepareFeeClient services args.rpc args.timeouts
-        args.augur args.allowHighFee openOutput earlyWriter with
+    let (client, quote) ← match ← prepareFeeClient services args.rpc args.timeouts
+        args.augur args.allowHighFee with
       | .ok prepared => pure prepared
       | .error error => return .error error
     let args := { args with feeRate := (quote.map (·.rate)).or args.feeRate }
     match ← services.psbt client args outputs with
     | .error e => return .error e
     | .ok result =>
+      -- With a quote, the report opens once there is a PSBT to report.
+      let .ok writer ← if args.augur.isSome then openOutput else pure (.ok earlyWriter)
+        | return .error .outputFailure
       if let some path := args.psbtOutput then
         try services.writeOrdinaryFile path result.psbt catch _ => return .error .outputFailure
       return .ok (lightningOutput (result.json quote).pretty writer false)

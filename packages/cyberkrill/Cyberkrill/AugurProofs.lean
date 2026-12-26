@@ -216,6 +216,10 @@ theorem checkFeeMethods_conflict (explicit secondary augur : Bool) :
 example : checkFeeMethods false false true = .ok () := rfl
 example : checkFeeMethods true false true = .error feeConflict := rfl
 
+-- What a number token means, written out: the digits without the point, and the power of ten in msat.
+example : rateDecimal "0.1541" = some ⟨1541, -1⟩ := by decide
+example : rateDecimal "1.54e-2" = some ⟨154, -1⟩ := by decide
+example : rateDecimal "12.5E+3" = some ⟨125, 5⟩ := by decide
 example : (roundedMsat ⟨1541, -1⟩).toOption = some 155 := by decide
 example : roundedMsat ⟨0, 0⟩ = .error invalidRate := rfl
 

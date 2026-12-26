@@ -411,8 +411,12 @@ def augurFees (ctx : Context) : IO Unit := withNode .cookie fun node => do
         (#["onchain-move-utxos", "--rpc-url", node.url "spend", "--network", "regtest",
           "--inputs", coins[1]!.outpoint, "--destination", destination] ++ augurFlags url ++
           #["-o", output.toString, "--psbt-output", raw.toString]) "rpcHttp"
-      ctx.expect "A Core failure still opens the report file before returning"
-        ((← IO.FS.readFile output).isEmpty && (← IO.FS.readFile raw) == "keep PSBT")
+      ctx.refuses "Core refuses to fund a PSBT at a quoted rate"
+        (psbtCommand node "onchain-create-funded-psbt" #["--inputs", coins[1]!.outpoint, "--outputs",
+          s!"{destination}:2000000000sats"] ++ augurFlags url ++
+          #["-o", output.toString, "--psbt-output", raw.toString]) "rpcError"
+      ctx.expect "A Core failure before or after the quote leaves both files alone"
+        ((← IO.FS.readFile output) == "keep report" && (← IO.FS.readFile raw) == "keep PSBT")
 
 /-- Core mined the PSBT; it spent these inputs, paid these outputs and left this fee. -/
 def expectMined (ctx : Context) (node : Node) (name psbt : String) (inputs : Array String)
