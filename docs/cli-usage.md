@@ -190,7 +190,11 @@ On testnet4, give the PSBT commands `--network testnet`: the quote is still chec
 chain Core reports.
 
 When you create a PSBT with a quote, the server decides the fee rate within the ceiling.
-Use a server you trust or run one yourself.
+Use a server you trust or run one yourself. Run
+[bitcoin-augur-rust](https://github.com/douglaz/bitcoin-augur-rust) `0.2.0` or later: `0.1.0` does not
+name its network, so its quotes are refused, and it can make its Bitcoin node run out of memory.
+If `rpcwhitelist` limits the server's user on the node, it must allow `getmempoolentry`.
+
 The server learns the requesting IP address, the target and the time. How often transactions
 at these rates confirm within the requested target has yet to be measured.
 
@@ -200,8 +204,8 @@ at these rates confirm within the requested target has yet to be measured.
 step after the new content is fully written. An error before that step leaves the old file as
 it was. The replacement keeps the file's owner, group and read, write and execute permissions.
 A symbolic link stays in place while its target is updated. With both flags, the raw PSBT is
-saved first. If its write fails, the report is left alone. An error writing the report can
-leave the new raw PSBT in place.
+saved first. If its write fails, the report is left alone, unless both flags name the same file and
+it is written directly. An error writing the report can leave the new raw PSBT in place.
 
 Some outputs cannot be replaced that way and are written directly, so a failed write can leave them
 incomplete:
@@ -215,6 +219,7 @@ incomplete:
   file mounted on its own, as into a container;
 - a file on a network drive, a FUSE mount, or any file system other than ext2 to ext4, XFS, Btrfs,
   F2FS, bcachefs, ZFS, tmpfs and overlayfs;
+- a new file where the file system has no rename that refuses to replace, such as older ZFS;
 - any file when Linux's `/proc` is not available.
 
 If the program is killed during a replacement, a `.cyberkrill-*.tmp` file may stay in the folder.

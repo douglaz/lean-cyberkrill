@@ -213,9 +213,11 @@ done
 printf before > shared
 sh -c 'exec "$0" --ordinary-output /dev/stderr 1<shared 2>>shared' "$0"
 { printf before; cat expected; } | cmp - shared
-printf before > shared
-sh -c 'exec "$0" --ordinary-output /dev/stderr 1<>shared 2>>shared' "$0"
-{ printf before; cat expected; } | cmp - shared
+for path in /dev/stderr /proc/self/fd/./2; do
+  printf before > shared
+  sh -c 'exec "$0" --ordinary-output "$1" 1<>shared 2>>shared' "$0" "$path"
+  { printf before; cat expected; } | cmp - shared
+done
 test -z "$(find . -name '.cyberkrill-*.tmp' -print)"
 mkdir collisions
 printf old > collisions/target
