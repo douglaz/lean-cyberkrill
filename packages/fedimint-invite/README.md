@@ -120,4 +120,4 @@ counts. Fedimint publishes no complete example of either ecash format.
 ## Stability
 
 `ProofPin` is the stability contract: a pinned statement does not change without a
-version bump. Everything else may change between versions. Current version: `1.1.0`.
+version bump. Everything else may change between versions. Current version: `1.2.0`.

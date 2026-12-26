@@ -95,4 +95,4 @@ They aim to run in constant time; nothing here proves or measures that signing d
 ## Stability
 
 Changes to the pinned statements and to the public function names or argument
-conventions come with a version bump. Current version: `1.1.0`.
+conventions come with a version bump. Current version: `1.2.0`.
