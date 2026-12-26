@@ -6,7 +6,7 @@ import Lake
 open Lake DSL
 
 package bitcoin where
-  version := v!"1.2.0"
+  version := v!"1.3.0"
   description := "Bitcoin encodings: hex, CompactSize, base58, bech32, addresses, amounts, transactions, PSBT, BIP39, SLIP-132, fee estimation"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]

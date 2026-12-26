@@ -309,7 +309,7 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
   let result ← lookup "/status-404" "2024-01-31"
   check "no price for an error status" (noPrice result &&
     (← urls.get) == #["/status-404?date=31-01-2024"] && (← sleeps.get) == #[300] &&
-    (← agents.get) == #["cyberkrill/1.2.0"])
+    (← agents.get) == #["cyberkrill/1.3.0"])
   check "no price for a throttled lookup" (noPrice (← lookup "/status-429" "2024-01-31"))
   -- A date that is not a day asks nothing.
   let result ← lookup "/status-404" "unknown"

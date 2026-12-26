@@ -7,7 +7,7 @@ open Lake DSL
 open System (FilePath)
 
 package «http-rust» where
-  version := v!"1.2.0"
+  version := v!"1.3.0"
   description := "HTTP(S) client over Rust's ureq and rustls"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
