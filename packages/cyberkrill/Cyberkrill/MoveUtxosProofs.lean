@@ -157,10 +157,10 @@ theorem select_some_empty_iff (values : Array (CoreRpc.Input × Amount)) (m : Am
 
 /-- The fee is the predicted one or the given one rounded down to a whole satoshi, and is refused
 unless exactly one is given. -/
-theorem resolveFee_spec (inputs : Nat) (feeRate fee : Option Amount) (a : Amount) :
-    resolveFee inputs feeRate fee = .ok a ↔
+theorem resolveFee_spec (weight : Nat) (feeRate fee : Option Amount) (a : Amount) :
+    resolveFee weight feeRate fee = .ok a ↔
       (∃ rate, feeRate = some rate ∧ fee = none ∧
-        a = Fee.estimateFee (Fee.estimateWeight inputs 1) rate) ∨
+        a = Fee.estimateFee weight rate) ∨
       (∃ given s, feeRate = none ∧ fee = some given ∧ a = Amount.ofSats s ∧
         s * 1000 ≤ given.msat ∧ given.msat < (s + 1) * 1000) := by
   cases feeRate <;> cases fee <;> simp [resolveFee, eq_comm]
@@ -229,41 +229,44 @@ private theorem accept_ok {net : Option Address.Network} {destination : String} 
     | ok opt =>
       cases opt with
       | none =>
-        cases within : PsbtCommands.withinCeiling allow tx (p.fee.msat / 1000) <;>
-          simp_all
+        cases within : withinCeiling allow p.weight (p.fee.msat / 1000) <;> simp_all
       | some total =>
         by_cases same : total * 1000 = p.total.msat
-        · cases within : PsbtCommands.withinCeiling allow tx (p.fee.msat / 1000) <;>
-            simp_all
+        · cases within : withinCeiling allow p.weight (p.fee.msat / 1000) <;> simp_all
         · simp [checked, same, throw, throwThe, MonadExceptOf.throw] at h
 
-private theorem plan_ok {values : Array (CoreRpc.Input × Amount)} {maximum feeRate fee : Option Amount}
-    {p : Plan} (h : plan values maximum feeRate fee = .ok p) :
+private theorem choose_ok {values : Array (CoreRpc.Input × Amount)} {maximum : Option Amount}
+    {selection : Array CoreRpc.Input × Amount} (h : choose values maximum = .ok selection) :
     PsbtCommands.distinct (values.map (·.1)) = true ∧
       (∀ entry ∈ values.toList, entry.2.msat % 1000 = 0) ∧
-      select (order values maximum) maximum = (p.selected, p.total) ∧
-      resolveFee p.selected.size feeRate fee = .ok p.fee ∧ computeOutput p.total p.fee = .ok p.output := by
-  unfold plan at h
+      select (order values maximum) maximum = selection := by
+  unfold choose at h
   by_cases d : PsbtCommands.distinct (values.map (·.1)) = true
-  · simp only [d, ite_true, bind, Except.bind, pure, Except.pure] at h
-    by_cases whole : values.toList.all (fun entry => entry.2.msat % 1000 == 0) = true
+  · by_cases whole : values.toList.all (fun entry => entry.2.msat % 1000 == 0) = true
     · have allWhole : ∀ entry ∈ values.toList, entry.2.msat % 1000 = 0 := by
         intro entry mem
         simpa using List.all_eq_true.mp whole entry mem
-      simp only [whole, ite_true] at h
+      refine ⟨d, allWhole, ?_⟩
       by_cases empty : (select (order values maximum) maximum).fst.isEmpty = true
-      · simp [empty, throw, throwThe, MonadExceptOf.throw] at h
-      · cases settled : resolveFee (select (order values maximum) maximum).fst.size feeRate fee with
-        | error _ => simp [empty, settled] at h
-        | ok paid =>
-          cases sent : computeOutput (select (order values maximum) maximum).snd paid with
-          | error _ => simp [empty, settled, sent] at h
-          | ok out =>
-            simp only [empty, settled, sent, Bool.false_eq_true, ite_false, Except.ok.injEq] at h
-            subst h
-            exact ⟨d, allWhole, rfl, settled, sent⟩
-    · simp [whole, throw, throwThe, MonadExceptOf.throw] at h
+      · simp [d, whole, empty, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+      · simpa [d, whole, empty, bind, Except.bind, pure, Except.pure] using h
+    · simp [d, whole, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
   · simp [d, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+
+private theorem plan_ok {selection : Array CoreRpc.Input × Amount} {weight : Nat}
+    {feeRate fee : Option Amount} {p : Plan} (h : plan selection weight feeRate fee = .ok p) :
+    selection = (p.selected, p.total) ∧
+      resolveFee weight feeRate fee = .ok p.fee ∧ computeOutput p.total p.fee = .ok p.output := by
+  rcases selection with ⟨selected, total⟩
+  cases settled : resolveFee weight feeRate fee with
+  | error _ => simp [plan, settled, bind, Except.bind] at h
+  | ok paid =>
+    cases sent : computeOutput total paid with
+    | error _ => simp [plan, settled, sent, bind, Except.bind] at h
+    | ok out =>
+      simp [plan, settled, sent, bind, Except.bind, pure, Except.pure] at h
+      subst p
+      exact ⟨rfl, rfl, sent⟩
 
 private theorem map_of_filterMap {α β : Type} (f : α → Option β) :
     ∀ l : List α, (l.filterMap f).length = l.length → l.map f = (l.filterMap f).map some
@@ -284,9 +287,11 @@ satoshis, the transaction spends exactly those chosen inputs in order and each w
 outpoint, and its one output and the fee reported add up to exactly what those chosen inputs
 are worth. -/
 theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum feeRate fee : Option Amount}
-    {p : Plan} {net : Option Address.Network} {destination : String} {allow : Bool} {psbt : String}
+    {selection : Array CoreRpc.Input × Amount} {weight : Nat} {p : Plan}
+    {net : Option Address.Network} {destination : String} {allow : Bool} {psbt : String}
     {result : PsbtCommands.Result}
-    (planned : plan values maximum feeRate fee = .ok p)
+    (chosenInputs : choose values maximum = .ok selection)
+    (planned : plan selection weight feeRate fee = .ok p)
     (accepted : accept net destination allow p psbt = .ok result) :
     ∃ tx fields chosen rest,
       PsbtCli.inspect psbt = .ok (tx, fields) ∧ result.psbt = psbt ∧
@@ -296,12 +301,13 @@ theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum fee
       chosen.map (fun entry => PsbtCommands.outpoint entry.1) = (outpoints tx).map some ∧
       (outpoints tx).Nodup ∧ tx.outputs.size = 1 ∧
       (totalOut tx + result.feeSats) * 1000 = sum chosen := by
-  obtain ⟨apart, allWhole, selection, settled, sent⟩ := plan_ok planned
+  obtain ⟨apart, allWhole, tookSelection⟩ := choose_ok chosenInputs
+  obtain ⟨plannedSelection, settled, sent⟩ := plan_ok planned
   obtain ⟨rfl, tx, fields, node⟩ := accept_ok accepted
   obtain ⟨seen, network, request, -, asked, fits⟩ := exact_ok node
   obtain ⟨chosen, rest, sub, perm, took⟩ := select_conserves values maximum
   obtain ⟨locktime, sequences, spent, paid⟩ := (matchesRequest_spec .exact request tx).mp fits
-  rw [selection, Prod.mk.injEq] at took
+  rw [tookSelection, plannedSelection, Prod.mk.injEq] at took
   obtain ⟨selected, total⟩ := took
   refine ⟨tx, fields, chosen, rest, seen, rfl, locktime, sequences, sub, perm,
     fun entry mem => allWhole entry ((order_perm values maximum).subset (sub.subset mem)), ?_⟩
@@ -368,10 +374,10 @@ example : selected (some ⟨3000⟩) = (#[0, 2], 4000) := by simp [selected, sel
 example : selected (some ⟨6000⟩) = (#[0, 2, 1], 5000) := by simp [selected, select, offered_order]
 example : sum offered.toList < 6000 ∧ ¬ sum offered.toList < 5000 := by decide
 
-example : resolveFee 1 (some ⟨1150⟩) none = .ok ⟨127000⟩ := by decide
-example : resolveFee 1 none (some ⟨1999⟩) = .ok ⟨1000⟩ := by decide
-example : resolveFee 1 none none = .error (.onchain "missingFee: Specify either --fee-rate or --fee") ∧
-    resolveFee 1 (some ⟨1000⟩) (some ⟨1000⟩) =
+example : resolveFee 438 (some ⟨1150⟩) none = .ok ⟨127000⟩ := by decide
+example : resolveFee 438 none (some ⟨1999⟩) = .ok ⟨1000⟩ := by decide
+example : resolveFee 438 none none = .error (.onchain "missingFee: Specify either --fee-rate or --fee") ∧
+    resolveFee 438 (some ⟨1000⟩) (some ⟨1000⟩) =
       .error (.onchain "feeConflict: Specify only one fee method") := by decide
 
 example : computeOutput ⟨5000⟩ ⟨4000⟩ = .ok ⟨1000⟩ := by decide
@@ -386,10 +392,11 @@ private def coins : Array (CoreRpc.Input × Amount) := #[
   ({ txid := "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", vout := 0 }, ⟨5000000⟩),
   ({ txid := "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", vout := 1 }, ⟨3000000⟩)]
 
-private def handed (values : Array (CoreRpc.Input × Amount)) (psbt : String) : Except Error (Nat × Nat) :=
-  (plan values none none (some ⟨1000000⟩)).bind fun planned =>
-    (accept (some .regtest) "bcrt1qq5zs2pg9q5zs2pg9q5zs2pg9q5zs2pg9ajutfp" false planned psbt).map
-      fun result => (planned.total.msat, result.feeSats)
+private def handed (values : Array (CoreRpc.Input × Amount)) (psbt : String) : Except Error (Nat × Nat) := do
+  let selection ← choose values none
+  let planned ← plan selection 710 none (some ⟨1000000⟩)
+  let result ← accept (some .regtest) "bcrt1qq5zs2pg9q5zs2pg9q5zs2pg9q5zs2pg9ajutfp" false planned psbt
+  return (planned.total.msat, result.feeSats)
 
 private def honest : String :=
   "cHNidP8BAHsCAAAAAqGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhAAAAAAD/////oqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqIBAAAAAP////8BWBsAAAAAAAAWABQFBQUFBQUFBQUFBQUFBQUFBQUFBQAAAAAAAAAA"
@@ -405,6 +412,6 @@ private def fractionalCoins : Array (CoreRpc.Input × Amount) := #[
   ({ txid := "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", vout := 0 }, ⟨500500⟩),
   ({ txid := "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", vout := 1 }, ⟨500500⟩)]
 
-example : ((plan fractionalCoins none none (some ⟨1000⟩)).map fun _ => ()) = .error .wholeSatRequired := by decide +kernel
+example : ((choose fractionalCoins none).map fun _ => ()) = .error .wholeSatRequired := by decide +kernel
 
 end Cyberkrill.MoveUtxos

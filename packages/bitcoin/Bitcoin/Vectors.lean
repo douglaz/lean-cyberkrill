@@ -226,4 +226,43 @@ example : Fee.estimateFee 4 ⟨499⟩ = ⟨0⟩ := by decide
 -- The ceiling for one input and one output, 110 virtual bytes at 10000 sat each.
 example : Fee.aboveCeiling 1100000 1 1 = false ∧ Fee.aboveCeiling 1100001 1 1 = true := by decide
 
+/-! ## Unlocking sizes (standard script templates and BIP141 weight) -/
+
+private def key : Array UInt8 := #[0x21, 0x02] ++ Array.replicate 32 0
+private def multi : ByteArray := ⟨#[0x52] ++ key ++ key ++ key ++ #[0x53, 0xae]⟩
+private def wideMulti : ByteArray :=
+  ⟨#[0x52] ++ (Array.replicate 8 key).foldl (· ++ ·) #[] ++ #[0x58, 0xae]⟩
+private def program20 : ByteArray := ⟨Array.replicate 20 0⟩
+private def wpkh : ByteArray := Address.witnessScript 0 program20
+private def wsh : ByteArray := Address.witnessScript 0
+  ((Hex.decode "0aaae698d9189c7507a84f8af3221be5ee8073b73d5dda419e971cb683ea4a3a").getD ByteArray.empty)
+private def p2sh (hash : String) : ByteArray := Address.p2shScript ((Hex.decode hash).getD ByteArray.empty)
+private def wrapWpkh : ByteArray := p2sh "67c10d4d1092750f0d3aa4aa7152f90da1e74248"
+private def wrapMulti : ByteArray := p2sh "f92297ba22740f23e1d81836f0cab1c805e92b03"
+private def wrapWide : ByteArray := p2sh "2f26f53067b874bd28303d030c799a06a4e64ded"
+private def wrapWsh : ByteArray := p2sh "79d0e9bac78fe66a5912abd1fbbc0af68eeb2d66"
+
+example : Fee.inputSize ⟨key ++ #[0xac]⟩ = some ⟨73, none⟩ := by decide
+example : Fee.inputSize ⟨#[0x41, 0x04] ++ Array.replicate 64 0 ++ #[0xac]⟩ =
+    some ⟨73, none⟩ := by decide
+example : Fee.inputSize (Address.p2pkhScript program20) = some ⟨107, none⟩ := by decide
+example : Fee.inputSize wpkh = some ⟨0, some 108⟩ := by decide
+example : Fee.inputSize (Address.witnessScript 1 ⟨Array.replicate 32 1⟩) =
+    some ⟨0, some 66⟩ := by decide
+example : Fee.inputSize multi = some ⟨147, none⟩ := by decide
+example : Fee.inputSize wrapWpkh (some wpkh) = some ⟨23, some 108⟩ := by decide +kernel
+example : Fee.inputSize wrapMulti (some multi) = some ⟨254, none⟩ := by decide +kernel
+example : Fee.inputSize wrapWide (some wideMulti) = some ⟨425, none⟩ := by decide +kernel
+example : Fee.inputSize wsh none (some multi) = some ⟨0, some 254⟩ := by decide +kernel
+example : Fee.inputSize wrapWsh (some wsh) (some multi) = some ⟨35, some 254⟩ := by decide +kernel
+example : Fee.inputSize wrapMulti (some wpkh) = none ∧ Fee.inputSize wrapWpkh = none ∧
+    Fee.inputSize wsh none (some ⟨#[0x51] ++ key ++ #[0x51, 0xae]⟩) = none := by decide +kernel
+example : Fee.inputSize (multi ++ ⟨#[0]⟩) = none ∧
+    Fee.inputSize ⟨#[0x52] ++ key ++ #[0x51, 0xae]⟩ = none := by decide
+
+example : Fee.transactionWeight [⟨107, none⟩, ⟨0, some 108⟩] [34] = 1079 := by decide
+set_option maxRecDepth 2048 in
+example : Fee.transactionWeight (List.replicate 253 ⟨0, none⟩) (List.replicate 253 253) =
+    308716 := by decide
+
 end Bitcoin.Vectors

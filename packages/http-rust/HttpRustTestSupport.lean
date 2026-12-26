@@ -21,7 +21,8 @@ def Endpoint.url (endpoint : Endpoint) : String :=
 /-- Start, wait for READY, run the callback, then stop and reap the server and remove
 its private artifacts, even on exceptions. stderr is inherited, never an undrained pipe.
 The child also stops on stdin EOF if its launcher is killed. -/
-def withEndpoint {α : Type} (tls : Bool) (action : Endpoint → IO α) : IO α := do
+def withEndpoint {α : Type} (tls : Bool) (action : Endpoint → IO α)
+    (script : Option String := none) : IO α := do
   let dir ← IO.FS.createTempDir
   let cert := dir / "ca.crt"
   let key := dir / "server.key"
@@ -40,7 +41,8 @@ def withEndpoint {α : Type} (tls : Bool) (action : Endpoint → IO α) : IO α 
     let child ← IO.Process.spawn {
       cmd := "python3"
       args := #["-I", "../http-rust/test/responder.py"] ++
-        (if tls then #["--tls", "--cert", cert.toString, "--key", key.toString] else #[])
+        (if tls then #["--tls", "--cert", cert.toString, "--key", key.toString] else #[]) ++
+        (script.map (#["--script", ·])).getD #[]
       stdin := .piped, stdout := .piped, stderr := .inherit }
     let reaped ← IO.mkRef false
     try

@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import CyberkrillTests.Support
+import HttpRustTestSupport
 
 namespace CyberkrillTests
 open Lean Cyberkrill Bitcoin
@@ -54,5 +55,33 @@ def moveBoundaries : IO Unit := do
     let parsed := parseCommand ["onchain-move-utxos", "--max-amount", value, "--help"]
     check "move malformed fiat before help" (match parsed with | .error (.amount .invalidNumber) => true | _ => false)
   IO.println "move argument ordering and amount lookup checks passed"
+
+def moveScriptLookups : IO Unit := do
+  let txid := fun tag => String.ofList (List.replicate 64 tag)
+  let fetch := fun value script => ("getrawtransaction", Json.mkObj [("result",
+    Json.mkObj [("vout", .arr #[Json.mkObj [("value", toJson (value : Nat)),
+      ("scriptPubKey", Json.mkObj [("hex", .str script), ("address", .str "script-address")])]])])])
+  let scriptHash := "a914" ++ String.ofList (List.replicate 40 '1') ++ "87"
+  let p2wpkh := "0014" ++ String.ofList (List.replicate 40 '2')
+  let wrongScript := ("getaddressinfo", Json.mkObj [("result", Json.mkObj [("hex", .str p2wpkh)])])
+  let create := ("createpsbt", Json.mkObj [("error", Json.mkObj [("message", .str "reached createpsbt")])])
+  let script := toJson [fetch 1 scriptHash, wrongScript, fetch 1 scriptHash, create,
+    fetch 2 p2wpkh, fetch 1 scriptHash, create]
+  HttpRustTestSupport.withEndpoint false (script := some script.compress) fun endpoint => do
+    let address := (Address.encodeScript .regtest ((Hex.decode p2wpkh).getD ByteArray.empty)).toOption.getD ""
+    let run := fun more => runCase productionServices
+      (["onchain-move-utxos", "--rpc-url", endpoint.url ++ "/script",
+        "--rpc-user", "user", "--rpc-password", "password", "--network", "regtest",
+        "--destination", address, "--inputs", s!"{txid 'a'}:0"] ++ more)
+    let (status, out, err) ← run ["--fee-rate", "3sats"]
+    check s!"wrong revealed script: {err}" (status == 1 && out.isEmpty &&
+      err.startsWith s!"unknownInputSize: Cannot predict the size of input {txid 'a'}:0; give the total with --fee")
+    for (name, flags) in [
+        ("absolute fee skips script lookup", ["--fee", "500sats"]),
+        ("unselected script hash skips lookup",
+          ["--fee-rate", "3sats", "--inputs", s!"{txid 'b'}:0", "--max-amount", "2btc"])] do
+      let (status, out, err) ← run flags
+      check s!"{name}: {err}" (status == 1 && out.isEmpty &&
+        err == "rpcError: Core rejected the request: reached createpsbt\n")
 
 end CyberkrillTests

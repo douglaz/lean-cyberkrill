@@ -66,6 +66,9 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
   `infinity`.
 - A fee from `--fee-rate` is the exact product of size and rate, rounded half up to a whole
   satoshi (110 vB at 1.15 sat/vB is 127 sats here, 126 in the Reference).
+- The Reference sizes every input in `onchain-move-utxos` as P2WPKH and assumes a 22-byte output
+  script. The port predicts the size from the selected coins and the destination script. If a
+  coin's size is unknown, use `--fee` to give the total.
 
 ### `generate-mnemonic`
 

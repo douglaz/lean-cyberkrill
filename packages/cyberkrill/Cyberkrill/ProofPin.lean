@@ -63,10 +63,10 @@ example : type_of% @MoveUtxos.select_some_empty_iff = (∀ (values : Array (Core
     (m : Amount), (MoveUtxos.select (MoveUtxos.order values (some m)) (some m)).1 = #[] ↔
       values = #[] ∨ m.msat = 0) := rfl
 
-example : type_of% @MoveUtxos.resolveFee_spec = (∀ (inputs : Nat) (feeRate fee : Option Amount)
-    (a : Amount), MoveUtxos.resolveFee inputs feeRate fee = .ok a ↔
+example : type_of% @MoveUtxos.resolveFee_spec = (∀ (weight : Nat) (feeRate fee : Option Amount)
+    (a : Amount), MoveUtxos.resolveFee weight feeRate fee = .ok a ↔
       (∃ rate, feeRate = some rate ∧ fee = none ∧
-        a = Fee.estimateFee (Fee.estimateWeight inputs 1) rate) ∨
+        a = Fee.estimateFee weight rate) ∨
       (∃ given s, feeRate = none ∧ fee = some given ∧ a = Amount.ofSats s ∧
         s * 1000 ≤ given.msat ∧ given.msat < (s + 1) * 1000)) := rfl
 
@@ -75,9 +75,11 @@ example : type_of% @MoveUtxos.computeOutput_spec = (∀ total fee out : Amount,
       out.msat + fee.msat = total.msat ∧ 0 < out.msat) := rfl
 
 example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.Input × Amount)}
-    {maximum feeRate fee : Option Amount} {p : MoveUtxos.Plan} {net : Option Address.Network}
+    {maximum feeRate fee : Option Amount} {selection : Array CoreRpc.Input × Amount}
+    {weight : Nat} {p : MoveUtxos.Plan} {net : Option Address.Network}
     {destination : String} {allow : Bool} {psbt : String} {result : PsbtCommands.Result},
-    MoveUtxos.plan values maximum feeRate fee = .ok p →
+    MoveUtxos.choose values maximum = .ok selection →
+    MoveUtxos.plan selection weight feeRate fee = .ok p →
     MoveUtxos.accept net destination allow p psbt = .ok result →
     ∃ tx fields chosen rest, PsbtCli.inspect psbt = .ok (tx, fields) ∧ result.psbt = psbt ∧
       tx.locktime = 0 ∧ (∀ input ∈ tx.inputs.toList, input.sequence = 0xffffffff) ∧

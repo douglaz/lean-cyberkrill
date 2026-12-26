@@ -28,7 +28,7 @@ require bitcoin from ".." / ".." / "packages" / "bitcoin"
 | `Bitcoin.Bip39` | `entropyToMnemonic`, `mnemonicToEntropy` (English) |
 | `Bitcoin.Slip132` | `Slip132.decode`, `Slip132.convert` between `xpub`, `ypub`, `zpub` and their testnet forms |
 | `Bitcoin.Ripemd160` | `ripemd160`, `hash160` |
-| `Bitcoin.Fee` | `estimateWeight`, `vbytes`, `estimateFee`, `aboveCeiling` |
+| `Bitcoin.Fee` | `estimateWeight`, `inputSize`, `strippedSize`, `transactionWeight`, `vbytes`, `estimateFee`, `aboveCeiling` |
 
 `Bitcoin` re-exports all of them, including both PSBT modules.
 
@@ -63,8 +63,12 @@ the RIPEMD-160 authors' messages) in the kernel; the heavy ones run in `lake tes
 - `sha256` is correct as its own README states.
 - A caller's `PubkeyCapability` and `PreimageHashes` answer as their documentation says: the
   proofs about PSBT parsing hold for any functions supplied, and say nothing about the curve.
-- The weight estimate is cyberkrill's: every input a P2WPKH spend at its maximum size and every
-  output script 22 bytes. It is exact for that assumption, not for other scripts.
+- `estimateWeight` assumes maximum-size P2WPKH inputs and 22-byte output scripts.
+  `inputSize` predicts unlocking sizes from a previous output's script and any scripts revealed
+  by its hash commitments. It assumes 72-byte ECDSA signatures including the hash type, compressed
+  P2PKH keys and Taproot key-path spends with the default hash type. `strippedSize` counts
+  non-witness bytes, and `transactionWeight` takes the input sizes and output script lengths to
+  compute BIP141 weight.
 - The proofs trust only `propext`, `Classical.choice` and `Quot.sound`. Three `@[csimp]`
   replacements in `Base58` carry their equality proofs.
 

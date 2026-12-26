@@ -180,10 +180,16 @@ Use `-o` to save it.
 `--estimate-mode`. Both commands check the quote against the chain Bitcoin Core reports and
 include it as `augur_quote` in the JSON. The 10,000 sat/vB ceiling and `--allow-high-fee` apply.
 
-The rate is used as `--fee-rate` would use it, so the signed transaction can end up at a different
-one. `onchain-move-utxos` predicts the size as if every input were P2WPKH and every output script
-22 bytes long. With other scripts it can pay more or less than the rate, and with legacy inputs
-clearly less. For a funded PSBT, Bitcoin Core adds change that is too small to keep to the fee.
+With either rate source, `onchain-move-utxos` multiplies the predicted virtual size by the
+rate and rounds half up to whole satoshis. The prediction uses the selected inputs' scripts and
+the destination's script length. It supports P2PK, P2PKH, P2WPKH, P2TR, bare multisig, P2SH-P2WPKH
+and multisig behind P2SH, P2WSH or P2SH-P2WSH. It assumes a compressed key for P2PKH, a Taproot
+key-path signature with the default hash type, and 72-byte ECDSA signatures including the hash
+type. Shorter signatures can leave the signed transaction with a slightly higher rate.
+Script-hash inputs need a Core wallet that knows their scripts. Give an absolute fee with
+`--fee` if the command reports `unknownInputSize`.
+
+For a funded PSBT, Bitcoin Core adds change that is too small to keep to the fee.
 Check `fee_sats`.
 
 On testnet4, give the PSBT commands `--network testnet`: the quote is still checked against the
@@ -300,7 +306,8 @@ sent back against what was asked.
 | `duplicateInput` | An outpoint is given twice, or once and again through a descriptor in `--inputs`. |
 | `insufficientFunds` | The outputs are worth more than the inputs. |
 | `wholeSatRequired` | An input amount or a funded fee that Core reports, or an amount in `--outputs`, is not in whole satoshis. |
-| `feeTooHigh` | The fee is above 10,000 sat/vB, Bitcoin Core's own default ceiling, for the size predicted from the number of inputs and outputs. `--allow-high-fee` accepts such a fee. |
+| `feeTooHigh` | The fee is above 10,000 sat/vB at the predicted size. `onchain-move-utxos` uses script sizes and the two creation commands use input and output counts. `--allow-high-fee` accepts such a fee. |
+| `unknownInputSize` | `onchain-move-utxos` cannot predict the named input's size for a fee rate. Give the total fee with `--fee`. |
 
 What `fee_sats` reports (subject to the witness-only and node-value caveat below):
 
@@ -313,10 +320,10 @@ What `fee_sats` reports (subject to the witness-only and node-value caveat below
 - `onchain-create-funded-psbt`: the fee Core reports, checked against the input values the PSBT
   carries (for a witness-only input, the amount declared in its `witness_utxo` field). One that
   lacks a justified value on any input is refused.
-- `onchain-move-utxos`: the planned fee given by `--fee` or predicted from `--fee-rate` (which
-  also drives `feeTooHigh`); the single output is the node-reported selected total less that fee,
-  and any input values carried in the PSBT must match that selected total. Each node-reported
-  input amount must be in whole satoshis.
+- `onchain-move-utxos`: the planned fee given by `--fee` or calculated from an explicit or Augur
+  fee rate. The single output is the node-reported selected total less that fee, and any input
+  values carried in the PSBT must match that selected total. Each node-reported input amount
+  must be in whole satoshis.
 
 `onchain-decode-psbt` shows an input's value only when the PSBT justifies it: a previous
 transaction must hash to the identifier the input names, and a witness output given beside it must
@@ -327,10 +334,10 @@ When an input has `witness_utxo` without `non_witness_utxo`, `inputValue?` uses 
 declared in `witness_utxo`: `onchain-decode-psbt`, `onchain-create-psbt` (when the PSBT carries
 input values; bare inputs use node RPC answers), and `onchain-create-funded-psbt` rely on those
 declared amounts for `fee_sats`, the funded fee check, and the `feeTooHigh` ceiling.
-`onchain-move-utxos` sets `fee_sats` and checks `feeTooHigh` from the planned fee (built from
-node-reported input values) and checks PSBT input values, when present, against that selected
-total. For SegWit inputs, a `witness_utxo` amount comes from the PSBT's creator, so the signer's
-own verification and display remain the check that counts.
+`onchain-move-utxos` checks the planned fee against the ceiling at its predicted size.
+With `--fee`, an input of unknown size counts as P2WPKH for this check, and the command skips
+wallet script lookups. For SegWit inputs, a `witness_utxo` amount comes from the PSBT's creator,
+so the signer's own verification and display remain the check that counts.
 
 ## HTTPS certificates
 

@@ -278,11 +278,10 @@ def decoded (ctx : Context) (node : Node) (name psbt : String) (bare : Bool := f
     s!"{ours.compress}\n{tx.compress}"
   return (inputs, outputs)
 
-/-- A fee at `rate` satoshis per virtual byte for the size Core measured. The fee is set before
-signing, for the longest signature each input can carry, so it may cover up to one virtual
-byte more per input than the signed transaction has. -/
-def feeFits (fee rate : Nat) (sent : Sent) : Bool :=
-  rate * sent.vsize ≤ fee && fee ≤ rate * (sent.vsize + sent.inputs.size)
+/-- A fee at `rate` satoshis per virtual byte for the size Core measured. Shorter signatures
+can leave a few virtual bytes of room in the prediction, especially in legacy scripts. -/
+def feeFits (fee rate : Nat) (sent : Sent) (extraVbytes : Nat := 0) : Bool :=
+  rate * sent.vsize ≤ fee && fee ≤ rate * (sent.vsize + sent.inputs.size + extraVbytes)
 
 def psbtCommand (node : Node) (command : String) (more : Array String) : Array String :=
   #[command] ++ connect node "spend" ++ #["--network", "regtest"] ++ more
@@ -579,26 +578,67 @@ def fundFromDescriptor (ctx : Context) (node : Node) : IO Unit := do
 largest first under `--max-amount`. The output is always the whole selection less the fee. -/
 def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
   let coins ← node.pay "spend" #[11000000, 7000000, 5000000, 9000000, 4000000, 10000000, 30000000, 20000000]
+  let fresh := fun wallet kind => node.call (some wallet) "getnewaddress" #["", kind]
+  let typed ← #["legacy", "p2sh-segwit", "bech32m", "legacy", "legacy", "bech32"].mapM (fresh "spend")
+  let unknown ← fresh "miner" "p2sh-segwit"
+  let descriptors ← node.callJson (some "spend") "listdescriptors" #["true"]
+  let some signing := (← (← items descriptors "descriptors").mapM (str · "desc")).find?
+    (·.startsWith "wpkh(") | fail "move multisig" "missing signing descriptor"
+  let key ← descriptorKey signing
+  let multi := s!"wsh(sortedmulti(2,{key}/0/101,{key}/0/102,{key}/0/103))"
+  let info ← node.callJson none "getdescriptorinfo" #[multi]
+  let checked := s!"{multi}#{← str info "checksum"}"
+  let descriptor := Json.mkObj [("desc", .str checked), ("timestamp", .str "now")]
+  let imported ← node.callJson (some "spend") "importdescriptors" #[(Json.arr #[descriptor]).compress]
+  let .ok #[entry] := imported.getArr? | fail "move multisig" "expected one import result"
+  ctx.expect "Core imported the signing descriptor" (← bool entry "success") entry.compress
+  let derived ← node.callJson none "deriveaddresses" #[checked]
+  let .ok #[.str multisig] := derived.getArr? | fail "move multisig" "expected one derived address"
+  let examples ← node.payTo ((typed ++ #[multisig, unknown]).map (·, 1000000))
   node.mine
   let destination ← node.call (some "miner") "getnewaddress"
-  let move := fun (inputs : Array Coin) (more : Array String) =>
+  let moveTo := fun (target : String) (inputs : Array Coin) (more : Array String) =>
     psbtCommand node "onchain-move-utxos"
-      (inputs.flatMap (fun coin => #["--inputs", coin.outpoint]) ++ #["--destination", destination] ++ more)
-  let moved := fun (name : String) (given selected : Array Coin) (flags : Array String)
+      (inputs.flatMap (fun coin => #["--inputs", coin.outpoint]) ++ #["--destination", target] ++ more)
+  let move := moveTo destination
+  let movedTo := fun (target name : String) (given selected : Array Coin) (flags : Array String)
       (expectedFee : Option Nat) => do
-    let result ← ctx.succeeds name (move given flags)
+    let result ← ctx.succeeds name (moveTo target given flags)
     let psbt ← str result "psbt"
     let fee ← nat result "fee_sats"
     let total := selected.foldl (fun sum coin => sum + coin.sats) 0
     let (inputs, outputs) ← decoded ctx node name psbt (bare := true)
     ctx.expect s!"{name}: one output of the selected total less the fee"
-      (inputs == selected.map (·.outpoint) && outputs == #[(destination, total - fee)] &&
+      (inputs == selected.map (·.outpoint) && outputs == #[(target, total - fee)] &&
         fee > 0 && fee < total && expectedFee.all (· == fee) &&
         (← field result "change_position").isNull)
       s!"{result.compress}\n{inputs}\n{outputs}"
     expectMined ctx node name psbt inputs outputs fee
+  let moved := movedTo destination
+  let taprootDestination ← fresh "miner" "bech32m"
+  let rates := #["--fee-rate", "3sats"]
+  ctx.refuses "move-utxos above the Taproot fee ceiling"
+    (move #[examples[2]!] #["--fee", "990001sats"]) "feeTooHigh"
+  for (kind, inputs, target, legacySlack) in [
+      ("P2PKH", #[examples[0]!], destination, 3),
+      ("nested P2WPKH", #[examples[1]!], destination, 0),
+      ("P2TR", #[examples[2]!], destination, 0),
+      ("mixed legacy and SegWit", #[examples[3]!, examples[5]!], destination, 3),
+      ("P2PKH to P2TR", #[examples[4]!], taprootDestination, 3),
+      ("2-of-3 P2WSH", #[examples[6]!], destination, 0)] do
+    let name := s!"move-utxos by rate, {kind}"
+    let sent ← movedTo target name inputs inputs rates none
+    ctx.expect s!"{name}: fee fits Core's measured size" (feeFits sent.fee 3 sent legacySlack)
+      s!"fee {sent.fee}, vsize {sent.vsize}"
+  let unknownCoin := examples[7]!
+  ctx.refuses "move-utxos by rate with unknown redeem script"
+    (move #[unknownCoin] rates) "unknownInputSize"
+  let given ← ctx.succeeds "move-utxos by total fee with unknown redeem script"
+    (move #[unknownCoin] #["--fee", "500sats"])
+  ctx.expect "move-utxos reports the total fee for the unknown script" ((← nat given "fee_sats") == 500)
+    given.compress
   let byRate := coins.extract 0 3
-  let sent ← moved "move-utxos --fee-rate" byRate byRate #["--fee-rate", "3sats"] none
+  let sent ← moved "move-utxos --fee-rate" byRate byRate rates none
   ctx.expect "move-utxos --fee-rate predicted the fee for the size Core measured"
     (feeFits sent.fee 3 sent) s!"fee {sent.fee}, vsize {sent.vsize}"
   let byFee := coins.extract 3 5

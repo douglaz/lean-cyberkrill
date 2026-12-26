@@ -224,6 +224,15 @@ example : type_of% @Fee.estimateWeight_eq = (∀ inputs outputs : Nat,
       4 * (4 + (CompactSize.compactSize inputs).length + (CompactSize.compactSize outputs).length +
         31 * outputs + 4) + (4 * 41 + 108) * inputs + if inputs > 0 then 2 else 0) := rfl
 
+example : type_of% @Fee.strippedSize_eq_serializeTransaction = (∀ tx : Transaction,
+    (∀ input ∈ tx.inputs.toList, input.previousOutput.txid.size = 32) →
+    Fee.strippedSize (tx.inputs.toList.map (fun input => ⟨input.scriptSig.size, none⟩))
+      (tx.outputs.toList.map (·.scriptPubKey.size)) = (serializeTransaction tx).size) := rfl
+
+example : type_of% @Fee.transactionWeight_p2wpkh = (∀ inputs outputs : Nat,
+    Fee.transactionWeight (List.replicate inputs Fee.p2wpkhSize) (List.replicate outputs 22) =
+      Fee.estimateWeight inputs outputs) := rfl
+
 example : type_of% @Fee.estimateFee_spec = (∀ (weight : Nat) (rate : Amount),
     let s := (Fee.estimateFee weight rate).msat / 1000
     Fee.estimateFee weight rate = Amount.ofSats s ∧

@@ -11,6 +11,7 @@ another origin, and from there `back` to the first one."""
 import argparse
 import base64
 import http.server
+import json
 import os
 import socket
 import ssl
@@ -44,6 +45,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def respond(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         route = self.path.split("?")[0]
+        if route == "/script":
+            request = json.loads(body)
+            with self.server.script_lock:
+                script = self.server.script
+                if not script or script[0][0] != request["method"]:
+                    self.send_error(409, "Unexpected method")
+                    return
+                _, reply = script.pop(0)
+            payload = json.dumps(reply, separators=(",", ":")).encode()
+            return self.raw(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + payload)
         segments = route.split("/")
         options = {}
         for segment in segments:
@@ -154,11 +165,14 @@ def main():
     parser.add_argument("--tls", action="store_true")
     parser.add_argument("--cert")
     parser.add_argument("--key")
+    parser.add_argument("--script", type=json.loads, default="[]")
     args = parser.parse_args()
     # Reserve a bound, non-listening socket for deterministic connection-refused tests.
     with socket.socket() as closed, http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         closed.bind(("127.0.0.1", 0))
         server.daemon_threads = True
+        server.script = args.script
+        server.script_lock = threading.Lock()
         if args.tls:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(args.cert, args.key)

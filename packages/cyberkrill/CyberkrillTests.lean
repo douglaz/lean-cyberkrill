@@ -63,6 +63,7 @@ def main (args : List String) : IO UInt32 := do
       listBoundaries
       psbtBoundaries
       moveBoundaries
+      moveScriptLookups
       signerDecode
       signerNode
       signerMove
