@@ -53,6 +53,17 @@ def moveBoundaries : IO Unit := do
   for value in ["1,23USD", "1e500USD"] do
     let parsed := parseCommand ["onchain-move-utxos", "--max-amount", value, "--help"]
     check "move malformed fiat before help" (match parsed with | .error (.amount .invalidNumber) => true | _ => false)
-  IO.println "move argument ordering and amount lookup checks passed"
+  -- A script counts only when it has the hash the coin shows, whatever the node says.
+  let bytes := fun text => (Hex.decode text).getD ByteArray.empty
+  let nested := bytes "a91467c10d4d1092750f0d3aa4aa7152f90da1e7424887"
+  let says := fun (hex : String) => Json.mkObj [("hex", .str hex)]
+  let program := fun digit => "0014" ++ String.ofList (List.replicate 40 digit)
+  for (name, info, expected) in [
+      ("right", says (program '0'), some (⟨23, some 108⟩ : Fee.InputSize)),
+      ("wrong", says (program '1'), none),
+      ("misplaced", Json.mkObj [("embedded", says (program '0'))], none),
+      ("missing", .null, none)] do
+    check s!"move {name} revealed script" (MoveUtxos.revealedSize nested info == expected)
+  IO.println "move argument ordering, amount lookup and revealed script checks passed"
 
 end CyberkrillTests

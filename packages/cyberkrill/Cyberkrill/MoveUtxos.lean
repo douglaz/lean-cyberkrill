@@ -139,19 +139,26 @@ private def walletScript (client : CoreRpc.Client) (address : Option String) :
   | .ok raw => return raw
   | .error e => if refusedByCore e then return .null else throw (.onchain e.message)
 
+/-- Whether an output script shows only the hash of the script that unlocks it. -/
+def hidesScript (script : ByteArray) : Bool :=
+  match Address.fromScript .mainnet script with
+  | .ok (.p2sh ..) => true
+  | .ok (.witness _ 0 program) => program.size == 32
+  | _ => false
+
+/-- The size of a script-hash input, given what Core's wallet says about its address. A P2SH script
+is in `hex` and a witness script inside it in `embedded.hex`; a P2WSH script is in `hex`. -/
+def revealedSize (script : ByteArray) (info : Json) : Option Fee.InputSize :=
+  match Address.fromScript .mainnet script with
+  | .ok (.p2sh ..) =>
+    Fee.inputSize script (scriptHex info) ((info.getObjVal? "embedded").toOption.bind scriptHex)
+  | _ => Fee.inputSize script none (scriptHex info)
+
 private def predictInput (client : CoreRpc.Client) (prevout : Prevout) (byRate : Bool) :
     ExceptT Error IO (Option Fee.InputSize) := do
-  if !byRate then return Fee.inputSize prevout.script
-  match Address.fromScript .mainnet prevout.script with
-  | .ok (.p2sh ..) =>
-    let info ← walletScript client prevout.address
-    let witness := (info.getObjVal? "embedded").toOption.bind scriptHex
-    return Fee.inputSize prevout.script (scriptHex info) witness
-  | .ok (.witness _ 0 program) =>
-    if program.size != 32 then return Fee.inputSize prevout.script
-    let info ← walletScript client prevout.address
-    return Fee.inputSize prevout.script none (scriptHex info)
-  | _ => return Fee.inputSize prevout.script
+  if byRate && hidesScript prevout.script then
+    return revealedSize prevout.script (← walletScript client prevout.address)
+  return Fee.inputSize prevout.script
 
 /-- Expand and fetch every input before selection, retaining one supplied
 client, exact values and the original lookup order. -/
