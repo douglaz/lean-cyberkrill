@@ -15,6 +15,7 @@ import Cyberkrill.TimeoutProofs
 import Cyberkrill.FetchConfigProofs
 import Cyberkrill.PriceFeedProofs
 import Cyberkrill.PsbtCommandsProofs
+import Cyberkrill.AugurProofs
 
 /-! # Statement pins
 
@@ -455,6 +456,41 @@ example : type_of% @mergeScans_same_tip = (∀ (tip : String) (first : Array Jso
     mergeScans ((tip, first) :: rest) = .ok merged → ∀ p ∈ rest, p.1 = tip) := rfl
 
 end DcaReport
+
+namespace Augur
+
+example : type_of% @accept_rounds_up = (∀ {answer : Answer} {request : Request} {now : Int}
+    {expected : String} {quote : Quote}, accept answer request now expected = .ok quote →
+    ∃ decimal, rateDecimal quote.serverRate = some decimal ∧
+      decimal.coefficient * 10 ^ decimal.power.toNat ≤ quote.rate.msat * 10 ^ (-decimal.power).toNat ∧
+      quote.rate.msat * 10 ^ (-decimal.power).toNat <
+        decimal.coefficient * 10 ^ decimal.power.toNat + 10 ^ (-decimal.power).toNat) := rfl
+
+example : type_of% @accept_matches_request = (∀ {answer : Answer} {request : Request} {now : Int}
+    {expected : String} {quote : Quote}, accept answer request now expected = .ok quote →
+    (PriceFeed.preparedFields answer.body "stale" = [] ∨
+      PriceFeed.preparedFields answer.body "stale" = [.bool false]) ∧
+    quote.network = expected ∧ expected ∈ ["main", "test", "testnet4", "signet", "regtest"] ∧
+    (∃ raw, PriceFeed.preparedFields answer.body "network" = [raw] ∧
+      PriceFeed.preparedString raw = some expected) ∧
+    (∃ raw time, PriceFeed.preparedFields answer.body "mempool_update_time" = [raw] ∧
+      PriceFeed.preparedString raw = some quote.mempoolUpdateTime ∧
+      timestampMs quote.mempoolUpdateTime = some time ∧ now - time ≤ 300000 ∧ time - now ≤ 120000) ∧
+    quote.blocks = request.blocks ∧ quote.confidence = request.confidence ∧
+    (∃ estimates target probabilities confidence rate,
+      PriceFeed.preparedFields answer.body "estimates" = [estimates] ∧
+      PriceFeed.preparedFields estimates (toString request.blocks) = [target] ∧
+      PriceFeed.preparedFields target "probabilities" = [probabilities] ∧
+      PriceFeed.preparedFields probabilities request.confidence.key = [confidence] ∧
+      PriceFeed.preparedFields confidence "fee_rate" = [rate] ∧
+      PriceFeed.preparedNumber answer.numbers rate = some quote.serverRate)) := rfl
+
+example : type_of% @checkFeeMethods_conflict = (∀ (explicit secondary augur : Bool),
+    checkFeeMethods explicit secondary augur = .error feeConflict ↔
+      (explicit = true ∧ secondary = true) ∨ (explicit = true ∧ augur = true) ∨
+        (secondary = true ∧ augur = true)) := rfl
+
+end Augur
 
 namespace PsbtCommands
 open Lean

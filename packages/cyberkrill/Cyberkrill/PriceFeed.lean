@@ -74,11 +74,12 @@ private def decimalSyntax (text : String) (jsonNumber := false) : Bool := Id.run
 Original JSON strings (including keys) get an `s` prefix; numeric tokens become
 `n` plus their index. The disjoint encodings cannot be supplied by input values.
 Check the complete grammar, Unicode and reference container limit first. -/
-private def prepareJson (body : String) : Option (Json × Array String) := do
+def prepareJson (body : String) (preserveKeys := false) : Option (Json × Array String) := do
   let (encoded, numbers) ← Id.run do
     let mut rest := body.toList
     let mut quoted := false
     let mut depth := 0
+    let mut stringIndex := 0
     let mut output : List Char := []
     let mut numbers : Array String := #[]
     for _ in [:rest.length] do
@@ -104,7 +105,12 @@ private def prepareJson (body : String) : Option (Json × Array String) := do
             else if 0xDC00 ≤ unit && unit ≤ 0xDFFF then return none
       else if c == '"' then
         quoted := true
-        output := 's' :: c :: output
+        -- With indexed prefixes, even two spellings of the same decoded key
+        -- survive Lean's object map. String values use the same disjoint prefix.
+        if preserveKeys then
+          output := (s!"s{stringIndex}:").toList.reverse ++ c :: output
+          stringIndex := stringIndex + 1
+        else output := 's' :: c :: output
       else if c == '-' || ('0' ≤ c && c ≤ '9') then
         let chars := rest.takeWhile (fun ch => "0123456789eE+.-".contains ch)
         rest := rest.drop chars.length
@@ -126,6 +132,22 @@ private def prepareJson (body : String) : Option (Json × Array String) := do
     return some (String.ofList output.reverse, numbers)
   let j ← (Json.parse encoded).toOption
   return (j, numbers)
+
+def preparedString (value : Json) : Option String := do
+  let .str encoded := value | none
+  unless encoded.startsWith "s" do none
+  return String.ofList ((encoded.toList.dropWhile (· != ':')).drop 1)
+
+def preparedFields (value : Json) (key : String) : List Json :=
+  match value with
+  | .obj fields => fields.toList.filterMap fun (encoded, child) =>
+    if preparedString (.str encoded) == some key then some child else none
+  | _ => []
+
+def preparedNumber (numbers : Array String) (value : Json) : Option String := do
+  let .str encoded := value | none
+  unless encoded.startsWith "n" do none
+  numbers[(← (encoded.drop 1).toString.toNat?)]?
 
 /-- Only classify range here; ignored tiny values and zero need no decimal
 power allocation. At the upper boundary compare with the overflow midpoint.
