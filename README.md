@@ -91,6 +91,7 @@ section maps the dependencies and explains how the app links a single Rust archi
 | `onchain-list-utxos` | List unspent outputs through Bitcoin Core |
 | `onchain-create-psbt`, `onchain-create-funded-psbt` | Create an unsigned PSBT through Bitcoin Core |
 | `onchain-move-utxos` | Consolidate unspent outputs through Bitcoin Core |
+| `onchain-estimate-fee` | Quote a confirmation target from an Augur server you specify, with the option to use the quote when creating a funded PSBT or consolidating outputs. [Augur fee quotes](docs/cli-usage.md#augur-fee-quotes) |
 | `onchain-dca-report` | Report what a descriptor's coins cost on their purchase days and what they are worth today |
 
 See [CLI usage](docs/cli-usage.md) for Bitcoin Core authentication, the

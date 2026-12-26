@@ -118,8 +118,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/stall":
             time.sleep(4)
             return
-        if self.path == "/oversize":
-            self.send_response(200)
+        if segments[-1] == "oversize":
+            self.send_response(options.get("status", 200))
             self.end_headers()  # HTTP/1.0 close-delimited: no Content-Length.
             try:
                 self.wfile.write(b"x" * 4096)

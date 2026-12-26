@@ -501,8 +501,8 @@ fn run(input: &Input) -> Result<Outcome, u32> {
     let chunked = decoded_chunked(&response);
     let (code, body) = read_body(response.into_body(), input.limit);
     match code {
-        // The Lean side reports these without the head or the body.
-        code::TIMEOUT | code::TOO_LARGE => return Err(code),
+        // Keep the final status for callers that classify it independently of the body.
+        code::TIMEOUT | code::TOO_LARGE => return Ok(Outcome { code, status, head, body: Vec::new() }),
         // Trailer lines follow the head's blank line, where `parseDetailedHeaders` reads them.
         code::OK if chunked => head.extend(observer.lock().map(|mut o| o.take_trailers()).unwrap_or_default()),
         _ => {}

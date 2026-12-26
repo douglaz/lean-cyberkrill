@@ -140,6 +140,11 @@ reason is one of these.
   `federation_id` and otherwise trusts the invite with a warning, which the port still prints for a
   `/config` reply that holds URLs alone and states no ID.
 
+**Augur fee quotes**
+
+The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-utxos` and
+`onchain-create-funded-psbt`. The Reference has no Augur commands or flags.
+
 **`onchain-dca-report`**
 - Only Bitcoin Core is read. `--electrum` and `--esplora` are refused with `unsupportedBackend`.
 - `--rpc-url`, `--rpc-user` and `--rpc-password` are accepted, as on the other Core commands; the

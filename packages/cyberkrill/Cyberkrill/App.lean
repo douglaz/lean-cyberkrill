@@ -49,11 +49,17 @@ inductive Command where
   | listUtxos (args : ListUtxos.Args)
   | createPsbt (args : PsbtCommands.Args)
   | moveUtxos (args : MoveUtxos.Args)
+  | estimateFee (request : Augur.Request) (chain : String) (output : Option String) (timeouts : TimeoutConfig)
   | dcaReport (args : DcaReport.Args)
   | help (text : String)
 
 private def allowHighFee : Cli.Flag :=
   ⟨none, "allow-high-fee", "Accept a fee above 10000 sat/vB, which is otherwise refused as feeTooHigh", Unit⟩
+
+private def augurFlags : Array Cli.Flag := #[
+  ⟨none, "augur-url", "Base URL of an Augur server", String⟩,
+  ⟨none, "augur-blocks", "Confirmation target from 3 to 144 blocks, required with --augur-url", String⟩,
+  ⟨none, "augur-confidence", "0.05, 0.20, 0.50, 0.80 (default) or 0.95", String⟩]
 
 private def psbtFlags (funded : Bool) : Array Cli.Flag :=
   RpcFlags.flags ++ #[
@@ -68,9 +74,12 @@ private def psbtFlags (funded : Bool) : Array Cli.Flag :=
     ⟨some "o", "output", "Write JSON to a file", String⟩,
     ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++
     (if funded then #[⟨none, "conf-target", "Confirmation target (unsigned 32-bit)", String⟩,
-      ⟨none, "estimate-mode", "Core fee estimation mode", String⟩] else #[]) ++
-    TimeoutFlags.flags "5s for Bitcoin Core, none for a price feed"
-      "30s for each Bitcoin Core call, 8s for each price feed"
+      ⟨none, "estimate-mode", "Core fee estimation mode", String⟩] ++ augurFlags else #[]) ++
+    TimeoutFlags.flags
+      (if funded then "5s for Bitcoin Core or Augur, none for a price feed"
+       else "5s for Bitcoin Core, none for a price feed")
+      (if funded then "30s for each Bitcoin Core call or Augur quote, 8s for each price feed"
+       else "30s for each Bitcoin Core call, 8s for each price feed")
 
 private def parser : Cli.Cmd :=
   Cli.Cmd.mk "cyberkrill" none "Bitcoin, Lightning and Fedimint tools"
@@ -88,9 +97,14 @@ private def parser : Cli.Cmd :=
           ⟨none, "fee", "Absolute fee with an explicit Bitcoin unit, for example 1000sats", String⟩,
           allowHighFee,
           ⟨some "o", "output", "Write JSON to a file", String⟩,
-          ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++
-          TimeoutFlags.flags "5s for Bitcoin Core, none for a price feed"
-            "30s for each Bitcoin Core call, 8s for each price feed")
+          ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++ augurFlags ++
+          TimeoutFlags.flags "5s for Bitcoin Core or Augur, none for a price feed"
+            "30s for each Bitcoin Core call or Augur quote, 8s for each price feed")
+        (run := fun _ => pure 0),
+      Cli.Cmd.mk "onchain-estimate-fee" none "Request an Augur fee quote for a confirmation target"
+        (flags := augurFlags ++ #[
+          ⟨none, "network", "mainnet (default), testnet, testnet4, signet or regtest", String⟩,
+          ⟨some "o", "output", "Write JSON to a file", String⟩] ++ TimeoutFlags.flags "5s" "30s")
         (run := fun _ => pure 0),
       Cli.Cmd.mk "onchain-dca-report" none
           "Report what a descriptor's coins cost and are worth, using Bitcoin Core RPC and CoinGecko's price history"
@@ -198,11 +212,16 @@ private def valueFlags : List String :=
    "--rpc-user", "--rpc-password", "--min-conf", "--max-conf", "--inputs", "--outputs",
    "--fee-rate", "--psbt-output", "--conf-target", "--estimate-mode"]
 
+private def augurValueFlags : List String := ["--augur-url", "--augur-blocks", "--augur-confidence"]
+
+private def augurCommands : List String :=
+  ["onchain-estimate-fee", "onchain-move-utxos", "onchain-create-funded-psbt"]
+
 /-- The commands that make a request. Each takes `--connect-timeout` and `--timeout`. -/
 def networkCommands : List String :=
   ["convert-amount", "ln-generate-invoice", "fm-fetch-config", "onchain-list-utxos",
    "onchain-create-psbt", "onchain-create-funded-psbt", "onchain-move-utxos",
-   "onchain-dca-report"]
+   "onchain-dca-report", "onchain-estimate-fee"]
 
 private def commandValueFlags (command : String) : List String :=
   (if command == "onchain-move-utxos" then
@@ -212,6 +231,7 @@ private def commandValueFlags (command : String) : List String :=
     valueFlags ++ ["--currency", "--cache-dir", "--electrum", "--esplora"]
   else if command == "fm-decode-ecash" then valueFlags ++ ["--file"]
   else valueFlags) ++
+    (if augurCommands.contains command then augurValueFlags else []) ++
     (if networkCommands.contains command then ["--connect-timeout", "--timeout"] else [])
 
 private def outputArgsValid (valueFlags : List String) : List String → Bool
@@ -271,36 +291,37 @@ private def throughHelp (valueFlags : List String) : List String → List String
     else flag :: throughHelp valueFlags rest
   | [] => []
 
--- These two flags are strings in the dependency parser, but their reference
--- types are an enum and u32. Check their parse-time values in argv order,
--- before a later help return. Mnemonic count semantics stay in execution.
+private def validateOnchainValue (name value : String) : Except Error Unit := do
+  match name with
+  | "--fee-rate" | "--fee" => discard (parseFee value)
+  | "--max-amount" => MoveUtxos.validateMax value
+  | "--augur-url" => discard (Augur.baseUrl value)
+  | "--augur-blocks" => discard (Augur.parseBlocks value)
+  | "--augur-confidence" => discard (Augur.parseConfidence value)
+  | _ => unless (PsbtCommands.unsigned32 value).isSome do
+      throw (.onchain "invalidConfTarget: Expected an unsigned 32-bit decimal")
+
+-- Check typed option values in argument order before a later help return.
+-- Mnemonic count semantics stay in execution.
 private def validateTypedArgs (command : String) (args : List String) : Except Error Unit := do
   let valueFlags := commandValueFlags command
-  if command == "onchain-create-psbt" || command == "onchain-create-funded-psbt" ||
-      command == "onchain-move-utxos" then
+  if command == "onchain-create-psbt" || augurCommands.contains command then
     let mut pending : Option String := none
     let mut shield := false
     for flag in args do
       if let some name := pending then
-        if name == "--fee-rate" || name == "--fee" then let _ ← parseFee flag
-        else if name == "--max-amount" then MoveUtxos.validateMax flag
-        else unless (PsbtCommands.unsigned32 flag).isSome do
-          throw (.onchain "invalidConfTarget: Expected an unsigned 32-bit decimal")
+        validateOnchainValue name flag
         pending := none
       else if shield then shield := false
       else if flag == "--" || flag == "-h" then return
       else
         let name := (flag.splitOn "=").head!
-        if name == "--fee-rate" ||
+        if (command != "onchain-estimate-fee" && name == "--fee-rate") ||
+            (augurCommands.contains command && augurValueFlags.contains name) ||
             (command == "onchain-move-utxos" && (name == "--fee" || name == "--max-amount")) ||
             (command == "onchain-create-funded-psbt" && name == "--conf-target") then
           if flag == name then pending := some name
-          else
-            let value := String.intercalate "=" (flag.splitOn "=").tail
-            if name == "--fee-rate" || name == "--fee" then let _ ← parseFee value
-            else if name == "--max-amount" then MoveUtxos.validateMax value
-            else unless (PsbtCommands.unsigned32 value).isSome do
-              throw (.onchain "invalidConfTarget: Expected an unsigned 32-bit decimal")
+          else validateOnchainValue name (String.intercalate "=" (flag.splitOn "=").tail)
         else if valueFlags.contains flag then shield := true
     if pending.isSome then throw .invalidArguments
     return
@@ -393,6 +414,16 @@ private def collectInputs (valueFlags : List String) : List String → Except Er
       return (flag :: args, inputs)
   | [] => .ok ([], #[])
 
+private def augurRequest (flag : String → Option String) : Except Error (Option Augur.Request) := do
+  let some url := flag "augur-url" |
+    if (flag "augur-blocks").isSome || (flag "augur-confidence").isSome then
+      throw (.onchain "augurUrl: Specify --augur-url with Augur options")
+    else return none
+  let some blocks := flag "augur-blocks" |
+    throw (.onchain "augurBlocks: Specify --augur-blocks with --augur-url")
+  let confidence ← (flag "augur-confidence").mapM Augur.parseConfidence
+  return some ⟨← Augur.baseUrl url, ← Augur.parseBlocks blocks, confidence.getD .p80⟩
+
 def parseCommand (args : List String) : Except Error Command := do
   let flags := commandValueFlags (args.head?.getD "")
   let throughHelp := throughHelp flags
@@ -408,7 +439,7 @@ def parseCommand (args : List String) : Except Error Command := do
     "fm-decode-ecash", "fm-decode-invite", "fm-encode-invite", "fm-fetch-config", "onchain-decode-psbt",
     "onchain-list-utxos",
     "onchain-create-psbt", "onchain-create-funded-psbt", "onchain-move-utxos",
-    "onchain-dca-report"].contains
+    "onchain-dca-report", "onchain-estimate-fee"].contains
     (args.head?.getD "")
   if routed then
     unless outputArgsValid args.tail do throw .invalidArguments
@@ -433,6 +464,9 @@ def parseCommand (args : List String) : Except Error Command := do
   let timeouts ← if networkCommands.contains cmd.meta.name then TimeoutFlags.ofParsed p
     else pure {}
   match cmd.meta.name with
+  | "onchain-estimate-fee" =>
+    let some request ← augurRequest flag | throw (.onchain "augurUrl: Specify --augur-url and --augur-blocks")
+    return .estimateFee request (← Augur.chainName ((flag "network").getD "mainnet")) (flag "output") timeouts
   | "onchain-dca-report" =>
     if p.hasFlag "electrum" || p.hasFlag "esplora" then
       throw (.onchain "unsupportedBackend: onchain-dca-report reads Bitcoin Core only; Electrum and Esplora are not supported")
@@ -444,13 +478,15 @@ def parseCommand (args : List String) : Except Error Command := do
   | "onchain-move-utxos" =>
     if inputs.isEmpty then throw .invalidArguments
     let some destination := flag "destination" | throw .invalidArguments
-    if p.hasFlag "fee-rate" && p.hasFlag "fee" then throw .invalidArguments
+    let augur ← augurRequest flag
+    (Augur.checkFeeMethods (p.hasFlag "fee-rate") (p.hasFlag "fee") augur.isSome).mapError
+      (fun e => if augur.isNone then .invalidArguments else e)
     if p.hasFlag "descriptor" && p.hasFlag "wallet-file" then throw .invalidArguments
     let rpc ← RpcFlags.ofParsed p |>.mapError Error.onchain
     let rate ← (flag "fee-rate").mapM parseFee
     let fee ← (flag "fee").mapM parseFee
     return .moveUtxos {
-      inputs, destination, rpc, timeouts, feeRate := rate, fee,
+      inputs, destination, rpc, timeouts, feeRate := rate, fee, augur,
       maxAmount := flag "max-amount", descriptor := flag "descriptor",
       walletFile := flag "wallet-file", network := (flag "network").getD "mainnet",
       allowHighFee := p.hasFlag "allow-high-fee",
@@ -462,8 +498,11 @@ def parseCommand (args : List String) : Except Error Command := do
     if p.hasFlag "descriptor" && p.hasFlag "wallet-file" then throw .invalidArguments
     let rpc ← RpcFlags.ofParsed p |>.mapError Error.onchain
     let rate ← (flag "fee-rate").mapM parseFee
+    let augur ← if funded then augurRequest flag else pure none
+    if augur.isSome then
+      Augur.checkFeeMethods rate.isSome (p.hasFlag "conf-target" || p.hasFlag "estimate-mode") true
     return .createPsbt {
-      funded, inputs, outputs, rpc, timeouts, feeRate := rate,
+      funded, inputs, outputs, rpc, timeouts, feeRate := rate, augur,
       descriptor := flag "descriptor", walletFile := flag "wallet-file",
       network := (flag "network").getD "mainnet", allowHighFee := p.hasFlag "allow-high-fee",
       output := flag "output",
@@ -639,11 +678,16 @@ def convertAmounts (services : Services) (values : Array (Bitcoin.Amount ⊕ Fia
       | .ok amount => amounts := amounts.push amount
   return .ok amounts
 
-private def outputsWith (services : Services) (text : String) (timeouts : TimeoutConfig) :
+private def outputsWith (services : Services) (text : String) (timeouts : TimeoutConfig)
+    (checkNetwork : Option Bitcoin.Address.Network := none) :
     IO (Except Error (Array (String × Bitcoin.Amount))) := do
   let parsed ← match PsbtCommands.prepareOutputs text with
     | .error e => return .error e
     | .ok parsed => pure parsed
+  if let some net := checkNetwork then
+    for (address, _) in parsed do
+      unless (Bitcoin.Address.decodeScript net address).isOk do
+        return .error (.onchain "invalidOutputs: Expected an address on the selected network")
   let amounts ← match ← convertAmounts services (parsed.map (·.2)) .wholeSat timeouts with
     | .error e => return .error e
     | .ok amounts => pure amounts
@@ -717,6 +761,24 @@ private def prepareCoreOutput (services : Services) (path : Option String) (rpc 
     return .ok (path.map fun path text => do (← services.openOrdinaryFile path) text)
   else prepareDecodeOutput services path
 
+/-- The Core client, with an accepted quote for the chain that Core reports when one was asked for. -/
+private def prepareFeeClient (services : Services) (rpc : RpcFlags) (timeouts : TimeoutConfig)
+    (request : Option Augur.Request) (allowHighFee : Bool) :
+    IO (Except Error (CoreRpc.Client × Option Augur.Quote)) := do
+  let client ← try services.coreClient rpc catch _ =>
+    return .error (.onchain "rpcTransport: Cannot initialize Core client")
+  let client := client.withTimeouts timeouts
+  let some request := request | return .ok (client, none)
+  let chain ← match ← client.getBlockchainInfo with
+    | .ok chain => pure chain
+    | .error error => return .error (.onchain error.message)
+  let quote ← match ← Augur.fetch request chain.chain timeouts with
+    | .ok quote => pure quote
+    | .error error => return .error error
+  if !allowHighFee && quote.rate.msat > 1000 * Bitcoin.Fee.ceilingRate then
+    return .error PsbtCommands.feeTooHigh
+  return .ok (client, some quote)
+
 def execute (version : String) (services : Services)
     (configLimits : FetchConfig.Limits := {}) : Command → IO (Except Error Output)
   | .dcaReport args => do
@@ -748,40 +810,68 @@ def execute (version : String) (services : Services)
     match ← GenerateInvoice.fetch address amount comment services.lnurlRequest timeouts with
     | .error e => return .error e
     | .ok result => return .ok (lightningOutput result.pretty writer false)
+  | .estimateFee request chain path timeouts => do
+    let quote ← match ← Augur.fetch request chain timeouts with
+      | .ok quote => pure quote
+      | .error error => return .error error
+    let .ok writer ← prepareDecodeOutput services path | return .error .outputFailure
+    return .ok (lightningOutput quote.json.pretty writer false)
   | .moveUtxos args => do
-    let .ok writer ← prepareCoreOutput services args.output args.rpc
-      ([some args.network, some args.destination, args.walletFile, args.maxAmount] ++ args.inputs.toList.map some)
+    let openOutput := prepareCoreOutput services args.output args.rpc
+      ([some args.network, some args.destination, args.walletFile, args.maxAmount, args.augur.map (·.base)] ++
+        args.inputs.toList.map some)
+    let .ok earlyWriter ← if args.augur.isNone then openOutput else pure (.ok none)
       | return .error .outputFailure
-    if args.feeRate.isNone && args.fee.isNone then
+    if args.feeRate.isNone && args.fee.isNone && args.augur.isNone then
       return .error (.onchain "missingFee: Specify either --fee-rate or --fee")
-    if args.feeRate.isSome && args.fee.isSome then
-      return .error (.onchain "feeConflict: Specify only one fee method")
+    if let .error error := Augur.checkFeeMethods args.feeRate.isSome args.fee.isSome args.augur.isSome then
+      return .error error
     unless ListUtxos.networkValid args.network do
       return .error (.onchain "invalidNetwork: Expected mainnet, bitcoin, testnet, signet or regtest")
     if args.walletFile.isSome then
       return .error (.onchain "unsupportedWalletFile: PSBT wallet-file routing requires BDK")
     if args.descriptor.isSome && args.rpc.bitcoinDir.isSome then
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
+    if args.augur.isSome then
+      if let .error error := PsbtCommands.validateExplicitInputs args.inputs then return .error error
+      let .ok net := PsbtCli.network args.network | return .error .invalidArguments
+      unless (Bitcoin.Address.decodeScript net args.destination).isOk do
+        return .error (.onchain "invalidDestination: Expected an address on the selected network")
     let maximumResult ← match args.maxAmount with
       | none => pure (.ok none)
       | some text => do pure ((← maximumWith services text args.timeouts).map some)
     let maximum ← match maximumResult with
       | .error e => return .error e
       | .ok maximum => pure maximum
-    let client ← try services.coreClient args.rpc catch _ =>
-      return .error (.onchain "rpcTransport: Cannot initialize Core client")
-    match ← services.move (client.withTimeouts args.timeouts) args maximum with
+    if args.augur.isSome && maximum.any (fun cap => cap.msat == 0) then
+      return .error MoveUtxos.emptySelection
+    let (client, quote) ← match ← prepareFeeClient services args.rpc args.timeouts
+        args.augur args.allowHighFee with
+      | .ok prepared => pure prepared
+      | .error error => return .error error
+    let args := { args with feeRate := (quote.map (·.rate)).or args.feeRate }
+    match ← services.move client args maximum with
     | .error e => return .error e
     | .ok result =>
       if let some path := args.psbtOutput then
         try
           services.writeOrdinaryFile path result.psbt
         catch _ => return .error .outputFailure
-      return .ok (lightningOutput result.json.pretty writer false)
+      -- With a quote, the report opens last, so that no earlier failure empties it.
+      let .ok writer ← if args.augur.isSome then openOutput else pure (.ok earlyWriter)
+        | return .error .outputFailure
+      return .ok (lightningOutput (result.json quote).pretty writer false)
   | .createPsbt args => do
-    let .ok writer ← prepareCoreOutput services args.output args.rpc
-      ([some args.network, some args.outputs, args.walletFile, args.estimateMode] ++ args.inputs.toList.map some)
+    let openOutput := prepareCoreOutput services args.output args.rpc
+      ([some args.network, some args.outputs, args.walletFile, args.estimateMode, args.augur.map (·.base)] ++
+        args.inputs.toList.map some)
+    let .ok earlyWriter ← if args.augur.isNone then openOutput else pure (.ok none)
       | return .error .outputFailure
+    if args.augur.isSome then
+      unless args.funded do return .error .invalidArguments
+      if let .error error := Augur.checkFeeMethods args.feeRate.isSome
+          (args.confTarget.isSome || args.estimateMode.isSome) true then return .error error
+      if let .error error := PsbtCommands.validateExplicitInputs args.inputs then return .error error
     unless ListUtxos.networkValid args.network do
       return .error (.onchain "invalidNetwork: Expected mainnet, bitcoin, testnet, signet or regtest")
     if args.walletFile.isSome then
@@ -790,17 +880,24 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
     if args.funded && args.inputs.isEmpty then
       return .error (.onchain "missingInputs: Provide inputs for Core funded PSBT creation")
-    let outputs ← match ← outputsWith services args.outputs args.timeouts with
+    let net := if args.augur.isSome then (PsbtCli.network args.network).toOption else none
+    let outputs ← match ← outputsWith services args.outputs args.timeouts net with
       | .error e => return .error e
       | .ok outputs => pure outputs
-    let client ← try services.coreClient args.rpc catch _ =>
-      return .error (.onchain "rpcTransport: Cannot initialize Core client")
-    match ← services.psbt (client.withTimeouts args.timeouts) args outputs with
+    let (client, quote) ← match ← prepareFeeClient services args.rpc args.timeouts
+        args.augur args.allowHighFee with
+      | .ok prepared => pure prepared
+      | .error error => return .error error
+    let args := { args with feeRate := (quote.map (·.rate)).or args.feeRate }
+    match ← services.psbt client args outputs with
     | .error e => return .error e
     | .ok result =>
       if let some path := args.psbtOutput then
         try services.writeOrdinaryFile path result.psbt catch _ => return .error .outputFailure
-      return .ok (lightningOutput result.json.pretty writer false)
+      -- With a quote, the report opens last, so that no earlier failure empties it.
+      let .ok writer ← if args.augur.isSome then openOutput else pure (.ok earlyWriter)
+        | return .error .outputFailure
+      return .ok (lightningOutput (result.json quote).pretty writer false)
   | .listUtxos args => do
     let readWallet : IO (Option String) := match args.walletFile with
       | none => pure none
