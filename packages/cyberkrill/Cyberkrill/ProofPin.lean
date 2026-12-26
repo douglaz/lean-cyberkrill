@@ -174,16 +174,6 @@ example : type_of% @parseValue_rejects_wrong_wallet = (∀ (text : String) (j : 
 
 end Frozenkrill
 
-/-! ## Prefixed invites in `fm-decode-invite` and `fm-fetch-config` -/
-
-example : type_of% @InviteCli.decode_prefixed = (∀ input : String,
-    FedimintInvite.isPrefixed (FedimintInvite.trimInput input) = true →
-      InviteCli.decode input =
-        (FedimintInvite.decode input).mapError fun _ => .offline "invalidInvite") := rfl
-
-example : FedimintInvite.isPrefixed "Fedimint0" = true ∧ FedimintInvite.isPrefixed "fed1" = false := by
-  decide +kernel
-
 /-! ## Ecash in the name of the file `fm-decode-ecash` writes -/
 
 example : @EcashCli.normalized = fun text =>
@@ -701,6 +691,33 @@ example : type_of% @validate_duplicatePeers = (∀ (config endpoints : Json) (id
     (_derived : derivesId rpc endpoints = true) (_urls : peerUrls endpoints = .ok peers)
     (_duplicates : ¬ (peers.map (·.peerId)).Nodup),
     (validate config id rpc).isOk = false) := rfl
+
+example : type_of% @redirected_authorization = (∀ (withSecret : Bool) (req : HttpRust.Request)
+    (status : Nat) (next : String),
+    (redirected withSecret req status next).headers.filter isAuthorization =
+      if sameOrigin req.url next then req.headers.filter isAuthorization else #[]) := rfl
+
+example : type_of% @redirected_referer = (∀ (req : HttpRust.Request) (status : Nat) (next : String),
+    (redirected true req status next).headers.filter (·.1.toLower == "referer") = #[]) := rfl
+
+example : type_of% @sameOrigin_iff = (∀ (a b : String),
+    sameOrigin a b = true ↔ ∃ origin, origin? a = some origin ∧ origin? b = some origin) := rfl
+
+example : type_of% @origin?_eq_some_iff = (∀ (url : String) (secure : Bool) (host : List Char) (port : Nat),
+    origin? url = some (secure, host, port) ↔ ∃ name colon digits rest : List Char,
+      url.toList = (if secure then "https://" else "http://").toList ++ (name ++ colon ++ digits ++ rest) ∧
+      name ≠ [] ∧ (∀ c ∈ name, c.isAlphanum = true ∨ c ∈ ['-', '.', '_']) ∧
+      (colon = [':'] ∨ colon = [] ∧ digits = []) ∧ (∀ c ∈ digits, c.isDigit = true) ∧
+      (rest = [] ∨ ∃ c tail, rest = c :: tail ∧ c ∈ ['/', '?', '#']) ∧
+      host = name.map Char.toLower ∧
+      port = (if digits = [] then (if secure then 443 else 80) else Nat.ofDigitChars 10 digits 0) ∧
+      port ≤ 65535) := rfl
+
+example : type_of% @requestUrl_ok_iff = (∀ (guardian url sent : String) (withSecret : Bool),
+    requestUrl guardian withSecret url = .ok sent ↔
+      (∃ whole, Lightning.Lnurl.normalizeUrl url = .ok whole ∧ sent = (whole.splitOn "#").headD "") ∧
+      (withSecret = true → ∃ own origin, Lightning.Lnurl.normalizeUrl (guardianUrl guardian) = .ok own ∧
+        origin? own = some origin ∧ origin? sent = some origin)) := rfl
 
 end FetchConfig
 

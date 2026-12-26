@@ -19,15 +19,16 @@ require «fedimint-invite» from ".." / ".." / "packages" / "fedimint-invite"
 | `FedimintInvite.Ecash` | `Ecash.decode`, `Ecash.Decoded`, `Ecash.Tier` |
 | `FedimintInvite.PartError` | `PartError`, `PartError.message` |
 | `FedimintInvite.Base32` | `Base32.decodePrefixed`, `Base32.encodePrefixed` |
-| `FedimintInvite.Parts` | `RawPart`, `parseParts`, `writeParts`, `inviteOfParts` |
-| `FedimintInvite.Consensus` | `Invite`, `Guardian`, `encodeConsensus`, `decodeConsensus`, `writeBigSize`, `readBigSize` |
+| `FedimintInvite.Parts` | `RawPart`, `parseParts`, `writeParts`, `inviteOfParts`, `encodeConsensus`, `decodeConsensus` |
+| `FedimintInvite.Consensus` | `Invite`, `Guardian`, `Error`, `Error.message`, `writeBigSize`, `readBigSize` |
 | `FedimintInvite.FederationId` | `PeerUrl`, `federationIdOf`, `apiEndpointsBytes`, `canonicalEndpoints` |
 
 `FedimintInvite` imports all of them.
 
 An invite holds the federation ID, each guardian's API URL and peer id, and an optional API
 secret. `encode` writes the guardians, then the federation ID, then any secret, as `fed1…` text.
-`decode` reads that and the prefixed form.
+`decode` reads that and the prefixed form, with one reader for the contents of both. An invite without a
+federation ID or a guardian is neither written nor read.
 
 ### Prefixed text and ecash
 
@@ -35,9 +36,9 @@ The formats follow [Fedimint at `46f40f4`](https://github.com/fedimint/fedimint/
 (MIT); no code was copied. Prefixed text is `fedimint`, in either case, and base32hex digits that take
 the least significant bits of each byte first. It has no checksum. Bits left over at the end are
 dropped whatever they hold, even a whole extra digit, as Fedimint does. The payload is read strictly:
-minimal lengths, every part used up, nothing after the last part. (`fed1…` payloads are read more
-loosely, the way cyberkrill reads them.) A prefixed invite uses the first federation ID and the first
-API secret, as Fedimint does, and keeps every guardian.
+minimal lengths, every part used up, nothing after the last part. An unknown part is skipped. An
+invite uses the first federation ID, the first API secret and the last guardian for each peer id, as
+Fedimint does.
 
 `Ecash.decode` reads both ecash formats: v1 (`OOBNotes`), prefixed or in URL-safe or standard Base64,
 and v2 (`ECash`), prefixed only. White space is dropped wherever it is. **Ecash is money**: whoever
@@ -58,16 +59,18 @@ Where it differs from Fedimint:
 
 - a signature is not checked to be a point on its curve, and a guardian's address is not checked to
   be a URL, so some payloads Fedimint refuses are accepted;
-- a guardian's address is given as the invite writes it, where Fedimint puts it in normal form, and
-  when two guardians have the same peer id both are kept, where Fedimint keeps the last;
+- a guardian's address is read and written as it is given. Fedimint puts it in normal form, and its
+  writer leaves out the query and fragment and puts fixed words in place of a user name and password;
+- a `fed1…` text with the older bech32 checksum is refused. Fedimint reads one but never writes one;
 - a sum or a v2 denomination that does not fit in 64 bits is refused;
 - v2 ecash needs a note and a federation, and its invite must be for that federation. Fedimint's
   decoder leaves these to its caller;
-- white space is dropped from v2 too, and trimmed from the ends of a prefixed invite.
+- white space is dropped from v2 too, and trimmed from the ends of an invite.
 
-Each v2 note and each guardian of a prefixed invite is a part of its own, and all of them count. When
-any other part is repeated, the first one counts, as in Fedimint (for v2, the first invite that lists a
-guardian): notes in a second v1 notes part are checked but not added to the total.
+Each v2 note and each guardian of an invite is a part of its own, and all of them count, but for
+guardians that share a peer id. When any other part is repeated, the first one counts, as in Fedimint
+(for v2, the first invite that lists a guardian): notes in a second v1 notes part are checked but not
+added to the total.
 
 `federationIdOf` takes a configuration's `api_endpoints` (peer id, API URL and guardian name for
 each guardian) and returns the SHA-256 of their consensus encoding, in lower-case hex: the ID
@@ -84,7 +87,9 @@ peer give `none`. The cyberkrill app's `fm-fetch-config` compares it with the in
   decoding gives the invite back;
 - `Base32.decodePrefixed_encodePrefixed` and `prefixed_roundTrip`: prefixed text gives back the
   bytes, and a prefixed invite gives back the invite;
-- `parseParts_ok_iff`: the strict reader accepts exactly what the writer of the format produces;
+- `decode_sameReader`: the same payload gives the same invite, or the same refusal, in either text form;
+- `mergeGuardians_spec`: an invite's guardians are the last one written for each peer id, in peer order;
+- `parseParts_ok_iff`: the reader accepts exactly what the writer of the format produces;
 - `Ecash.decodeV1_total` and `Ecash.decodeV2_total`: the reported total is the sum over the notes
   that count, each at its own denomination, it is below 2^64, and the note count is theirs;
 - `Ecash.formats_disjoint` and `Ecash.decodeBytes_ok_iff`: no payload is accepted as both formats,
@@ -95,7 +100,8 @@ peer give `none`. The cyberkrill app's `fm-fetch-config` compares it with the in
   its payload is at most 632 bytes) and `bech32m_checksumSound`.
 
 [`FedimintInvite/Vectors.lean`](FedimintInvite/Vectors.lean) checks in the kernel BOLT #1's
-BigSize vectors, the invite published in cyberkrill's tests (decoded and encoded), and
+BigSize vectors, the invites published in cyberkrill's and Fedimint's tests (decoded and encoded),
+made-up payloads for each rule (a secret, unknown parts, repeated parts, damage), and
 `federationIdOf` on the endpoints that federation's guardians publish: their hash is the invite's
 ID, in any order, while a renamed guardian gives another ID and a repeated peer gives none.
 [`FedimintInvite/EcashVectors.lean`](FedimintInvite/EcashVectors.lean) checks accepted and refused

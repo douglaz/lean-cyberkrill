@@ -173,6 +173,130 @@ theorem dataOf_map {α : Type} (wanted variant : Nat) (f : α → List UInt8) (x
     unfold dataOf at ih ⊢
     by_cases same : variant = wanted <;> simp_all
 
+private abbrev Before (a b : Guardian) : Prop := a.peerId.toNat < b.peerId.toNat
+private abbrev samePeer (g : Guardian) (gs : List Guardian) : List Guardian :=
+  gs.filter (·.peerId = g.peerId)
+
+/-- Sorting moves no guardian past another with the same peer id. -/
+private theorem samePeer_sort (g : Guardian) (gs : List Guardian) :
+    samePeer g (sortGuardians gs) = samePeer g gs := by
+  have sub : (samePeer g gs).Sublist (sortGuardians gs) := by
+    refine List.sublist_mergeSort (fun a b c => ?_) (fun a b => ?_) ?_ List.filter_sublist
+    · simpa using Nat.le_trans
+    · simpa using Nat.le_total _ _
+    · refine List.pairwise_of_forall_mem_list fun a ha b hb => ?_
+      simp only [List.mem_filter, decide_eq_true_eq] at ha hb
+      simp [ha.2, hb.2]
+  have kept := sub.filter (·.peerId = g.peerId)
+  rw [List.filter_filter] at kept
+  simp only [Bool.and_self] at kept
+  exact (kept.eq_of_length ((List.mergeSort_perm gs _).filter _).length_eq.symm).symm
+
+private theorem lastPerPeer_spec (gs : List Guardian)
+    (sorted : gs.Pairwise fun a b => a.peerId.toNat ≤ b.peerId.toNat) :
+    (lastPerPeer gs).Pairwise Before ∧
+      ∀ g, g ∈ lastPerPeer gs ↔ (samePeer g gs).getLast? = some g := by
+  induction gs with
+  | nil => simp [lastPerPeer]
+  | cons first rest ih =>
+    obtain ⟨least, sorted⟩ := List.pairwise_cons.mp sorted
+    obtain ⟨ordered, member⟩ := ih sorted
+    have inRest (g : Guardian) (hg : g ∈ lastPerPeer rest) : g ∈ rest :=
+      (List.mem_filter.mp (List.mem_of_getLast? ((member g).mp hg))).1
+    have step : lastPerPeer (first :: rest) =
+        if (lastPerPeer rest).head?.any (·.peerId = first.peerId) then lastPerPeer rest
+        else first :: lastPerPeer rest := rfl
+    -- The first guardian is dropped exactly when a later one has its peer id.
+    have later : (lastPerPeer rest).head?.any (·.peerId = first.peerId) = true ↔
+        samePeer first rest ≠ [] := by
+      constructor
+      · intro same
+        cases kept : lastPerPeer rest with
+        | nil => simp [kept] at same
+        | cons h t =>
+          simp only [kept, List.head?_cons, Option.any_some, decide_eq_true_eq] at same
+          exact List.ne_nil_of_mem (List.mem_filter.mpr ⟨inRest h (by simp [kept]), by simpa using same⟩)
+      · intro some
+        obtain ⟨g, last⟩ := Option.ne_none_iff_exists'.mp fun none =>
+          some (List.getLast?_eq_none_iff.mp none)
+        have same := (List.mem_filter.mp (List.mem_of_getLast? last)).2
+        simp only [decide_eq_true_eq] at same
+        have hg : g ∈ lastPerPeer rest := (member g).mpr (by rw [samePeer, same]; exact last)
+        cases kept : lastPerPeer rest with
+        | nil => simp [kept] at hg
+        | cons h t =>
+          have low := least h (inRest h (by simp [kept]))
+          rw [kept] at hg ordered
+          simp only [List.head?_cons, Option.any_some, decide_eq_true_eq]
+          rcases List.mem_cons.mp hg with rfl | hg
+          · exact same
+          · have high := (List.pairwise_cons.mp ordered).1 g hg
+            simp only [Before, same] at high
+            omega
+    rw [step]
+    by_cases drop : (lastPerPeer rest).head?.any (·.peerId = first.peerId) = true
+    · rw [ite_eq_left drop]
+      refine ⟨ordered, fun g => ?_⟩
+      rw [member]
+      by_cases same : first.peerId = g.peerId
+      · have some := later.mp drop
+        simp only [samePeer, same] at some
+        obtain ⟨a, as, shape⟩ := List.exists_cons_of_ne_nil some
+        simp [samePeer, same, shape]
+      · simp [samePeer, same]
+    · rw [ite_eq_right drop]
+      have none : samePeer first rest = [] := Classical.byContradiction fun some => drop (later.mpr some)
+      have other (g : Guardian) (hg : g ∈ rest) : g.peerId ≠ first.peerId := fun same => by
+        have : g ∈ samePeer first rest := List.mem_filter.mpr ⟨hg, by simpa using same⟩
+        simp [none] at this
+      refine ⟨List.pairwise_cons.mpr ⟨fun g hg => ?_, ordered⟩, fun g => ?_⟩
+      · have low := least g (inRest g hg)
+        have apart : g.peerId.toNat ≠ first.peerId.toNat := fun same =>
+          other g (inRest g hg) (UInt16.toNat_inj.mp same)
+        simp only [Before]
+        omega
+      · rw [List.mem_cons, member]
+        by_cases same : first.peerId = g.peerId
+        · have gone : samePeer g rest = [] := by rw [samePeer, ← same]; exact none
+          have only : samePeer g (first :: rest) = first :: samePeer g rest := by simp [same]
+          rw [only, gone]
+          simp [eq_comm]
+        · have : g ≠ first := fun h => same (by rw [h])
+          simp [samePeer, same, this]
+
+/-- The guardians of an invite are in strictly increasing peer order, and each is the last one
+written for its peer id. Only one list is both. -/
+theorem mergeGuardians_spec (guardians : List Guardian) :
+    (mergeGuardians guardians).Pairwise (fun a b => a.peerId.toNat < b.peerId.toNat) ∧
+      ∀ g, g ∈ mergeGuardians guardians ↔
+        (guardians.filter (·.peerId = g.peerId)).getLast? = some g := by
+  have sorted : (sortGuardians guardians).Pairwise fun a b => a.peerId.toNat ≤ b.peerId.toNat := by
+    refine (List.pairwise_mergeSort (fun a b c => ?_) (fun a b => ?_) guardians).imp fun h => ?_
+    · simpa using Nat.le_trans
+    · simpa using Nat.le_total _ _
+    · simpa using h
+  obtain ⟨ordered, member⟩ := lastPerPeer_spec _ sorted
+  exact ⟨ordered, fun g => by rw [mergeGuardians, member, samePeer_sort]⟩
+
+private theorem mergeGuardians_eq (guardians : List Guardian)
+    (sortedUnique : guardians.Pairwise (fun a b => a.peerId.toNat < b.peerId.toNat)) :
+    mergeGuardians guardians = guardians := by
+  rw [mergeGuardians, sortGuardians_eq _ sortedUnique]
+  induction guardians with
+  | nil => rfl
+  | cons first rest ih =>
+    obtain ⟨before, sorted⟩ := List.pairwise_cons.mp sortedUnique
+    have step : lastPerPeer (first :: rest) =
+        if (lastPerPeer rest).head?.any (·.peerId = first.peerId) then lastPerPeer rest
+        else first :: lastPerPeer rest := rfl
+    rw [step, ih sorted, ite_eq_right]
+    cases rest with
+    | nil => simp
+    | cons second rest =>
+      have := before second (by simp)
+      simp only [List.head?_cons, Option.any_some, decide_eq_true_eq]
+      exact fun same => by simp [same] at this
+
 theorem inviteOfParts_inviteRawParts (inv : Invite) (federation : ByteArray)
     (fedSize : federation.size = 32)
     (fedId : inv.federationId = Bitcoin.Hex.encode federation)
@@ -199,9 +323,53 @@ theorem inviteOfParts_inviteRawParts (inv : Invite) (federation : ByteArray)
   unfold inviteOfParts
   rw [guardians, federations, secrets,
     mapM_ok _ _ _ fun g hg => readGuardian_guardianData g (urlBound g hg), id,
-    mapM_ok _ _ _ fun s hs => readSecret_stringBytes s (secretBound s (by simpa using hs))]
+    mapM_ok _ _ _ fun s hs => by
+      rw [readSecret_stringBytes s (secretBound s (by simpa using hs))]; rfl]
   simp only [bind, Except.bind]
-  rw [ite_eq_right nonempty, sortGuardians_eq _ sortedUnique]
+  rw [ite_eq_right nonempty, mergeGuardians_eq _ sortedUnique]
   cases inv with | mk _ _ secret => cases secret <;> rfl
+
+theorem inviteRawParts_bounded (inv : Invite) (federation : ByteArray)
+    (dataBound : ∀ part ∈ inviteRawParts inv federation, part.data.length < 2 ^ 64) :
+    ∀ part ∈ inviteRawParts inv federation, part.Bounded := by
+  refine fun part mem => ⟨?_, dataBound part mem⟩
+  simp only [inviteRawParts, List.mem_append, List.mem_map, List.mem_singleton] at mem
+  rcases mem with (⟨_, -, rfl⟩ | rfl) | ⟨_, -, rfl⟩ <;>
+    simp only <;> decide
+
+/-- Consensus round-trip, with no string-wrapper size restriction.
+The 32-byte hexadecimal representation is exactly the 64 lowercase hex domain. -/
+theorem consensus_roundTrip (inv : Invite) (federation : ByteArray)
+    (fedSize : federation.size = 32)
+    (fedId : inv.federationId = Bitcoin.Hex.encode federation)
+    (nonempty : inv.guardians ≠ [])
+    (sortedUnique : inv.guardians.Pairwise (fun a b => a.peerId.toNat < b.peerId.toNat))
+    (partBound : inv.guardians.length + 1 + inv.apiSecret.toList.length < 2 ^ 64)
+    (urlBound : ∀ g ∈ inv.guardians, g.url.toUTF8.size < 2 ^ 64)
+    (dataBound : ∀ g ∈ inv.guardians, (guardianData g).length < 2 ^ 64)
+    (secretBound : ∀ s ∈ inv.apiSecret, (stringBytes s).length < 2 ^ 64) :
+    (encodeConsensus inv >>= decodeConsensus) = .ok inv := by
+  have textBound : ∀ s ∈ inv.apiSecret, s.toUTF8.size < 2 ^ 64 := fun s hs => by
+    have := secretBound s hs
+    simp only [stringBytes, List.length_append, Array.length_toList, ByteArray.size_data] at this
+    omega
+  have bounded := inviteRawParts_bounded inv federation (by
+    simp only [inviteRawParts, List.mem_append, List.mem_map, List.mem_singleton]
+    rintro _ ((⟨g, hg, rfl⟩ | rfl) | ⟨s, hs, rfl⟩)
+    · exact dataBound g hg
+    · simp [fedSize]
+    · exact secretBound s (by simpa using hs))
+  have count : (inviteRawParts inv federation).length < 2 ^ 64 := by
+    simp only [inviteRawParts, List.length_append, List.length_map, List.length_singleton]
+    exact partBound
+  have encoded : encodeConsensus inv =
+      .ok ⟨(writeParts (inviteRawParts inv federation)).toArray⟩ := by
+    simp [encodeConsensus, fedId, Bitcoin.Hex.decode_encode, fedSize, nonempty]
+  rw [encoded]
+  simp only [bind, Except.bind, decodeConsensus]
+  rw [parseParts_ok_iff.mpr ⟨rfl, count, bounded⟩]
+  simp only [inviteOfParts_inviteRawParts inv federation fedSize fedId nonempty sortedUnique
+    urlBound textBound]
+  rfl
 
 end FedimintInvite

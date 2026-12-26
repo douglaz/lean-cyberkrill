@@ -54,6 +54,7 @@ pkgs.runCommand "${name}-release-bundle" {
   install -m644 ${../packages/bitcoin/Bitcoin/LICENSE-bips} "$third_party/LICENSE-bips"
   install -m644 ${../packages/bitcoin/Bitcoin/LICENSE-bitcoin-core} "$third_party/LICENSE-bitcoin-core"
   install -m644 ${../packages/bitcoin/Bitcoin/LICENSE-psbt-bips} "$third_party/LICENSE-psbt-bips"
+  install -m644 ${../packages/fedimint-invite/FedimintInvite/LICENSE-fedimint} "$third_party/LICENSE-fedimint"
   install -m644 ${../packages/secp256k1/LICENSE-bip340} "$third_party/LICENSE-bip340"
 
   # Use the crate sources from the build's Cargo.lock. Windows crates do not contribute to this binary.

@@ -24,10 +24,27 @@ reason is one of these.
 **Fedimint**
 - `fm-decode-ecash` is an addition to the Lean CLI. The Reference has no such command.
 - `fm-decode-invite` and `fm-fetch-config` also read invites in Fedimint's prefixed text
-  (`fedimint…`), which the Reference refuses. `fm-encode-invite` writes `fed1…`, as the Reference does.
-- Not a difference, but a limit both share: an API secret in a `fed1…` invite is written and read
-  without the inner length Fedimint gives it. Fedimint refuses such an invite, and a secret in one
-  that Fedimint wrote is shown with a stray first character. The prefixed form is read correctly.
+  (`fedimint…`), which the Reference refuses, and `fed1…` text in upper case. `fm-encode-invite` writes
+  `fed1…`, as the Reference does.
+- An API secret in a `fed1…` invite is written and read as Fedimint does, with its own length inside
+  the part. The Reference leaves that length out: Fedimint refuses almost every invite with a secret it
+  writes, and so does the port, and a few parse with another secret. The Reference shows a secret
+  Fedimint wrote with a stray first character. The port and the Reference write the same text for an
+  invite without a secret.
+- The contents of a `fed1…` invite are read by Fedimint's rules: an unknown part is skipped, the first
+  federation ID and the first secret count, the last guardian for a peer id counts, lengths are
+  minimal and nothing may follow the last part. The Reference stops at an unknown part, uses the last
+  ID and secret, keeps every guardian, and accepts longer spellings and trailing bytes.
+- A `fed1…` invite with a valid checksum and damaged contents is refused (`invalidInvite`). The Reference
+  scans it for guardian addresses and takes the last 32 bytes as the federation ID, so it can report an
+  ID nobody wrote.
+- `fm-encode-invite` refuses an invite without a federation ID or a guardian, which Fedimint does not read.
+- `fm-encode-invite` writes a guardian's address as the JSON gives it, as the Reference does. Fedimint
+  writes it in normal form, without its query and fragment, and with fixed words in place of a user name
+  and password.
+- Not a difference from the Reference, but one from Fedimint: Fedimint also reads a `fed1…` text whose
+  checksum is the older bech32 one. It never writes such a text. The port refuses it, so that an accepted
+  invite always carries a valid bech32m checksum.
 
 **Names of output files**
 - A path for `-o`, `--psbt-output` or `--cache-dir` is refused when it holds Fedimint ecash or repeats 16
@@ -98,6 +115,22 @@ reason is one of these.
   as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
   or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTP(S) and reads
   guardian names and the consensus version from that reply.
+- When the invite holds an API secret, `fm-fetch-config` sends it to the guardian as Fedimint's own client
+  does, as `Authorization: Basic` credentials with the user name `fedimint`. A redirect to another
+  scheme, host or port drops it for good. The Reference never sends it, so a federation that needs one
+  refuses it. After a redirect the port sends no `Referer` when the invite holds a secret, because a guardian
+  can put the secret in a URL. Without a secret each request is as it was, but when an invite lists one peer
+  twice, only its last address is asked. A 401 or 403 from any guardian is reported as `fmAccessDenied`
+  when every guardian fails. A guardian address with a user name and password is refused before any
+  request, with or without a secret.
+- With an API secret, `fm-fetch-config` also refuses an address (`fmInvalidUrl`) when its host, after
+  percent-decoding, holds an ASCII character other than a letter, a digit, `-`, `.` or `_`, or when
+  replacing `wss://` with `https://` and then `ws://` with `http://` everywhere in it, as the Reference
+  does, names another host. So `wss://guardian%2eexample/` is asked, as `guardian.example`. With or
+  without a secret, an IPv6 address such as `wss://[::1]/` and a host with a character outside ASCII,
+  such as `wss://münchen.example/`, are refused with `unsupportedUrlForm`.
+- `fm-fetch-config` skips guardians whose address starts with `iroh://`, and reports `fmIrohOnly` when
+  there is no other.
 - `fm-fetch-config` checks the configuration against the invite's federation ID. Fedimint derives
   that ID from `api_endpoints`: the SHA-256 of their consensus encoding (peer id, URL and name of
   each guardian, in peer order). A `client_config` reply states no ID, so the port recomputes it and

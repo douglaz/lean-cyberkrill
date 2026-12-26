@@ -3,9 +3,10 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import CyberkrillTests.Support
+import HttpRustTestSupport
 
 namespace CyberkrillTests
-open Cyberkrill Lean
+open Cyberkrill Lean HttpRustTestSupport
 
 def fetchConfigOrdering : IO Unit := do
   let events ← IO.mkRef ([] : List String)
@@ -117,5 +118,102 @@ def fetchConfigFederationId : IO Unit := do
   for (name, rpc, config, id, expected) in cases do
     check s!"config federation ID: {name}" (expected (FetchConfig.validate config id rpc))
   counted "config federation ID checks" cases.length 20
+
+/-- Where an invite's API secret goes, against the loopback endpoint: with every request to the
+guardian, through redirects within its origin, and never to another origin or back from one. -/
+def fetchConfigSecret : IO Unit := withEndpoint false fun endpoint => do
+  let seen ← IO.mkRef (#[] : Array HttpRust.Request)
+  let services := { productionServices with configRequest := fun req => do
+    seen.modify (·.push req)
+    HttpRust.requestDetailed req }
+  let secret := "synthetic secret"
+  let header := FetchConfig.authorization secret
+  let run := fun (urls : List String) (secret : Option String) => do
+    seen.set #[]
+    let guardians := urls.zipIdx.map fun (url, id) => ⟨UInt16.ofNat id, url⟩
+    let invite ← getOk "invite with a secret"
+      (FedimintInvite.encode ⟨String.ofList (List.replicate 64 '0'), guardians, secret⟩)
+    let (code, out, err) ← runCase services ["fm-fetch-config", invite]
+    check s!"no secret in the output: {err}" (code == 1 && out.isEmpty &&
+      [secret.getD "synthetic", (header.2.drop 6).toString, invite].all fun s => (err.splitOn s).length == 1)
+    check "no Referer beside a secret" (secret.isNone ||
+      (← seen.get).all fun req => req.headers.all (·.1 != "Referer"))
+    check "no secret outside its header" ((← seen.get).all fun req =>
+      req.headers.all fun h => h == header || (h.2.splitOn "synthetic").length == 1)
+    return (err, (← seen.get).map fun req => ((req.url.drop endpoint.url.length).toString, req.headers.contains header))
+  let guardian := fun (path : String) => (endpoint.url ++ path).replace "http://" "ws://"
+  let within := "/redirect-1/status-401"
+  let (refusal, sent) ← run [guardian within] (some secret)
+  check s!"refused secret: {refusal}" (refusal.startsWith "fmAllGuardiansFailed: fmAccessDenied:")
+  let within0 := "/redirect-0/status-401"
+  check s!"every request to the guardian carries the secret: {sent}" (sent == #[
+    (within ++ "/config", true), (within0 ++ "/config", true),
+    (within ++ "/config", true), (within0 ++ "/config", true), (within, true), (within0, true)])
+  let withSecret ← seen.get
+  let (err, _) ← run [guardian within] none
+  check s!"secret wanted: {err}" (err.startsWith "fmAllGuardiansFailed: fmAccessDenied:" && err != refusal)
+  let plain := (← seen.get).map (·.headers)
+  let referer := ("Referer", endpoint.url ++ within ++ "/config")
+  let json := ("Content-Type", "application/json")
+  check "requests without a secret" (plain ==
+    #[#[], #[referer], #[json], #[referer], #[json], #[("Referer", endpoint.url ++ within)]])
+  check "a secret adds its header and takes Referer away" (withSecret.map (·.headers) ==
+    plain.map fun headers => #[header] ++ headers.filter (·.1 != "Referer"))
+  let (err, sent) ← run [guardian "/away/status-401"] (some secret)
+  check s!"redirect to another origin: {err}" (err == refusal)
+  check s!"the secret stops at another origin and does not come back: {sent}"
+    (sent.map (·.2) == (Array.replicate 3 #[true, false, false]).flatten &&
+      (← seen.get).map (·.url.startsWith endpoint.url) == (Array.replicate 3 #[true, false, true]).flatten)
+  -- A guardian that denied one request denied access, whatever it answered to the others.
+  for (path, statuses) in [("/config-403/status-404", "403, 403, 404"), ("/get-401/status-404", "401, 404, 404"),
+      ("/config-404/status-403", "404, 404, 403")] do
+    let (err, _) ← run [guardian path] (some secret)
+    check s!"answers {statuses}: {err}" (err == refusal)
+  let (err, _) ← run [guardian "/status-404"] (some secret)
+  check s!"no denied request: {err}" (err.startsWith "fmAllGuardiansFailed: fmHttpStatus")
+  -- One guardian that denied access explains more than how the others failed.
+  let closed := s!"ws://127.0.0.1:{endpoint.closedPort}/"
+  for urls in [[closed, guardian "/status-403"], [guardian "/config-403/status-404", guardian "/status-404", closed]] do
+    let (err, _) ← run urls none
+    check s!"a refusal among other failures: {err}"
+      (err.startsWith "fmAllGuardiansFailed: fmAccessDenied:")
+  -- Guardians reached over Iroh are never asked.
+  let iroh := "iroh://" ++ String.ofList (List.replicate 64 'a')
+  let (err, sent) ← run [iroh, "IROH://b"] none
+  check s!"Iroh only: {err}" (err.startsWith "fmIrohOnly:" && sent.isEmpty)
+  let (err, sent) ← run [iroh, guardian "/status-404"] none
+  check s!"Iroh beside another guardian: {err}"
+    (err.startsWith "fmAllGuardiansFailed: fmHttpStatus" && sent.size == 3)
+  -- Replacing the scheme everywhere can name another host than the address does. Nothing is asked then.
+  let recorder := { productionServices with configRequest := fun req => do
+    seen.modify (·.push req)
+    return .error (.transport 0 "not sent") }
+  for address in ["wss://news://guardian.example/", "wss://ws://guardian.example/", "wss://", "ws:///"] do
+    seen.set #[]
+    let invite ← getOk "invite with an odd address"
+      (FedimintInvite.encode ⟨String.ofList (List.replicate 64 '0'), [⟨0, address⟩], some secret⟩)
+    let (code, _, err) ← runCase recorder ["fm-fetch-config", invite]
+    check s!"the secret stays with the host the address names: {address}: {err}: {(← seen.get).map (·.url)}"
+      (code == 1 && err.startsWith "fmAllGuardiansFailed: fmInvalidUrl" && (← seen.get).isEmpty)
+  -- The URL of a first request, without and with a secret.
+  let requests : List (String × String × Option String) := [
+    ("wss://Guardian.example/a", "https://guardian.example/a", some "https://guardian.example/a"),
+    (" ws://guardian.example:8080/", "http://guardian.example:8080/", some "http://guardian.example:8080/"),
+    ("wss://guardian.example:443/#b", "https://guardian.example/", some "https://guardian.example/"),
+    ("http://guardian.example/", "http://guardian.example/", some "http://guardian.example/"),
+    ("wss://guardian%2eexample/", "https://guardian.example/", some "https://guardian.example/"),
+    ("wss://guardian!example/", "https://guardian!example/", none),
+    ("wss://news://guardian.example/", "https://nehttp//guardian.example/", none),
+    ("wss://wss://guardian.example/", "https://https//guardian.example/", none)]
+  for (address, plain, withSecret) in requests do
+    let url := fun secret => (FetchConfig.requestUrl address secret (FetchConfig.apiUrl address)).toOption
+    check s!"first request to {address}: {url false}, {url true}" (url false == some plain && url true == withSecret)
+  for address in ["wss://[::1]/", "wss://münchen.example/"] do
+    for secret in [false, true] do
+      check s!"{address} is refused with or without a secret"
+        (match FetchConfig.requestUrl address secret (FetchConfig.apiUrl address) with
+          | .error (.unsupportedUrlForm _) => true
+          | _ => false)
+  IO.println "config API secret and Iroh: 15 fetches, 10 addresses"
 
 end CyberkrillTests

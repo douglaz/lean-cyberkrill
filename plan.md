@@ -132,7 +132,10 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
   endpoints (URL and name) and consensus version (`major.minor`). Every other reply is handled as
   before. The federation ID is recomputed from the reply's `api_endpoints`, the SHA-256 of their
   consensus encoding as Fedimint derives it, and a mismatch with the invite is refused
-  (`lck-avd`); the Live suite checks it against two public federations. See [Reference differences](docs/reference-differences.md#differences-from-the-reference).
+  (`lck-avd`); the Live suite checks it against two public federations. An API secret in the invite goes
+  with every request as Fedimint's own client sends it, to the guardian's origin only. Guardians
+  reachable only over Iroh are skipped. Where the Reference and Fedimint disagree about a Fedimint
+  format, the port follows Fedimint. See [Reference differences](docs/reference-differences.md#differences-from-the-reference).
 - **Local weight and fee estimation.** `onchain-create-psbt` and `onchain-move-utxos` compute fees
   locally. The estimate assumes every input is `P2WPKH_MAX` and every output script is 22 bytes
   (`bitcoin_rpc.rs:982-993`), rounded up to vbytes as in `calculate_fee_with_feerate` (`:997`). Port it

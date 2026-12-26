@@ -7,9 +7,9 @@ import FedimintInvite.Consensus
 
 /-! # Fedimint's list of parts, read strictly
 
-Prefixed invites and both ecash formats are one list of numbered parts, each with its length. This
+Invites and both ecash formats are one list of numbered parts, each with its length. This
 reader follows `fedimint-core`: every length is minimal, every part is used up and nothing follows
-the last one. (`Consensus.lean` is laxer: it reads `fed1…` invites the way the Reference does.) -/
+the last one. -/
 
 namespace FedimintInvite
 
@@ -85,21 +85,44 @@ def readSecret (data : List UInt8) : Except PartError String := do
   let (secret, rest) ← readText data
   if rest = [] then .ok secret else .error .trailing
 
-/-- Fedimint uses the first federation ID and the first secret. Every part is checked, used or not. -/
+/-- Of guardians in increasing peer order, the last one for each peer. -/
+def lastPerPeer (sorted : List Guardian) : List Guardian :=
+  sorted.foldr (init := []) fun g later =>
+    if later.head?.any (·.peerId = g.peerId) then later else g :: later
+
+/-- One guardian for each peer id, in increasing order. Fedimint puts them in a map, so of two with
+one peer id the last one counts. -/
+def mergeGuardians (guardians : List Guardian) : List Guardian :=
+  lastPerPeer (sortGuardians guardians)
+
+/-- Fedimint uses the first federation ID and the first secret, and skips parts it does not know.
+Every part it knows is checked, used or not. -/
 def inviteOfParts (parts : List RawPart) : Except PartError Invite := do
   let guardians ← (dataOf 0 parts).mapM readGuardian
   let federations ← (dataOf 1 parts).mapM readFederationId
-  let secrets ← (dataOf 2 parts).mapM readSecret
+  let secrets ← (dataOf 2 parts).mapM fun data => (readSecret data).mapError fun _ => .secret
   match federations with
   | [] => .error .noFederation
   | federation :: _ =>
     if guardians = [] then .error .noGuardian
-    else .ok ⟨federation, sortGuardians guardians, secrets.head?⟩
+    else .ok ⟨federation, mergeGuardians guardians, secrets.head?⟩
 
 /-- An invite's parts as Fedimint writes them. -/
 def inviteRawParts (inv : Invite) (federation : ByteArray) : List RawPart :=
   inv.guardians.map (fun g => ⟨0, guardianData g⟩) ++ [⟨1, federation.data.toList⟩] ++
     inv.apiSecret.toList.map (fun s => ⟨2, stringBytes s⟩)
+
+def decodeConsensus (bytes : ByteArray) : Except Error Invite :=
+  (parseParts bytes.data.toList >>= inviteOfParts).mapError .payload
+
+/-- An invite needs a federation ID and a guardian: Fedimint refuses one without. -/
+def encodeConsensus (inv : Invite) : Except Error ByteArray :=
+  match Bitcoin.Hex.decode inv.federationId with
+  | none => .error .invalidHex
+  | some federation =>
+    if federation.size ≠ 32 then .error (.federationLength federation.size)
+    else if inv.guardians = [] then .error (.payload .noGuardian)
+    else .ok ⟨(writeParts (inviteRawParts inv federation)).toArray⟩
 
 /-- An invite in prefixed text, for the round trip. Commands write `fed1…` instead. -/
 def encodePrefixedInvite (inv : Invite) (federation : ByteArray) : String :=

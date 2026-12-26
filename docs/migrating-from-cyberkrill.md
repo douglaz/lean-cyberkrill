@@ -19,8 +19,8 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 | `ln-encode-invoice` | Signs the invoice JSON with `-k`, as the Reference does, or with a key read from `--private-key-file` (a path, or `-` for stdin). |
 | `ln-generate-invoice` | Checks the invoice the service returns. Takes the time-limit flags. |
 | `ln-decode-lnurl` | Stricter URL checks. Never fetches the URL. |
-| `fm-decode-invite`, `fm-encode-invite` | Same as the Reference, `--skip-api-secret` included. `fm-decode-invite` also reads `fedimint…` invites. |
-| `fm-fetch-config` | Falls back to JSON-RPC for guardians that do not serve `/config`, and checks the federation ID against the guardians' `api_endpoints`. Takes the time-limit flags. |
+| `fm-decode-invite`, `fm-encode-invite` | Follow Fedimint's format; `--skip-api-secret` works as in the Reference. An invite with an API secret that the Reference or cyberkrill 1.1 or earlier wrote [must be written again](#invites-with-an-api-secret). `fm-decode-invite` also reads `fedimint…` invites. |
+| `fm-fetch-config` | Falls back to JSON-RPC for guardians that do not serve `/config`, and checks the federation ID against the guardians' `api_endpoints`. Sends the invite's API secret to its guardians. Takes the time-limit flags. |
 | `onchain-decode-psbt` | Also decodes version 2 PSBTs; shows only values the PSBT justifies. |
 | `onchain-list-utxos` | Bitcoin Core only; `--wallet-file` works. |
 | `onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos` | Check Core's PSBT against the request before printing it; fee units are required; high fees are refused. |
@@ -170,6 +170,17 @@ be at most 1 MiB.
 - Figures are exact decimals; a repeating quotient is printed to 24 places. The Reference computes
   in binary64.
 - With `-o` the file is written only once the whole report exists.
+
+### Invites with an API secret
+
+The Reference, and this port up to version 1.1, wrote the API secret of a `fed1…` invite without the length
+Fedimint puts before it. Fedimint refuses almost every such invite, and now `fm-decode-invite` and
+`fm-fetch-config` do too. Write it again with `fm-encode-invite` from the original JSON, or ask the
+federation for a new invite. A few of the old invites happen to parse, with another secret, so do not
+rely on the refusal to find them. Invites without a secret are not affected.
+
+A damaged `fed1…` invite is refused. The Reference scans it for guardian addresses and can report a
+federation ID nobody wrote.
 
 ### Other services
 

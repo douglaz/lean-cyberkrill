@@ -9,43 +9,14 @@ import Cyberkrill.JsonBounds
 namespace Cyberkrill.InviteCli
 open Lean FedimintInvite
 
-private def failure : Error := .offline "invalidInvite"
-
-/-- The reference's heuristic is deliberately confined to the app. It sees
-original payload bytes, only after a valid wrapper and failed consensus parse. -/
-def fallback (bytes : ByteArray) : Except Error Invite := do
-  let mut guardians := []
-  for pos in [:bytes.size] do
-    if pos + 6 < bytes.size then
-      let marker := bytes.extract pos (pos + 6)
-      if marker == "wss://".toUTF8 || marker == "https:".toUTF8 then
-        let tail := (bytes.extract (pos + 6) bytes.size).data.toList.takeWhile
-          (fun b => b.toNat > 31 && b.toNat < 127)
-        if !tail.isEmpty then
-          let url := String.fromUTF8! (marker ++ ⟨tail.toArray⟩)
-          guardians := guardians ++ [⟨UInt16.ofNat guardians.length, url⟩]
-  if guardians.isEmpty then throw failure
-  let id := if bytes.size ≥ 64 then bytes.extract (bytes.size - 32) bytes.size
-    else bytes.extract 0 (min 32 bytes.size)
-  return ⟨Bitcoin.Hex.encode id, guardians, none⟩
-
-/-- Prefixed text has no checksum, so nothing vouches for damaged bytes: it is read strictly or
-refused, never scanned. -/
 def decode (input : String) : Except Error Invite :=
-  if isPrefixed (trimInput input) then (FedimintInvite.decode input).mapError fun _ => failure
-  else do
-    let symbols ← (decodePayload input).mapError fun _ => failure
-    let bytes := Bitcoin.Bech32.fesToBytesLax symbols
-    match decodeConsensus bytes with
-    | .ok invite => return invite
-    | .error _ => fallback bytes
+  (FedimintInvite.decode input).mapError .invite
 
-/-- The scan for addresses never runs on prefixed text: what the strict reader refuses is refused. -/
-theorem decode_prefixed (input : String) (marked : isPrefixed (trimInput input) = true) :
-    decode input = (FedimintInvite.decode input).mapError fun _ => .offline "invalidInvite" := by
-  unfold decode
-  rw [ite_eq_left marked]
-  rfl
+/-- The text of an invite that holds an API secret, and the secret. No file may be named after them. -/
+def secrets (input : String) : List String :=
+  match decode input with
+  | .ok { apiSecret := some secret, .. } => [input, secret]
+  | _ => []
 
 def render (invite : Invite) : String :=
   (Json.mkObj [("federation_id", toJson invite.federationId),
@@ -78,6 +49,10 @@ private def parseJson (input : String) : Except Error Invite := do
 def encode (input : String) (skipSecret : Bool) : Except Error String := do
   let invite ← parseJson input
   let invite := if skipSecret then { invite with apiSecret := none } else invite
-  (FedimintInvite.encode invite).mapError fun _ => failure
+  (FedimintInvite.encode invite).mapError .invite
+
+/-- The API secret in the JSON that `encode` reads. -/
+def jsonSecret (input : String) : List String :=
+  ((parseJson input).toOption.bind (·.apiSecret)).toList
 
 end Cyberkrill.InviteCli

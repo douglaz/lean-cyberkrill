@@ -58,7 +58,10 @@ file or folder. When one of them refuses the name, nothing is written.
   White space, letter case and the choice of Base64 alphabet do not matter. No other command creates a
   file whose name repeats, in the same sense, text that the command was given and could not read. So
   damaged ecash given to the wrong command does not end up in a name.
-  A name may repeat a valid invite, invoice, LNURL, offer, payment link, Lightning address or amount.
+  A name may repeat a valid invite, invoice, LNURL, offer, payment link, Lightning address or amount,
+  but not an invite that holds an API secret, nor the secret. With `--skip-api-secret` only the secret is
+  compared, not the invite that would hold it. A secret shorter than 16 characters is not found this way:
+  choose a name without it yourself.
   It may never repeat the `--comment` of `ln-generate-invoice`, a signing key, or an RPC user name or
   password given as a flag. When a name repeats text for Bitcoin Core, such as an address, the file is
   created only once Bitcoin Core has accepted that text.
@@ -87,11 +90,32 @@ the federation named in them issued them. Only that federation can tell.
 - `-o` creates a new file with mode `0600` and refuses an existing path, so it cannot overwrite the
   file the ecash is in.
 
-`fm-decode-invite` and `fm-fetch-config` read an invite as `fed1…` or as `fedimint…` text, and
-`fm-encode-invite` writes `fed1…`. The JSON holds the invite's API secret, if it has one, as
-`api_secret`, so keep it as private as the invite. The `fedimint…` form has no checksum, so a mistyped character can go
-unnoticed. When a `fed1…` invite has a valid checksum and damaged contents, `fm-decode-invite`
-scans it for guardian addresses, as the Reference does; a damaged `fedimint…` invite is refused.
+`fm-decode-invite` and `fm-fetch-config` read an invite as `fed1…` or as `fedimint…` text, by Fedimint's
+own rules, and `fm-encode-invite` writes `fed1…`. The JSON holds the invite's API secret, if it has one, as
+`api_secret`, so keep it as private as the invite. The `fedimint…` form has no checksum, so a mistyped
+character can go unnoticed. An invite with damaged contents is refused in either form, and `invalidInvite`
+says why.
+
+An invite can hold an API secret, which some federations require. Cyberkrill 1.1 and earlier wrote it in a
+way Fedimint does not read. An invite with a secret that they wrote must be written again with
+`fm-encode-invite`, from the original JSON. Some of those old invites also parse, with a different secret,
+so decoding one does not show that it is good. Invites without a secret are not affected.
+
+`fm-fetch-config` sends the invite's secret with every request to a guardian, and `--skip-api-secret` leaves
+it out of an invite you encode. A redirect to another scheme, host or port does not get it. A guardian
+named by a `ws://` or `http://` address gets it unencrypted, and Fedimint's own client does the same with
+`ws://`. `fm-decode-invite` shows the secret. `fm-fetch-config` does not print it itself, but it prints the
+configuration a guardian returns, and a guardian knows the secret and can put any text there. The errors
+to look for:
+
+- `fmAccessDenied`: a request to a guardian was answered 401 or 403. The federation may want an API secret
+  the invite does not hold, or not accept the one it holds. A proxy or firewall can also answer this way.
+  It is reported when every guardian failed and any request was answered so. JSON at `/config` that is
+  neither a configuration nor a JSON-RPC reply keeps its own error, such as `fmMissingApiEndpoints`.
+- `fmInvalidUrl`: a guardian's address cannot be used. With a secret in the invite this includes an address
+  whose host is unclear, and nothing is sent to it.
+- `fmIrohOnly`: every guardian address in the invite starts with `iroh://`. This version cannot reach
+  those, and skips them when the invite has others. `fm-decode-invite` shows them.
 
 ## Bitcoin Core RPC
 

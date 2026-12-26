@@ -17,32 +17,30 @@ def whiteSpace (c : Char) : Bool :=
 def trimInput (s : String) : String :=
   String.ofList (s.toList.dropWhile whiteSpace |>.reverse.dropWhile whiteSpace |>.reverse)
 
-/-- Validate the original checksum before regrouping, retaining raw payload symbols. -/
+/-- Validate the original checksum before regrouping, retaining raw payload symbols. Upper-case text
+is read too. Fedimint also takes the older bech32 checksum, which it never writes; this reader does
+not, so that an accepted text always carries a valid bech32m checksum. -/
 def decodePayload (input : String) : Except Error (List Bitcoin.Bech32.Symbol) := do
-  let text := trimInput input
-  if text.toList.take 4 ≠ "fed1".toList then .error .prefix
-  else do
-    let (hrp, data, variant) ← (Bitcoin.Bech32.decode 1023 text).mapError .bech32
-    if hrp ≠ "fed1" then .error (.wrongHrp hrp)
-    else if variant ≠ .bech32m then .error .wrongVariant
-    else .ok data
+  let (hrp, data, variant) ← (Bitcoin.Bech32.decode 1023 (trimInput input)).mapError .bech32
+  if hrp ≠ "fed1" then .error (.wrongHrp hrp)
+  else if variant ≠ .bech32m then .error .wrongVariant
+  else .ok data
 
 def isPrefixed (text : String) : Bool := (Base32.stripPrefix? text.toList).isSome
 
-/-- An invite in Fedimint's prefixed text, which has no checksum and is read strictly. -/
-def decodePrefixed (text : String) : Except PartError Invite :=
+/-- The payload of Fedimint's prefixed text, which has no checksum. -/
+def decodePrefixed (text : String) : Except PartError ByteArray :=
   if maxTextBytes < text.utf8ByteSize then .error .tooLong
   else match Base32.decodePrefixed text.toList with
     | none => .error .encoding
-    | some bytes => parseParts bytes >>= inviteOfParts
+    | some bytes => .ok ⟨bytes.toArray⟩
 
-/-- Either form of an invite: `fedimint…` or `fed1…`. -/
-def decode (input : String) : Except Error Invite :=
+/-- Either form of an invite: `fedimint…` or `fed1…`. One reader takes the payload of both. -/
+def decode (input : String) : Except Error Invite := do
   let text := trimInput input
-  if isPrefixed text then (decodePrefixed text).mapError .prefixed
-  else do
-    let data ← decodePayload input
-    decodeConsensus (Bitcoin.Bech32.fesToBytesLax data)
+  let bytes ← if isPrefixed text then (decodePrefixed text).mapError .payload
+    else (decodePayload input).map Bitcoin.Bech32.fesToBytesLax
+  decodeConsensus bytes
 
 def encode (inv : Invite) : Except Error String := do
   let bytes ← encodeConsensus inv

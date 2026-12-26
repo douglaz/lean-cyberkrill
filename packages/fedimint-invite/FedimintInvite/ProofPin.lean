@@ -21,7 +21,7 @@ example : type_of% @consensus_roundTrip = (∀ (inv : Invite) (federation : Byte
     inv.guardians.length + 1 + inv.apiSecret.toList.length < 2 ^ 64 →
     (∀ g ∈ inv.guardians, g.url.toUTF8.size < 2 ^ 64) →
     (∀ g ∈ inv.guardians, (guardianData g).length < 2 ^ 64) →
-    (∀ s ∈ inv.apiSecret, s.toUTF8.size < 2 ^ 64) →
+    (∀ s ∈ inv.apiSecret, (stringBytes s).length < 2 ^ 64) →
       (encodeConsensus inv >>= decodeConsensus) = .ok inv) := rfl
 
 example : type_of% @invite_roundTrip = (∀ (inv : Invite) (federation : ByteArray),
@@ -30,7 +30,7 @@ example : type_of% @invite_roundTrip = (∀ (inv : Invite) (federation : ByteArr
     inv.guardians.length + 1 + inv.apiSecret.toList.length < 2 ^ 64 →
     (∀ g ∈ inv.guardians, g.url.toUTF8.size < 2 ^ 64) →
     (∀ g ∈ inv.guardians, (guardianData g).length < 2 ^ 64) →
-    (∀ s ∈ inv.apiSecret, s.toUTF8.size < 2 ^ 64) →
+    (∀ s ∈ inv.apiSecret, (stringBytes s).length < 2 ^ 64) →
       ∀ s : String, encode inv = .ok s → decode s = .ok inv) := rfl
 
 example : type_of% @bech32m_roundTrip = (∀ data : List Bitcoin.Bech32.Symbol,
@@ -55,6 +55,16 @@ example : type_of% @Base32.decodePrefixed_encodePrefixed = (∀ bytes : List UIn
 example : type_of% @parseParts_ok_iff = (∀ {bytes : List UInt8} {parts : List RawPart},
     parseParts bytes = .ok parts ↔
       bytes = writeParts parts ∧ parts.length < 2 ^ 64 ∧ ∀ part ∈ parts, part.Bounded) := rfl
+
+example : type_of% @decode_sameReader = (∀ bytes : ByteArray, bytes.size ≤ 632 →
+    (Base32.encodePrefixed bytes.data.toList).utf8ByteSize ≤ maxTextBytes →
+      decode (Bitcoin.Bech32.encode "fed1" (Bitcoin.Bech32.convertbits8to5 bytes) .bech32m) =
+        decode (Base32.encodePrefixed bytes.data.toList)) := rfl
+
+example : type_of% @mergeGuardians_spec = (∀ guardians : List Guardian,
+    (mergeGuardians guardians).Pairwise (fun a b => a.peerId.toNat < b.peerId.toNat) ∧
+      ∀ g, g ∈ mergeGuardians guardians ↔
+        (guardians.filter (·.peerId = g.peerId)).getLast? = some g) := rfl
 
 example : type_of% @prefixed_roundTrip = (∀ (inv : Invite) (federation : ByteArray),
     federation.size = 32 → inv.federationId = Bitcoin.Hex.encode federation → inv.guardians ≠ [] →
