@@ -130,9 +130,11 @@ example (s : String) (success : encode ⟨onesId, [⟨0, "a"⟩], some "key"⟩ 
   invite_roundTrip _ ⟨ones.toArray⟩ (by decide +kernel) rfl (by decide) (by decide) (by decide)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) s success
 
-/-- `decode_sameReader` applies to an accepted payload and to a refused one. -/
-example : ∀ parts ∈ [guardianA ++ id1 ++ key, guardianA ++ id1 ++ oldKey],
-    (Base32.encodePrefixed (3 :: parts)).utf8ByteSize ≤ maxTextBytes ∧ (3 :: parts).length ≤ 632 := by
+/-- `decode_sameReader` applies to a payload that is accepted and to one that is refused. -/
+example : ∀ row ∈ [(key, true), (oldKey, false)],
+    let bytes := 3 :: (guardianA ++ id1 ++ row.1)
+    bytes.length ≤ 632 ∧ (Base32.encodePrefixed bytes).utf8ByteSize ≤ maxTextBytes ∧
+      (decode (Base32.encodePrefixed bytes)).isOk = row.2 := by
   decide +kernel
 
 /-- The `api_endpoints` of the same federation, as its guardians publish them in their
