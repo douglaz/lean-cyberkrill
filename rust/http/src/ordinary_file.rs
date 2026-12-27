@@ -403,13 +403,16 @@ pub fn write(path: &[u8], content: &[u8], inputs: &[u8]) -> io::Result<()> {
     let path = Path::new(OsStr::from_bytes(path));
     match path.metadata() {
         // Only with O_CREAT does Linux refuse another user's file or pipe in a shared folder like /tmp.
-        Ok(_) => {
-            return existing(
-                path,
-                output().create(true).truncate(false).open(path)?,
-                content,
-                inputs,
-            )
+        Ok(old) => {
+            let file = match output().create(true).truncate(false).open(path) {
+                Ok(file) => file,
+                // A read-only input, such as a signing key, deserves its own error too.
+                Err(_) if old.is_file() && is_input(&old, inputs) => {
+                    return Err(io::Error::from_raw_os_error(OUTPUT_IS_INPUT))
+                }
+                Err(error) => return Err(error),
+            };
+            return existing(path, file, content, inputs);
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),

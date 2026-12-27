@@ -289,6 +289,7 @@ def outputIsInput : IO Unit := IO.FS.withTempDir fun dir => do
     ("invite", (← getOk "invite JSON" (invites[0]!.getObjVal? "decoded")).compress),
     ("wallet", frozenkrillText "frozenkrill" "0"), (".cookie", "user:password")]
   for (name, content) in files do IO.FS.writeFile (dir / name) content
+  IO.setAccessRights (dir / "key") { user := { read := true } }
   IO.FS.hardLink (dir / "psbt") (dir / "hard")
   IO.FS.createDir (dir / "null")
   for (target, link) in [("psbt", "link"), ("/dev/null", "null/.cookie")] do
