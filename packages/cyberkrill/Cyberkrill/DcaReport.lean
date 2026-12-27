@@ -407,7 +407,8 @@ def mergeScans : List (String × Array Json) → Except Error (Array Json)
       .error (failure "dcaRpc: Chain tip changed during scan")
 
 /-- The coins of a descriptor with the block that confirmed each: `getblockchaininfo`, then
-`scantxoutset` for each branch of `Descriptor.branches` (indexes 0 to 200 of a `*` descriptor), then
+`scantxoutset` for each branch of `Descriptor.branches` (the indexes of `Descriptor.window` when it
+has a `*`), then
 `getrawtransaction` and `getblock` for each coin. -/
 def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : String) :
     IO (Except Error (Array Utxo)) := do
@@ -426,9 +427,11 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
   for attempt in [:3] do
     let mut results := #[]
     for branch in scanBranches do
-      let object : CoreRpc.ScanObject := ⟨branch, if branch.contains '*' then some (0, 200) else none⟩
-      let scan ← match ← call "scantxoutset" #[.str "start", .arr #[object.json]] with
-        | .error e => return .error e | .ok scan => pure scan
+      let object : CoreRpc.ScanObject := ⟨branch, if branch.contains '*' then some Descriptor.window else none⟩
+      -- One reply holds every coin of the branch, up to a thousand bytes for each.
+      let scan ← match ← context.call { client with maxResponseBytes := 16777216 }
+          "scantxoutset" #[.str "start", .arr #[object.json]] with
+        | .error e => return .error (failure e.message) | .ok scan => pure scan
       let parsed ← match scanResult scan with
         | .error e => return .error e | .ok parsed => pure parsed
       results := results.push parsed

@@ -12,6 +12,10 @@ turn a selector in the wrong place into a valid descriptor. -/
 
 namespace Cyberkrill.Descriptor
 
+/-- The addresses of a ranged descriptor that every command looks at, first and last index. A coin
+that one command puts at one of them is found by all the others. -/
+def window : Nat × Nat := (0, 1000)
+
 inductive Error where
   | selector
   | lengths

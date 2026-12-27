@@ -454,11 +454,11 @@ def Client.walletCreateFundedPsbtCommand (client : Client) (inputs : Array Input
   client.call "walletcreatefundedpsbt" params commandPosition
 
 /-- One `importdescriptors` entry. Core refuses a range on a descriptor that has none and a
-label on a descriptor that has a range, so each kind is sent only what Core takes: the first
-1001 addresses of a ranged descriptor, or the label of a single one. -/
+label on a descriptor that has a range, so each kind is sent only what Core takes: the addresses
+of `Descriptor.window` of a ranged descriptor, or the label of a single one. -/
 def importRequest (descriptor : String) (ranged : Bool) : Json := Json.mkObj <|
   [("desc", .str descriptor), ("timestamp", .str "now"), ("watchonly", .bool true)] ++
-    (if ranged then [("range", toJson #[0, 1000])] else [("label", .str "cyberkrill_import")])
+    (if ranged then [("range", toJson #[Descriptor.window.1, Descriptor.window.2])] else [("label", .str "cyberkrill_import")])
 
 /-- Each descriptor comes with whether it is ranged. Item-level import failures are returned
 intact, just as Core reports them. -/
@@ -523,18 +523,18 @@ def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO
       | .error e => return .error e
       | .ok info => pure info
     let _ ← client.importDescriptors #[(info.descriptor, info.isRange)]
-    let addresses ← match ← client.deriveAddresses info.descriptor (if info.isRange then some (0, 99) else none) with
+    let addresses ← match ← client.deriveAddresses info.descriptor (if info.isRange then some Descriptor.window else none) with
       | .error e => return .error e
       | .ok addresses => pure addresses
-    -- Core interprets an empty filter as all addresses in the wallet.
-    if addresses.isEmpty then continue
-    let utxos ← client.listUnspent 0 9999999 (some addresses)
-    match utxos with
-    | .error e => return .error e
-    | .ok values =>
-      for value in values do
-        unless result.any (fun u => u.txid == value.txid && u.vout == value.vout) do
-          result := result.push value
+    -- A hundred addresses at a time, because Core says over a thousand bytes about each multisig
+    -- coin. No request goes out without an address: Core reads an empty list as the whole wallet.
+    for start in [0:addresses.size:100] do
+      match ← client.listUnspent 0 9999999 (some (addresses.extract start (start + 100))) with
+      | .error e => return .error e
+      | .ok values =>
+        for value in values do
+          unless result.any (fun u => u.txid == value.txid && u.vout == value.vout) do
+            result := result.push value
   return .ok result
 
 end Cyberkrill.CoreRpc

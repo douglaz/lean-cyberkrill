@@ -135,6 +135,8 @@ reason is one of these.
   descriptor.
 - A [multipath descriptor](cli-usage.md#descriptors) is expanded as BIP 389 says: branch by branch, with
   every selector replaced at once, whatever numbers it holds.
+- Listing, change selection, the DCA report and the import all cover indexes 0 to 1000 of a ranged
+  descriptor. The Reference has a different range for each, so one command can miss what another paid.
 - `fm-fetch-config` asks each guardian for `/config`, as the Reference does. The public fedimintd
   guardians the Live suite reaches have no such page: they answer `GET` with status 405 and `POST`
   as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
@@ -202,7 +204,8 @@ The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-
 **Network limits.** The Reference sets no time limits on invoice and guardian requests, and 30
 seconds on a price lookup of `onchain-dca-report`. The port's defaults and the flags that change
 them are under [Time limits](cli-usage.md#time-limits). A reply to an invoice request, a guardian request, a
-Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB.
+Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB, and Core's answer to
+`scantxoutset`, which holds all coins of a branch, at most 16 MiB.
 
 - JSON replies to `ln-generate-invoice`, `fm-fetch-config`, Bitcoin Core calls and
   `onchain-dca-report` price history, its cache files, and the invoice, invite and wallet-export

@@ -171,7 +171,7 @@ def changeBranch (inputs : Array String) : Except Error (Option String) := do
 def changeAddress (client : CoreRpc.Client) (branch : String) : IO (Except Error String) := ExceptT.run do
   let info ← ExceptT.mk (rpc (client.getDescriptorInfo branch))
   let addresses ← ExceptT.mk (rpc (client.deriveAddresses info.descriptor
-    (if info.isRange then some (0, 199) else none)))
+    (if info.isRange then some Descriptor.window else none)))
   match info.isRange, addresses.toList with
   | false, address :: _ => return address
   | _, addresses => ExceptT.mk (firstUnused (used client) addresses)

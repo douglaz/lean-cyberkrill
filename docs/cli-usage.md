@@ -140,6 +140,11 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
 `wsh(sortedmulti(2,A/<0;1>/*,B/<2;3>/*))` stands for `wsh(sortedmulti(2,A/0/*,B/2/*))` and
 `wsh(sortedmulti(2,A/1/*,B/3/*))`. Every command looks at all branches.
 
+- Of a descriptor with `*`, every command looks at the addresses with indexes 0 to 1000 of each branch,
+  1001 in all, and Core is asked to watch the same ones. A coin beyond them is not listed, not moved and
+  not in the report. To reach it, have Core derive its address (`bitcoin-cli deriveaddresses
+  "$DESCRIPTOR" "[1001,2000]"`) and watch it (`importdescriptors` with that `range`, for one branch at a
+  time), then list it with `onchain-list-utxos --addresses` and spend it as `--inputs txid:vout`.
 - Core checks the descriptor as you gave it, with its checksum, before any branch is used. A version of
   Core that does not know multipath descriptors refuses it with `rpcError`; give one branch at a time there.
 - A selector that is not two or more path numbers is refused with `invalidSelector`, and selectors of
@@ -165,8 +170,8 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
   --bitcoin-dir "$HOME/.bitcoin" --cache-dir "$HOME/.cache/cyberkrill-prices" -o report.json
 ```
 
-- Bitcoin Core finds the coins: `getblockchaininfo`, then `scantxoutset` (indexes 0 to 200 of a
-  descriptor with `*`), then `getrawtransaction` and `getblock` for each coin, which needs
+- Bitcoin Core finds the coins: `getblockchaininfo`, then `scantxoutset` ([indexes 0 to 1000](#descriptors)
+  of a descriptor with `*`), then `getrawtransaction` and `getblock` for each coin, which needs
   `txindex=1`. Each branch of a [multipath descriptor](#descriptors) is scanned separately. The report
   retries the scans up to twice if their chain tips differ.
 - With none of `--bitcoin-dir`, `--rpc-user` and `--rpc-password`, the cookie is read from
