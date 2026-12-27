@@ -80,7 +80,8 @@ def moveBoundaries : IO Unit := do
       ("not allowed", .error (.http 403), "rpcError:"), ("signed out", .error (.http 401), "rpcHttp: HTTP 401"),
       ("too slow", .error .timeout, "rpcTimeout:"), ("too large", .error (.tooLarge 9), "rpcTooLarge:")] do
     check s!"move {name} unspent output" (match MoveUtxos.orUnspent (.rpc (some (-5)) (some "first")) second with
-      | .error e => e.message.startsWith error && (error != "rpcError:" || (e.message.splitOn "first").length == 2)
+      | .error e => e.message.startsWith error && (error != "rpcError:" || (e.message.splitOn "first").length == 2) &&
+          (e.message.splitOn "gettxout: rpcHttp: HTTP 403").length == (if name == "not allowed" then 2 else 1)
       | .ok _ => false)
   IO.println "move argument ordering, amount lookup and revealed script checks passed"
 

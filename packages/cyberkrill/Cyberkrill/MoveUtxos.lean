@@ -146,14 +146,16 @@ def readPrevout (input : CoreRpc.Input) : PsbtCommands.InputReply → Except Err
     return (Amount.ofSats output.amount.toNat, ⟨output.scriptPubKey, outputAddress raw input.vout⟩)
 
 /-- What the unspent output says once the node has refused the transaction that made the coin. When
-the node has no such output, or refuses this question too, the error is its first refusal. Any other
-failure, such as the time limit, is named itself. -/
+the node has no such output, or refuses this question too, the error is its first refusal, which also
+names `gettxout` when the node's list of allowed calls leaves it out. Any other failure, such as the time
+limit, is named itself. -/
 def orUnspent (refusal : CoreRpc.Error) :
     Except CoreRpc.Error Json → Except Error PsbtCommands.InputReply
   | .ok unspent =>
     if (unspent.getObjVal? "value").isOk then .ok (.txout unspent) else .error (.onchain refusal.message)
   | .error failure =>
-    .error (.onchain (if failure.refusedByCore || failure == .http 403 then refusal else failure).message)
+    .error (.onchain (if failure == .http 403 then s!"{refusal.message}; gettxout: {failure.message}"
+      else if failure.refusedByCore then refusal.message else failure.message))
 
 /-- What the node says of the coin an input spends: the transaction that made it, whose value and script
 the txid vouches for, or else the unspent output, which a node without an index of transactions still
