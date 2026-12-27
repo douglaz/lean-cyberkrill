@@ -40,7 +40,7 @@ jobs:
   # its time limit is too, whatever the platform calls it.
   report:
     needs: live-suite
-    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.live-suite.result != 'success' }}
+    if: ${{ always() && github.event_name == 'schedule' && needs.live-suite.result != 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
