@@ -12,7 +12,7 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 
 | Command | Notes for migration |
 |---|---|
-| `version` | Prints `{"version":"1.6.0"}`, the port's own version. The Reference at that commit prints `0.2.0`. |
+| `version` | Prints `{"version":"1.7.0"}`, the port's own version. The Reference at that commit prints `0.2.0`. |
 | `convert-amount` | Exact amounts. Fiat goes through nine price feeds with a quorum of three, as in the Reference. Takes `--timeout` and `--connect-timeout`. |
 | `generate-mnemonic` | Same JSON (`mnemonic`, `words`, `entropy_bits`). `-o` creates a new owner-only file. |
 | `ln-decode-invoice` | Stricter BOLT #11 checks. |
@@ -202,7 +202,7 @@ that was `rpcTransport`, and only `scantxoutset` had the higher limit.
   `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. Core needs
   `txindex=1`.
 - Prices come from CoinGecko's history, one lookup per purchase day, 300 ms apart, with at most ten
-  redirects, sending `User-Agent: cyberkrill/1.6.0`. Today's price is required
+  redirects, sending `User-Agent: cyberkrill/1.7.0`. Today's price is required
   (`dcaCurrentPrice`). A day without a price leaves `price_at_purchase` and `cost_basis` `null`
   with a warning on stderr. The error and the warning name the HTTP status when it is not a success,
   which the Reference does not. Such a coin is left out of `unrealized_profit` and `profit_percentage`,
