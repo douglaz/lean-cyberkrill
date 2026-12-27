@@ -47,11 +47,11 @@ def authRefusals (ctx : Context) (node : Node) (address : String) : IO Unit := d
     (command #["--rpc-user", "nobody", "--rpc-password", "wrong"]) "rpcHttp"
   ctx.refuses "no credentials" (command #[]) "rpcHttp"
   IO.FS.withTempDir fun empty =>
-    ctx.refuses "directory without a cookie" (command #["--bitcoin-dir", empty.toString]) "rpcHttp"
+    ctx.refuses "directory without a cookie" (command #["--bitcoin-dir", empty.toString]) "rpcCookie"
   if let .password user _ := node.auth then
     ctx.refuses "right user, wrong password"
       (command #["--rpc-user", user, "--rpc-password", "wrong"]) "rpcHttp"
-    ctx.refuses "user without a password" (command #["--rpc-user", user]) "rpcHttp"
+    ctx.refuses "user without a password" (command #["--rpc-user", user]) "rpcCredentials"
   ctx.refuses "nothing listening on the port"
     (#["onchain-list-utxos", "--rpc-url", "http://127.0.0.1:1/wallet/spend"] ++
       (connect node "spend").extract 2 ++ source) "rpcTransport"
@@ -258,6 +258,29 @@ def listDescriptors (ctx : Context) (node : Node) : IO Unit := do
     (refused.stderr.startsWith "rpcError: Core rejected the request (code -5): " &&
       (refused.stderr.splitOn "checksum").length > 1 &&
       refused.stderr.endsWith "\n" && (refused.stderr.splitOn "\n").length == 2) refused.describe
+
+/-- A wallet with private keys refuses to import the public descriptor of another one. The listing says
+so, and no change goes to an address the wallet would never show. -/
+def unwatchedDescriptors (ctx : Context) (node : Node) : IO Unit := do
+  let cold ← walletDescriptors node "cold"
+  let both := s!"wpkh({cold.key}/<0;1>/*)"
+  let _ ← node.payTo #[(← firstAddress node cold.receiving, 4000000)]
+  let own ← node.pay "spend" #[5000000]
+  node.mine
+  let args := listing node "spend" #["--descriptor", both]
+  expectListing ctx "coins of a descriptor the wallet did not import are missing"
+    (← ctx.succeeds "list a descriptor the wallet refuses" args (warning := "descriptorNotImported")) #[]
+  let r ← ctx.cyberkrill args
+  ctx.expect "the warning gives Core's reason" ((r.stderr.splitOn "(code -4): Cannot import").length == 2) r.stderr
+  let before := (← node.served).size
+  let r ← ctx.cyberkrill (#["onchain-create-funded-psbt"] ++ connect node "spend" ++ #["--network", "regtest",
+    "--inputs", own[0]!.outpoint, "--inputs", both, "--fee-rate", "4sats",
+    "--outputs", s!"{← node.call (some "miner") "getnewaddress"}:1000000sats"])
+  let lines := r.stderr.splitOn "\n"
+  ctx.expect "change to an address the wallet does not watch is refused before funding"
+    (r.exitCode == 1 && r.stdout.isEmpty && lines.length == 3 && warns (lines[0]! ++ "\n") "descriptorNotImported" &&
+      lines[1]!.startsWith "changeNotWatched: " &&
+      !((← node.served).extract before).contains "walletcreatefundedpsbt") r.describe
 
 /-- The binary's own decoder and Core's agree on what a PSBT spends and pays. Returns the
 inputs as outpoints and the outputs as address and satoshis, both in transaction order. -/
@@ -578,6 +601,8 @@ def fundFromDescriptor (ctx : Context) (node : Node) : IO Unit := do
   let wallet ← walletDescriptors node "spend"
   let destination ← node.call (some "miner") "getnewaddress"
   let name := "create-funded-psbt from a descriptor"
+  -- A wallet with private keys refuses its own public descriptor too. It watches the addresses already, so
+  -- there is no warning, although a new wallet's change branch ends at index 999.
   let result ← ctx.succeeds name (psbtCommand node "onchain-create-funded-psbt"
     #["--inputs", s!"wpkh({wallet.key}/<0;1>/*)", "--outputs", s!"{destination}:10000000sats",
       "--fee-rate", "4sats"])
@@ -673,6 +698,13 @@ def multisigDescriptors (ctx : Context) (node : Node) : IO Unit := do
   let listed ← list both
   ctx.expect "1001 multisig coins are listed"
     ((← nat listed "total_count") == 1001 && (← nat listed "total_amount_sats") == 1001000) (toString coins.size)
+
+  -- Twice as many in one reply take more than the 1 MiB that bounds most of Core's answers.
+  let _ ← node.payTo (addresses.map (·, 1000))
+  node.mine
+  let together ← ctx.succeeds "list 1001 multisig addresses in one request"
+    (listing node "watch" #["--addresses", String.intercalate "," addresses.toList])
+  ctx.expect "a listunspent reply over 1 MiB is read" ((← nat together "total_count") == 2002) together.compress
   let before := (← node.served).size
   ctx.refuses "no unused change address" (fund both) "changeAddressUnavailable"
   ctx.expect "nothing is funded without a change address"
@@ -787,6 +819,38 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
   ctx.refuses "move-utxos for another network"
     (#["onchain-move-utxos"] ++ connect node "spend" ++ #["--inputs", small.outpoint,
       "--destination", destination, "--fee", "500sats"]) "psbtRequestMismatch"
+
+/-- A node without `txindex` answers for an unspent coin, confirmed or not, but not for a spent one. The
+three commands that create a PSBT then work, and say that `--descriptor` does nothing there. -/
+def withoutIndex (ctx : Context) (node : Node) : IO Unit := do
+  let coins ← node.pay "spend" #[6000000, 5000000]
+  node.mine
+  let coins := coins.push (← node.pay "spend" #[4000000])[0]!
+  let destination ← node.call (some "miner") "getnewaddress"
+  let inputs := coins.flatMap fun coin => #["--inputs", coin.outpoint]
+  let move := psbtCommand node "onchain-move-utxos" (inputs ++ #["--destination", destination, "--fee-rate", "3sats"])
+  let before := (← node.served).size
+  let moved ← ctx.succeeds "move-utxos without txindex" move
+  let (spent, outputs) ← decoded ctx node "move-utxos without txindex" (← str moved "psbt") (bare := true)
+  let (hex, verdict) ← node.sign "spend" (← str moved "psbt")
+  let fee ← nat moved "fee_sats"
+  ctx.expect "move-utxos without txindex moves unspent coins, with the fee Core sees"
+    (((← node.served).extract before).take 6 == #["getrawtransaction", "gettxout", "getrawtransaction", "gettxout",
+        "getrawtransaction", "createpsbt"] &&
+      spent == coins.map (·.outpoint) && outputs == #[(destination, 15000000 - fee)] &&
+      (← sats (← field (← field verdict "fees") "base")) == fee) s!"{moved.compress}\n{verdict.compress}"
+
+  let pay := inputs ++ #["--outputs", s!"{destination}:14000000sats"]
+  for args in [move, psbtCommand node "onchain-create-psbt" pay,
+      psbtCommand node "onchain-create-funded-psbt" (pay ++ #["--fee-rate", "3sats"])] do
+    let _ ← ctx.succeeds s!"{args[0]!} --descriptor" (args ++ #["--descriptor", s!"addr({destination})"])
+      (warning := "descriptorIgnored")
+  let _ ← node.call none "sendrawtransaction" #[hex]
+  node.mine
+  let before := (← node.served).size
+  ctx.refuses "move-utxos of spent coins without txindex" move "rpcError"
+  ctx.expect "a spent coin is looked up in both places"
+    ((← node.served).extract before == #["getrawtransaction", "gettxout"])
 
 /-- `onchain-check-signed` on what Core's wallet returns for each kind of coin, as PSBT and as final
 hex: signatures of type ALL are accepted, any other type and any other transaction are refused. -/
@@ -1128,7 +1192,11 @@ def main : IO UInt32 := do
       authRefusals ctx node address
       listDescriptors ctx node
       fundFromDescriptor ctx node
+      unwatchedDescriptors ctx node
       multisigDescriptors ctx node
+    withNode (.password "local-suite" password) (txindex := false) fun node => do
+      node.prepare
+      withoutIndex ctx node
     IO.println s!"local suite: {← ctx.passed.get} checks passed"
     return 0
   catch e =>

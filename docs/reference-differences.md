@@ -56,6 +56,10 @@ reason is one of these.
   so on an invoice whose amount has leading zeros the two recover different payee keys.
 - Non-canonical padding in a byte-valued field (`nonCanonicalPadding`) and leading zeros in `x`, `c` or
   `9` (`leadingZero`) are refused.
+- `ln-encode-invoice` writes the `features` of the JSON or refuses them (`invoiceFeatures`), where the
+  Reference checks their form and always writes the same two. It also refuses `description` beside
+  `description_hash` (`descriptionConflict`), of which the Reference writes the first, and a `timestamp` that
+  is not the time in `timestamp_millis` (`timestampMismatch`), of which the Reference uses the second.
 - `ln-encode-invoice` refuses a `destination` that is not the signing key's public key, with
   `destinationMismatch`. The Reference signs it, and its own decoder then refuses the invoice.
 
@@ -99,19 +103,23 @@ reason is one of these.
   With a rate, inputs it cannot size are refused with `unknownInputSize`. Use `--fee` to set the
   total fee for those inputs.
 - `onchain-move-utxos` reads the value and script of each input from the raw previous transaction and
-  refuses the node's answer when that transaction does not have the txid asked for. The Reference
-  uses the value the node decoded.
+  refuses the node's answer when that transaction does not have the txid asked for. From a node that cannot
+  give the transaction, one without `txindex`, it takes them from `gettxout` when the coin is unspent. The
+  Reference always needs the previous transaction and uses the value the node decoded.
 - When a descriptor in `--inputs` of `onchain-create-funded-psbt` is multipath, change goes to
   [its second branch](cli-usage.md#where-change-goes) or the command is refused. The Reference leaves the
   choice to Core's wallet when it finds no change address. Without a multipath descriptor, both do.
+  Change to an address the loaded wallet does not watch is refused with `changeNotWatched`; the Reference
+  does not ask.
 
 **LNURL**
 - URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,
   IPv6, other IPv4 spellings, non-ASCII hosts and `xn--` hosts are refused with `unsupportedUrlForm`,
   and other schemes with `unsupportedScheme`.
 - `ln-generate-invoice` refuses an invoice that is not for the amount asked, or whose description
-  hash is not the SHA-256 of the metadata the service sent, with `lnurlInvoiceMismatch` (LUD-06).
-  The Reference does not make this check.
+  hash is not the SHA-256 of the metadata the service sent, with `lnurlInvoiceMismatch` (LUD-06). So is
+  one that expired more than ten minutes ago. The Reference does not make this check. For an invoice of a test
+  network the port adds a warning on stderr (`lnurlTestNetwork`).
 - `ln-generate-invoice` compares the length of `--comment` with the service's `commentAllowed` in
   characters (Unicode code points), as LUD-12 says. The Reference counts UTF-8 bytes, so it refuses
   some comments that fit.
@@ -122,10 +130,13 @@ reason is one of these.
   lists the cases that write directly.
 - An output file that is also an input of the command is refused with `outputIsInput`, whatever name or
   link leads to it. The Reference overwrites the input.
+- `fm-decode-invite -o` and `fm-encode-invite -o` create a new file with mode `0600` when the invite holds
+  an API secret. The Reference uses the default permissions.
 - `generate-mnemonic -o FILE` creates a new file with mode `0600` and refuses an existing path with
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
-  that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason.
+  that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason, and warn
+  when they ignore a `--descriptor` (`descriptorIgnored`); the Reference ignores it without a word.
 - `version` prints the port's own version, `1.5.1`. The Reference at its pinned commit prints `0.2.0`.
 
 **Services**
@@ -133,7 +144,7 @@ reason is one of these.
   Core refuses. The Reference's request has a range and a label together, which Core 31.1 refuses for
   every descriptor, so it lists only coins the wallet already watched. The port sends the range with
   a ranged descriptor and the label with a single one, and imports each branch of a multipath
-  descriptor.
+  descriptor. When Core refuses, the port warns on stderr with Core's reason (`descriptorNotImported`).
 - A [multipath descriptor](cli-usage.md#descriptors) is expanded as BIP 389 says: branch by branch, with
   every selector replaced at once, whatever numbers it holds.
 - Listing, change selection, the DCA report and the import all cover indexes 0 to 1000 of a ranged
@@ -157,6 +168,8 @@ reason is one of these.
   does, names another host. So `wss://guardian%2eexample/` is asked, as `guardian.example`. With or
   without a secret, an IPv6 address such as `wss://[::1]/` and a host with a character outside ASCII,
   such as `wss://münchen.example/`, are refused with `unsupportedUrlForm`.
+- `fm-fetch-config` goes on to the next guardian when it refuses a guardian's configuration, and names the
+  refusal in a warning (`fmGuardianSkipped`), or as its error when no guardian gave a valid one.
 - `fm-fetch-config` skips guardians whose address starts with `iroh://`, and reports `fmIrohOnly` when
   there is no other.
 - `fm-fetch-config` checks the configuration against the invite's federation ID. Fedimint derives
@@ -206,7 +219,8 @@ The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-
 seconds on a price lookup of `onchain-dca-report`. The port's defaults and the flags that change
 them are under [Time limits](cli-usage.md#time-limits). A reply to an invoice request, a guardian request, a
 Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB, and Core's answer to
-`scantxoutset`, which holds all coins of a branch, at most 16 MiB.
+`listunspent`, `getrawtransaction` and `scantxoutset`, which grows with the coins or the transaction, at
+most 16 MiB. A larger answer from Core is refused with `rpcTooLarge`.
 
 - JSON replies to `ln-generate-invoice`, `fm-fetch-config`, Bitcoin Core calls and
   `onchain-dca-report` price history, its cache files, and the invoice, invite and wallet-export

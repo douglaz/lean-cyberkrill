@@ -239,6 +239,32 @@ test "$(cat collisions/target)" = old
   check "ordinary writer refuses NUL" (status == 1 && err == Error.outputFailure.message ++ "\n" &&
     !(← (dir / "nul").pathExists))
 
+/-- A new file for an invite with an API secret belongs to its owner alone, whatever the umask. No step
+of the writer changes the mode of a new file, so it never was readable by others. Without a secret, and
+for a file that exists, the mode is as it was. -/
+def secretOutputFiles : IO Unit := IO.FS.withTempDir fun dir => do
+  let rows ← getOk "invite rows" ((← load "../fedimint-invite/test-data/primary.json").getArr?)
+  let json := (← getOk "invite JSON" (rows[1]!.getObjVal? "decoded")).compress
+  let invite ← getOk "invite with a secret" (InviteCli.encode json false)
+  IO.FS.writeFile (dir / "invite.json") json
+  let result ← IO.Process.output { cmd := "sh", args := #["-c", r#"
+set -eux
+cd "$1"
+decode() { "$0" --command fm-decode-invite "$1" -o "$2"; }
+encode() { "$0" --command fm-encode-invite invite.json "$@"; }
+mode() { test "$(stat -c %a "$1")" = "$2"; }
+umask 000
+decode "$2" decoded; mode decoded 600; grep -q api_secret decoded
+encode -o encoded; mode encoded 600; test "$(cat encoded)" = "$2"
+encode --skip-api-secret -o skipped; mode skipped 666
+decode "$(cat skipped)" plain; mode plain 666
+ln -s target dangling
+encode -o dangling; mode target 600
+chmod 640 target
+encode -o target; mode target 640; test "$(cat target)" = "$2"
+"#, (← IO.appPath).toString, dir.toString, invite] }
+  check s!"files that hold an API secret: {result.stderr}" (result.exitCode == 0 && result.stdout.isEmpty)
+
 /-- Failures injected at the request boundary, with the real writer and existing files. -/
 def outputRequestFailures : IO Unit := IO.FS.withTempDir fun dir => do
   let invites ← getOk "published invites" ((← load "../fedimint-invite/test-data/primary.json").getArr?)

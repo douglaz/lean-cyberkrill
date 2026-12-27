@@ -72,7 +72,7 @@ def moveBoundaries : IO Unit := do
     ("vout", .arr #[Json.mkObj [("value", toJson (9 : Nat)), ("scriptPubKey", says "76a9")]])]
   for (name, id, index, expected) in [("own", txid, 0, some (2000, taproot)),
       ("other", String.ofList (List.replicate 64 'a'), 0, none), ("short", txid, 1, none)] do
-    check s!"move {name} previous transaction" (((MoveUtxos.readPrevout answer { txid := id, vout := index }).toOption.map
+    check s!"move {name} previous transaction" (((MoveUtxos.readPrevout { txid := id, vout := index } (.rawTx answer index)).toOption.map
       fun (amount, prevout) => (amount.msat, prevout.script)) == expected)
   IO.println "move argument ordering, amount lookup and revealed script checks passed"
 

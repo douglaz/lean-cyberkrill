@@ -65,7 +65,7 @@ private def augurFlags : Array Cli.Flag := #[
 
 private def psbtFlags (funded : Bool) : Array Cli.Flag :=
   RpcFlags.flags ++ #[
-    ⟨none, "descriptor", "Accepted and ignored: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
+    ⟨none, "descriptor", "Ignored with a warning: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
     ⟨none, "wallet-file", "Unsupported on PSBT commands", String⟩,
     ⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
     ⟨none, "inputs", "Repeatable txid:vout or output descriptor", String⟩,
@@ -89,7 +89,7 @@ private def parser : Cli.Cmd :=
     (subCmds := #[
       Cli.Cmd.mk "onchain-move-utxos" none "Consolidate selected UTXOs using Bitcoin Core RPC"
         (flags := RpcFlags.flags ++ #[
-          ⟨none, "descriptor", "Accepted and ignored: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
+          ⟨none, "descriptor", "Ignored with a warning: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
           ⟨none, "wallet-file", "Unsupported on PSBT commands", String⟩,
           ⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
           ⟨none, "inputs", "Required repeatable txid:vout or output descriptor", String⟩,
@@ -582,13 +582,16 @@ structure Output where
   stderr : String := ""
   file : Option (String × String) := none
   ordinaryFile : Option (String × String) := none
+  /-- Whether the ordinary file holds a secret. -/
+  secret : Bool := false
   rawPsbtFile : Option (String × String) := none
 
 /-- Write an ordinary output file. `inputs` holds the paths the command read, separated by NUL
 characters. An output that is one of those files is left as it is and fails with `alreadyExists`,
-which no other failure gives. -/
+which no other failure gives. A file created for a `secret` is its owner's alone from the start; one that
+exists keeps its mode. -/
 @[extern "lck_write_ordinary_file"]
-opaque writeOrdinaryFile (path content inputs : @& String) : IO Unit
+opaque writeOrdinaryFile (path content inputs : @& String) (secret : Bool) : IO Unit
 
 /-- Internal injection is intentionally absent from CLI flags and environment. -/
 structure Services where
@@ -605,7 +608,10 @@ structure Services where
   move : CoreRpc.Client → MoveUtxos.Args → Option Bitcoin.Amount → IO (Except Error PsbtCommands.Result) := MoveUtxos.fetch
   /-- The path, the content and the paths of the files that the command read. -/
   writeOrdinaryFile : String → String → List String → IO Unit := fun path content inputs =>
-    Cyberkrill.writeOrdinaryFile path content (String.intercalate "\x00" inputs)
+    Cyberkrill.writeOrdinaryFile path content (String.intercalate "\x00" inputs) false
+  /-- `writeOrdinaryFile` for content that holds a secret. -/
+  writeSecretFile : String → String → List String → IO Unit := fun path content inputs =>
+    Cyberkrill.writeOrdinaryFile path content (String.intercalate "\x00" inputs) true
   price : TimeoutConfig → String → IO PriceFeed.Result :=
     fun timeouts currency => PriceFeed.fetch currency (timeouts := timeouts)
   lnurlRequest : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response) := HttpRust.request
@@ -617,6 +623,10 @@ def productionServices : Services where
   stdout := fun s => do (← IO.getStdout).putStr s; (← IO.getStdout).flush
   stderr := fun s => do (← IO.getStderr).putStr s
   writeFile := writePrivateFile
+
+/-- A warning that cannot be written stops nothing. -/
+def Services.warn (services : Services) (text : String) : IO Unit := do
+  try services.stderr s!"warning: {text}\n" catch _ => pure ()
 
 def entropyBytes : Nat → Except Error Nat
   | 12 => .ok 16 | 15 => .ok 20 | 18 => .ok 24 | 21 => .ok 28 | 24 => .ok 32
@@ -764,6 +774,24 @@ private def plausibleOutputPath (path : Option String) : IO Bool := do
     | .noFileOrDirectory .. | .inappropriateType .. => return false
     | _ => return true
 
+/-- Where a path leads, also when its last component does not exist yet. -/
+private def resolved (path : String) : IO System.FilePath := do
+  if ← System.FilePath.pathExists path then return ← IO.FS.realPath path
+  let file : System.FilePath := path
+  let parent := (file.parent.filter (!·.toString.isEmpty)).getD "."
+  return (← IO.FS.realPath parent) / file.fileName.getD ""
+
+/-- The checks of the two output paths before any request. The report is written second, so with one
+file for both it would replace the raw PSBT. A device, a pipe or a standard stream can take both. -/
+private def checkOutputs (report raw : Option String) : IO (Except Error Unit) := do
+  unless (← plausibleOutputPath report) && (← plausibleOutputPath raw) do return .error .outputFailure
+  let (some report, some raw) := (report, raw) | return .ok ()
+  if ["/dev/", "/proc/"].any fun stream => report.startsWith stream || raw.startsWith stream then return .ok ()
+  let same ← try pure ((← resolved report) == (← resolved raw)) catch _ => pure (report == raw)
+  let special ← try pure ((← System.FilePath.metadata report).type matches .other) catch _ => pure false
+  return if same && !special then .error (.onchain
+    "outputConflict: -o and --psbt-output name the same file; give each its own") else .ok ()
+
 /-- Whether an output file's name repeats a piece of one of these texts. A text that its reader refuses
 may be anything, damaged ecash included, so no file may be named after it. An accepted one is an
 invite, an invoice or the like, and a name may show it, unless it is an invite with an API secret. -/
@@ -777,7 +805,7 @@ private def executeDecoder (services : Services) (input path : Option String)
   if nameRepeats path (if decoded.isOk then secrets text else [text]) then return .error .ecashName
   match decoded with
   | .error e => return .error e
-  | .ok report => return .ok (ordinaryOutput report path false)
+  | .ok report => return .ok { ordinaryOutput report path false with secret := !(secrets text).isEmpty }
 
 /-- An argument that is the text itself or names an existing file that holds it. -/
 private def textOrFile (services : Services) (value : String) : IO String := do
@@ -789,7 +817,7 @@ private def prepareFeeClient (services : Services) (rpc : RpcFlags) (timeouts : 
     IO (Except Error (CoreRpc.Client × Option Augur.Quote)) := do
   let client ← try services.coreClient rpc catch _ =>
     return .error (.onchain "rpcTransport: Cannot initialize Core client")
-  let client := client.withTimeouts timeouts
+  let client := { client.withTimeouts timeouts with warn := services.warn }
   let some request := request | return .ok (client, none)
   let chain ← match ← client.getBlockchainInfo with
     | .ok chain => pure chain
@@ -800,6 +828,9 @@ private def prepareFeeClient (services : Services) (rpc : RpcFlags) (timeouts : 
   if !allowHighFee && quote.rate.msat > 1000 * Bitcoin.Fee.ceilingRate then
     return .error PsbtCommands.feeTooHigh
   return .ok (client, some quote)
+
+def descriptorIgnored : String :=
+  "descriptorIgnored: --descriptor chooses neither coins nor change here; name descriptors with --inputs"
 
 def execute (version : String) (services : Services)
     (configLimits : FetchConfig.Limits := {}) : Command → IO (Except Error Output)
@@ -826,7 +857,7 @@ def execute (version : String) (services : Services)
     let amounts ← match ← convertAmounts services #[parsed] .millisat timeouts with
       | .error e => return .error e | .ok amounts => pure amounts
     let some amount := amounts[0]? | return .error .invalidArguments
-    match ← GenerateInvoice.fetch address amount comment services.lnurlRequest timeouts with
+    match ← GenerateInvoice.fetch address amount comment services.lnurlRequest timeouts services.warn with
     | .error e => return .error e
     | .ok result => return .ok (ordinaryOutput result.pretty path false)
   | .estimateFee request chain path timeouts => do
@@ -835,8 +866,7 @@ def execute (version : String) (services : Services)
       | .error error => return .error error
     return .ok (ordinaryOutput quote.json.pretty path false)
   | .moveUtxos args => do
-    unless (← plausibleOutputPath args.output) && (← plausibleOutputPath args.psbtOutput) do
-      return .error .outputFailure
+    if let .error error := ← checkOutputs args.output args.psbtOutput then return .error error
     if args.feeRate.isNone && args.fee.isNone && args.augur.isNone then
       return .error (.onchain "missingFee: Specify either --fee-rate or --fee")
     if let .error error := Augur.checkFeeMethods args.feeRate.isSome args.fee.isSome args.augur.isSome then
@@ -847,6 +877,7 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedWalletFile: PSBT wallet-file routing requires BDK")
     if args.descriptor.isSome && args.rpc.bitcoinDir.isSome then
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
+    if args.descriptor.isSome then services.warn descriptorIgnored
     if let .error error := PsbtCommands.validateDescriptors false args.inputs then return .error error
     if args.augur.isSome then
       if let .error error := PsbtCommands.validateExplicitInputs args.inputs then return .error error
@@ -870,8 +901,7 @@ def execute (version : String) (services : Services)
     | .error e => return .error e
     | .ok result => return .ok (psbtOutput result quote args.output args.psbtOutput)
   | .createPsbt args => do
-    unless (← plausibleOutputPath args.output) && (← plausibleOutputPath args.psbtOutput) do
-      return .error .outputFailure
+    if let .error error := ← checkOutputs args.output args.psbtOutput then return .error error
     if args.augur.isSome then
       unless args.funded do return .error .invalidArguments
       if let .error error := Augur.checkFeeMethods args.feeRate.isSome
@@ -883,6 +913,7 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedWalletFile: PSBT wallet-file routing requires BDK")
     if args.descriptor.isSome && args.rpc.bitcoinDir.isSome then
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
+    if args.descriptor.isSome then services.warn descriptorIgnored
     if args.funded && args.inputs.isEmpty then
       return .error (.onchain "missingInputs: Provide inputs for Core funded PSBT creation")
     if let .error error := PsbtCommands.validateDescriptors args.funded args.inputs then return .error error
@@ -919,7 +950,8 @@ def execute (version : String) (services : Services)
         | .ok wallet => pure (some wallet)
     let client ← try services.coreClient args.rpc catch _ =>
       return .error (.onchain "rpcTransport: Cannot initialize Core client")
-    match ← services.listUtxos (client.withTimeouts args.timeouts) args wallet with
+    let client := { client.withTimeouts args.timeouts with warn := services.warn }
+    match ← services.listUtxos client args wallet with
     | .error e => return .error (.onchain e.message)
     | .ok result => return .ok (ordinaryOutput result.pretty args.output false)
   | .version => pure (.ok { stdout := (Lean.Json.mkObj [("version", .str version)]).compress ++ "\n" })
@@ -944,7 +976,7 @@ def execute (version : String) (services : Services)
     -- `--skip-api-secret` leaves the secret out of the invite, but it is still in the input. The invite with
     -- the secret is not compared then: it begins like the one without, which may be the name.
     if nameRepeats path (InviteCli.jsonSecret text ++ InviteCli.secrets invite) then return .error .ecashName
-    return .ok (ordinaryOutput (invite ++ "\n") path false)
+    return .ok { ordinaryOutput (invite ++ "\n") path false with secret := !(InviteCli.secrets invite).isEmpty }
   | .decodePsbt input net path => do
     let net ← match PsbtCli.network net with
       | .ok net => pure net
@@ -1030,8 +1062,9 @@ def runWith (version : String) (services : Services) (args : List String)
   | .ok out =>
     try
       if let some (path, text) := out.file then services.writeFile path text
+      let write := if out.secret then services.writeSecretFile else services.writeOrdinaryFile
       for (path, text) in out.rawPsbtFile.toList ++ out.ordinaryFile.toList do
-        services.writeOrdinaryFile path text (← inputs.get)
+        write path text (← inputs.get)
       if !out.stderr.isEmpty then services.stderr out.stderr
       if !out.stdout.isEmpty then services.stdout out.stdout
       return 0

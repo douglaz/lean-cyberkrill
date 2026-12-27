@@ -166,15 +166,22 @@ def changeBranch (inputs : Array String) : Except Error (Option String) := do
         return some branch
   return none
 
+def changeNotWatched : Error :=
+  .onchain ("changeNotWatched: The wallet loaded in Core does not watch the change address of the " ++
+    "descriptor, so it would never show the change; use the wallet that watches the descriptor")
+
 /-- An address of the change branch: the first unused one, or the only one when the descriptor has no
-`*`. There is always an address or an error, never a silent choice by Core. -/
+`*`. There is always an address that the wallet watches or an error, never a silent choice by Core. An
+address the wallet does not watch counts as unused, whatever it received. -/
 def changeAddress (client : CoreRpc.Client) (branch : String) : IO (Except Error String) := ExceptT.run do
   let info ← ExceptT.mk (rpc (client.getDescriptorInfo branch))
   let addresses ← ExceptT.mk (rpc (client.deriveAddresses info.descriptor
     (if info.isRange then some Descriptor.window else none)))
-  match info.isRange, addresses.toList with
-  | false, address :: _ => return address
-  | _, addresses => ExceptT.mk (firstUnused (used client) addresses)
+  let address ← match info.isRange, addresses.toList with
+    | false, address :: _ => pure address
+    | _, addresses => ExceptT.mk (firstUnused (used client) addresses)
+  unless CoreRpc.watched (← ExceptT.mk (rpc (client.call "getaddressinfo" #[.str address]))) do throw changeNotWatched
+  return address
 
 structure Result where
   psbt : String
@@ -344,21 +351,23 @@ on any single reply before summing. -/
 def sumInputReplies (replies : List InputReply) : Except Error Nat :=
   replies.foldlM addInputReply 0
 
-/-- What the node says the inputs are worth together, in whole satoshis: each from the unspent
-set, the mempool included, or else from the transaction that made it, which a spent output needs
-and only a node that indexes transactions can give. -/
+/-- What the node says of the coin an input spends: from the unspent set, the mempool included, or
+else the transaction that made it, which a spent coin needs and only a node that indexes transactions
+can give. A node that refuses `gettxout`, also by HTTP 403 from its list of allowed calls, is asked for
+the transaction too. -/
+def coin (client : CoreRpc.Client) (input : CoreRpc.Input) : IO (Except Error InputReply) := do
+  match ← client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true] with
+  | .ok unspent => if (unspent.getObjVal? "value").isOk then return .ok (.txout unspent)
+  | .error e => unless e.refusedByCore || e == .http 403 do return .error (.onchain e.message)
+  return (← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true])).map (.rawTx · input.vout)
+
+/-- What the node says the inputs are worth together, in whole satoshis. -/
 def inputTotal (client : CoreRpc.Client) (inputs : Array CoreRpc.Input) : IO (Except Error Nat) := do
   let mut replies : Array InputReply := #[]
   for input in inputs do
-    let unspent ← match ← rpc (client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true]) with
+    let reply ← match ← coin client input with
       | .error e => return .error e
-      | .ok unspent => pure unspent
-    let reply ← match unspent.getObjVal? "value" with
-      | .ok _ => pure (.txout unspent)
-      | .error _ =>
-        match ← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true]) with
-        | .error e => return .error e
-        | .ok raw => pure (.rawTx raw input.vout)
+      | .ok reply => pure reply
     match inputReplyAmount reply with
     | .error e => return .error e
     | .ok _ => replies := replies.push reply

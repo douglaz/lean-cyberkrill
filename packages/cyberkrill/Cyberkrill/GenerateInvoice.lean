@@ -89,29 +89,42 @@ private def getJson (request : HttpRust.Request → IO (Except HttpRust.Error Ht
     unless jsonBounded text do throw (.lightning "malformedResponse: JSON")
     (Json.parse text).mapError (fun _ => .lightning "malformedResponse: JSON")
 
+/-- Seconds by which this computer's clock may be ahead of the service's. -/
+def clockSlack : Nat := 600
+
 /-- LUD-06: the invoice a service returns is for exactly the amount asked, and its description
-hash is the SHA-256 of the metadata the service sent first. -/
-def verifyInvoice (amount : Bitcoin.Amount) (metadata : String) (parts : Lightning.Bolt11.Parts) : Bool :=
-  decide (parts.hrp.amount = some amount ∧
+hash is the SHA-256 of the metadata the service sent first. It has not expired `now`, in seconds since
+1970, or did so within the `clockSlack`, since the clock here may be ahead. -/
+def verifyInvoice (now : Nat) (amount : Bitcoin.Amount) (metadata : String)
+    (parts : Lightning.Bolt11.Parts) : Bool :=
+  decide (now < parts.timestamp + parts.expiry.toNat + clockSlack ∧
+    parts.hrp.amount = some amount ∧
     parts.description = some (.inr (Sha256.sha256String metadata).bytes))
 
 /-- The command's answer from the service's reply to the callback: its invoice, once the
 signature holds and the invoice is the one asked for. -/
-def accepted (address : String) (amount : Bitcoin.Amount) (comment : Option String)
+def accepted (now : Nat) (address : String) (amount : Bitcoin.Amount) (comment : Option String)
     (pay : Lightning.LnurlPayRequest) (response : Json) : Except Error Json := do
   let result ← (Lightning.LnurlPayCallback.fromJson response).mapError lnurlError
   let invoice ← LightningCli.parseInvoice result.pr
-  unless verifyInvoice amount pay.metadata invoice.toParts do throw (.lightning "lnurlInvoiceMismatch")
+  unless verifyInvoice now amount pay.metadata invoice.toParts do throw (.lightning "lnurlInvoiceMismatch")
   let decoded ← (Json.parse (LightningCli.invoiceJson invoice)).mapError
     (fun _ => .lightning "malformedResponse: decoded invoice")
   return Json.mkObj [("lightning_address", toJson address), ("amount_msats", toJson amount.msat),
     ("comment", toJson comment), ("invoice", toJson result.pr), ("decoded_invoice", decoded)]
 
+/-- The warning for an answer whose invoice is for a test network. The address does not say which network
+it is for, so such an invoice is handed on. -/
+def testNetwork (answer : Json) : Option String :=
+  match answer.getObjVal? "decoded_invoice" >>= (·.getObjValAs? String "network") with
+  | .ok "bitcoin" | .error _ => none
+  | .ok network => some s!"lnurlTestNetwork: The invoice is for {network}, not for mainnet"
+
 /-- Request an invoice after discovery, enforcing the provider's limits before callback IO. -/
 def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option String)
     (pay : Lightning.LnurlPayRequest)
     (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response))
-    (timeouts : TimeoutConfig) : IO (Except Error Json) := do
+    (timeouts : TimeoutConfig) (warn : String → IO Unit := fun _ => pure ()) : IO (Except Error Json) := do
   if amount.msat < pay.minSendable.msat || amount.msat > pay.maxSendable.msat then
     return .error (.lightning s!"Amount {amount.msat} msats is outside allowed range: {pay.minSendable.msat} - {pay.maxSendable.msat} msats")
   if let some text := comment then
@@ -123,7 +136,10 @@ def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option
     | .error e => return .error (lnurlError e) | .ok url => pure url
   let response ← match ← getJson request timeouts callback with
     | .error e => return .error e | .ok j => pure j
-  return accepted address amount comment pay response
+  let now := (← Std.Time.Timestamp.now).toSecondsSinceUnixEpoch.val.toNat
+  let answer := accepted now address amount comment pay response
+  if let some text := answer.toOption.bind testNetwork then warn text
+  return answer
 
 /-- Where a Lightning address is looked up, which also says whether it is one. -/
 def addressUrl (address : String) : Except Error String :=
@@ -131,7 +147,8 @@ def addressUrl (address : String) : Except Error String :=
 
 /-- Discover the provider's payment parameters and request an invoice with the same limits. -/
 def fetch (address : String) (amount : Bitcoin.Amount) (comment : Option String)
-    (request := HttpRust.request) (timeouts : TimeoutConfig := {}) : IO (Except Error Json) := do
+    (request := HttpRust.request) (timeouts : TimeoutConfig := {})
+    (warn : String → IO Unit := fun _ => pure ()) : IO (Except Error Json) := do
   let url ← match addressUrl address with
     | .error e => return .error e
     | .ok url => pure url
@@ -139,6 +156,6 @@ def fetch (address : String) (amount : Bitcoin.Amount) (comment : Option String)
     | .error e => return .error e | .ok j => pure j
   let pay ← match Lightning.LnurlPayRequest.fromJson response with
     | .error e => return .error (lnurlError e) | .ok pay => pure pay
-  fetchCallback address amount comment pay request timeouts
+  fetchCallback address amount comment pay request timeouts warn
 
 end Cyberkrill.GenerateInvoice

@@ -31,6 +31,8 @@ def ofParsed (p : Cli.Parsed) : Except String RpcFlags := do
   let password := value "rpc-password"
   if dir.isSome && (user.isSome || password.isSome) then
     throw "rpcFlagConflict: bitcoin-dir conflicts with rpc-user or rpc-password"
+  if user.isSome != password.isSome then
+    throw "rpcCredentials: Give both --rpc-user and --rpc-password, or neither"
   return { url := (value "rpc-url").getD "http://127.0.0.1:8332", bitcoinDir := dir, user, password }
 
 /-- In-process parser for the reusable group, without registering a command handler. -/

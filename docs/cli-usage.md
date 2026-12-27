@@ -111,6 +111,9 @@ to look for:
   the invite does not hold, or not accept the one it holds. A proxy or firewall can also answer this way.
   It is reported when every guardian failed and any request was answered so. JSON at `/config` that is
   neither a configuration nor a JSON-RPC reply keeps its own error, such as `fmMissingApiEndpoints`.
+- `fmFederationIdMismatch`, `fmMissingApiEndpoints` and other errors about a configuration: a guardian's
+  answer was refused, and no other guardian gave a valid one. When another one did, the command succeeds and
+  names the refused answer in a warning (`fmGuardianSkipped`). Up to `v1.5.1` the first refused answer ended it.
 - `fmInvalidUrl`: a guardian's address cannot be used. With a secret in the invite this includes an address
   whose host is unclear, and nothing is sent to it.
 - `fmIrohOnly`: every guardian address in the invite starts with `iroh://`. This version cannot reach
@@ -120,15 +123,20 @@ to look for:
 
 The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
 directory that holds Core's `.cookie` file (for regtest, the `regtest` directory inside the data
-directory), or `--rpc-user` with `--rpc-password`. To use one wallet of a node that has several
-loaded, end the URL with `/wallet/<name>`. The Local suite runs these five against Bitcoin Core;
-the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice`, `fm-fetch-config`
+directory), or `--rpc-user` with `--rpc-password`. A directory whose cookie cannot be read (`rpcCookie`) and
+one of the two flags without the other (`rpcCredentials`) are refused before any request to Core. To use one wallet
+of a node that has several loaded, end the URL with `/wallet/<name>`. The Local suite runs these five against
+Bitcoin Core; the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice`, `fm-fetch-config`
 and `onchain-dca-report` against public services.
 
 When Core refuses a call, the command fails with Core's error code and message, for example
 `rpcError: Core rejected the request (code -5): Invalid address`. The message is shown on one line:
 escape sequences are removed, other control characters and runs of spaces become one space, and
 it is cut at 200 characters, with `...` marking the cut.
+
+An answer from Core may be at most 1 MiB, and for `listunspent`, `getrawtransaction` and `scantxoutset`,
+which grow with the coins or the transaction, at most 16 MiB. A larger one fails with `rpcTooLarge` and the
+limit; ask for fewer addresses or coins at a time.
 
 ## Descriptors
 
@@ -150,6 +158,10 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
   descriptor in `--inputs`. `onchain-create-psbt` adds no change, so each further coin adds its whole value
   to the fee. Up to `v1.5.0` fewer indexes were searched, so the same request can now take more coins. Name
   the coins as `txid:vout` to choose them, and check `fee_sats` before you sign.
+- The three commands that create a PSBT also take **unconfirmed** coins of a descriptor, among them coins
+  that Core calls unsafe because a stranger sent them and can still replace the payment. A PSBT that spends
+  one is worthless if that happens. `onchain-list-utxos` shows only confirmed coins unless you give
+  `--min-conf 0`, and its `safe` field tells the two apart.
 - Core checks the descriptor as you gave it, with its checksum, before any branch is used. A version of
   Core that does not know multipath descriptors refuses it with `rpcError`; give one branch at a time there.
   With single branches the wallet loaded in Core chooses the [change address](#where-change-goes).
@@ -157,6 +169,17 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
   script leaves behind, is refused with `missingAddresses`. Core takes it to mean its whole wallet.
 - A selector that is not two or more path numbers is refused with `invalidSelector`, and selectors of
   different lengths with `selectorLengths`, before Core is asked anything.
+- `onchain-list-utxos` and the commands that create a PSBT first ask the wallet loaded in Core to watch the
+  descriptor. When Core refuses and the wallet does not watch those addresses already, the command goes on
+  with one warning on stderr, `descriptorNotImported`, and Core's reason: coins of the descriptor can then be
+  missing. A wallet with private keys refuses every descriptor of public keys. For its own descriptor that
+  does no harm and there is no warning; for any other, use a wallet without private keys. The command takes
+  the wallet to watch a branch when it watches indexes 0 and 999 of it, as a new wallet of Core does. Such a
+  wallet sees a coin at index 1000 only once an earlier address was used. If `rpcwhitelist` keeps
+  `getaddressinfo` from you, the command cannot tell, and warns.
+- Coins from before a descriptor's first import are missing, **without a warning**, until you run
+  `bitcoin-cli rescanblockchain` with a block height from before the first of them. Core's answer to the
+  import does not say whether there are any. [An example is below](#change-made-by-v100-to-v150).
 
 ### Where change goes
 
@@ -167,13 +190,17 @@ rescan. The command stops before it funds anything when it cannot tell the chang
 
 - `noChangeBranch`: the descriptor has more than two branches, and none of them is agreed to be for change.
 - `changeAddressUnavailable`: every change address the command looks at has received before.
+- `changeNotWatched`: the wallet loaded in Core does not watch the change address, so it would never show the
+  change. Load the wallet that watches the descriptor. Up to `v1.5.1` the command went on. If `rpcwhitelist`
+  limits your user on the node, it must allow `getaddressinfo` for this check.
 - The node's own error, when Core does not answer or refuses to derive the addresses.
 
 When no input is a multipath descriptor, only outpoints or descriptors without a selector, the wallet
 loaded in Core chooses the change address. Check that it is the wallet you want the change in.
 
-The three commands that create PSBTs accept a `--descriptor` flag and ignore it, or refuse it together with
-`--bitcoin-dir`. It chooses neither coins nor the change address: name descriptors with `--inputs`.
+The three commands that create PSBTs accept a `--descriptor` flag and ignore it with a warning on stderr
+(`descriptorIgnored`), or refuse it together with `--bitcoin-dir`. It chooses neither coins nor the change
+address: name descriptors with `--inputs`. Up to `v1.5.1` there was no warning.
 
 ### Change made by `v1.0.0` to `v1.5.0`
 
@@ -226,10 +253,11 @@ cyberkrill onchain-move-utxos --inputs "$STRAY" --destination "$HOME_ADDRESS" --
   --rpc-url "$WALLET_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
 ```
 
-This command needs a node with `txindex=1` when the coins are confirmed. Without it, use
-`onchain-create-psbt`, which leaves to the fee whatever you do not pay out. Name each listed coin with its
-own `--inputs`, not the descriptor, which would also take a coin that arrives in the meantime. Let `$SATS`
-be the sum of those coins less the fee you want to pay, and sign only if `fee_sats` is exactly that fee.
+Up to `v1.5.1` this command needs a node with `txindex=1` when the coins are confirmed. Later versions do not.
+With such an older version and a node without it, use `onchain-create-psbt`, which leaves to the fee whatever
+you do not pay out. Name each listed coin with its own `--inputs`, not the descriptor, which would also take a
+coin that arrives in the meantime. Let `$SATS` be the sum of those coins less the fee you want to pay, and sign
+only if `fee_sats` is exactly that fee.
 
 ```bash
 cyberkrill onchain-create-psbt --inputs "$TXID_1:$VOUT_1" --inputs "$TXID_2:$VOUT_2" \
@@ -260,8 +288,9 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
   `txindex=1`. Each branch of a [multipath descriptor](#descriptors) is scanned separately. The report
   retries the scans up to twice if their chain tips differ.
 - With none of `--bitcoin-dir`, `--rpc-user` and `--rpc-password`, the cookie is read from
-  `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. `--rpc-url` defaults
-  to HTTP on the IPv4 loopback address at port 8332.
+  `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. When there is no cookie to
+  read there, it warns (`rpcCookie`) and asks without credentials, for a proxy that adds them.
+  `--rpc-url` defaults to HTTP on the IPv4 loopback address at port 8332.
 - One price for each day comes from CoinGecko's history
   (`https://api.coingecko.com/api/v3/coins/bitcoin/history?date=DD-MM-YYYY`), in `--currency`
   (default `usd`). Lookups are 300 ms apart and follow at most ten redirects.
@@ -326,14 +355,38 @@ If `rpcwhitelist` limits the server's user on the node, it must allow `getmempoo
 The server learns the requesting IP address, the target and the time. How often transactions
 at these rates confirm within the requested target has yet to be measured.
 
+## Encoding an invoice
+
+What `ln-decode-invoice` prints can be encoded again with `ln-encode-invoice`. A field that cannot be written
+is refused by name:
+
+- `invoiceFeatures`: `features` must hold `payment_secret` and `variable_length_onion`, which every payable
+  invoice has, and can hold `basic_mpp` and `trampoline_routing`, each `required` or `optional` and once.
+  `payment_metadata` is refused because the JSON does not hold the metadata, and `unknown_bits` because it does
+  not say which bits.
+- `descriptionConflict`: an invoice holds `description` or `description_hash`, never both. With neither, the
+  description is empty.
+- `timestampMismatch`: `timestamp` and `timestamp_millis` must be the same time. An invoice holds whole seconds,
+  so a fraction of a second is cut.
+
+Up to `v1.5.1` the listed features were ignored and `payment_secret` and `variable_length_onion` always written,
+`description_hash` was dropped beside a `description`, and only `timestamp_millis` counted. An invoice written
+with those versions from such a JSON says less than, or something else than, the JSON did. The `htlc_minimum_msat`
+and `htlc_maximum_msat` of a route hop have no place in an invoice and are ignored.
+
 ## Output files
 
 `-o` and `--psbt-output` wait for the command's result. An ordinary file is replaced in one
 step after the new content is fully written. An error before that step leaves the old file as
 it was. The replacement keeps the file's owner, group and read, write and execute permissions.
+A new file gets the usual permissions of your shell, but one that `fm-decode-invite -o` or
+`fm-encode-invite -o` creates for an invite with an API secret has mode `0600` from the start. If the file
+exists it keeps its mode, so a file that others may read stays that way. Up to `v1.5.1` such a new file
+had the usual permissions too: `chmod 600` the ones you have.
 A symbolic link stays in place while its target is updated. With both flags, the raw PSBT is
-saved first. If its write fails, the report is left alone, unless both flags name the same file and
-it is written directly. An error writing the report can leave the new raw PSBT in place.
+saved first. If its write fails, the report is left alone. An error writing the report can leave the new
+raw PSBT in place. Both flags with the same file are refused before any request (`outputConflict`); a
+device, a pipe, and a path under `/dev/` or `/proc/` can take both.
 
 The output file may not be a file the command read: its input file, a signing key, a wallet export, an
 invite's JSON, Bitcoin Core's cookie, or the file that standard input was redirected from. Nor may it
@@ -513,8 +566,11 @@ What `fee_sats` reports (subject to the witness-only and node-value caveat below
   lacks a justified value on any input is refused.
 - `onchain-move-utxos`: the planned fee given by `--fee` or calculated from an explicit or Augur
   fee rate. The single output is the selected total less that fee, and any input values carried in the
-  PSBT must match that total. The value and script of each input come from the raw previous
-  transaction the node returns, which must hash to the txid of the input.
+  PSBT must match that total. The value and script of each input come from the previous transaction the
+  node returns, which must hash to the txid of the input. A node without `-txindex` has no such transaction
+  for a confirmed coin. **The command then trusts the node**: it takes what `gettxout` answers, as
+  `onchain-create-psbt` does. Versions up to `v1.5.1` failed there. Use a node you trust, and have the signer
+  check the input values: a node that names too low a value turns the rest into fee.
 
 `onchain-decode-psbt` shows an input's value only when the PSBT justifies it: a previous
 transaction must hash to the identifier the input names, and a witness output given beside it must

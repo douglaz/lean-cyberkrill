@@ -150,7 +150,8 @@ pub unsafe extern "C" fn lck_rs_private_file_write(path: LckBytes, content: LckB
     .unwrap_or(libc::EIO)
 }
 
-/// Writes ordinary output. `inputs` holds the paths the command read, separated by NUL bytes.
+/// Writes ordinary output. `inputs` holds the paths the command read, separated by NUL bytes. A file
+/// created for a `secret` has mode 0600.
 /// Returns 0, -1 when the output file is one of them and stays as it is, or an errno value.
 ///
 /// # Safety
@@ -160,12 +161,13 @@ pub unsafe extern "C" fn lck_rs_ordinary_file_write(
     path: LckBytes,
     content: LckBytes,
     inputs: LckBytes,
+    secret: bool,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: the caller guarantees readable slices.
         let (path, content, inputs) =
             unsafe { (path.as_slice(), content.as_slice(), inputs.as_slice()) };
-        ordinary_file::write(path, content, inputs)
+        ordinary_file::write(path, content, inputs, secret)
             .map_or_else(|error| error.raw_os_error().unwrap_or(libc::EIO), |()| 0)
     }))
     .unwrap_or(libc::EIO)

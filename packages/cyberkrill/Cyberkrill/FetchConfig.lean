@@ -429,6 +429,7 @@ def fetch (input : String) (request := HttpRust.requestDetailed)
       "version does not support"))
   let mut last := "fmNoGuardian"
   let mut refused := false
+  let mut unusable : List Error := []
   for guardian in guardians do
     match ← fromGuardian request limits invite.apiSecret guardian.url with
     | .error e =>
@@ -436,11 +437,14 @@ def fetch (input : String) (request := HttpRust.requestDetailed)
       unless refused do last := e.message
       refused := refused || (e matches .unauthorized _)
     | .ok (config, rpc) =>
-      match validate config invite.federationId rpc with
-      | .error e => return .error e
-      | .ok missing =>
+      match return (← validate config invite.federationId rpc, ← parseConfig config invite.federationId) with
+      | .error e => unusable := unusable ++ [e]
+      | .ok (missing, result) =>
+        for e in unusable do
+          warn s!"warning: fmGuardianSkipped: The configuration of another guardian was refused: {e.message}\n"
         if missing then warn "Could not verify federation ID from config\n"
-        return parseConfig config invite.federationId
-  return .error (failure ("fmAllGuardiansFailed: " ++ last))
+        return .ok result
+  -- A configuration that was refused, perhaps for another federation, says more than a failed request.
+  return .error (unusable.head?.getD (failure ("fmAllGuardiansFailed: " ++ last)))
 
 end Cyberkrill.FetchConfig

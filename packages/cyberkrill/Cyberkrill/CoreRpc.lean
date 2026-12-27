@@ -19,12 +19,16 @@ refused the request. -/
 inductive Error where
   | transport
   | timeout
+  /-- The reply is larger than this many bytes. -/
+  | tooLarge (limit : Nat)
   | http (status : UInt32)
   | rpc (code : Option Int) (message : Option String)
   | malformed
   | missingResult
   | invalidResult
   | invalidAmount
+  /-- No user and password could be read from this file, and nothing is asked of Core. -/
+  | cookie (path : String)
   /-- A descriptor refused here, with nothing asked of Core. -/
   | descriptor (reason : Descriptor.Error)
   deriving BEq, Repr
@@ -95,6 +99,7 @@ def sanitizeMessage (message : String) : String :=
 def Error.message : Error → String
   | .transport => "rpcTransport: HTTP transport failed"
   | .timeout => "rpcTimeout: Core did not answer within the time limit"
+  | .tooLarge limit => s!"rpcTooLarge: Core's reply is larger than the limit of {limit} bytes"
   | .http status => s!"rpcHttp: HTTP {status}"
   | .rpc code message =>
     let detail := (message.map sanitizeMessage).filter (!·.isEmpty)
@@ -104,7 +109,12 @@ def Error.message : Error → String
   | .missingResult => "rpcMissingResult: response has no result"
   | .invalidResult => "rpcInvalidResult: unexpected result shape"
   | .invalidAmount => "rpcInvalidAmount: expected nonnegative exact millisatoshis"
+  | .cookie path => s!"rpcCookie: Cannot read a user and a password from {sanitizeMessage path}"
   | .descriptor reason => reason.message
+
+/-- Core's own `error` object, from a reply or from one entry of a list. -/
+def coreError (error : Json) : Error :=
+  .rpc (error.getObjValAs? Int "code").toOption (error.getObjValAs? String "message").toOption
 
 /-- Whether Core itself refused the call. Before version 28 it answers a refusal with HTTP 500,
 or 404 for a method it does not have. -/
@@ -137,24 +147,25 @@ def cookiePath (directory : String) : System.FilePath :=
   if directory.isEmpty then System.FilePath.mk ".cookie"
   else System.FilePath.mk directory / ".cookie"
 
-def resolveAuth (flags : RpcFlags) : IO (Option (String × String)) := do
-  if let some directory := flags.bitcoinDir then
-    try
-      if let some auth := parseCookie (← IO.FS.readFile (cookiePath directory)) then
-        return some auth
-    catch _ => pure ()
-  return pairAuth flags.user flags.password
+def resolveAuth (flags : RpcFlags) : IO (Except Error (Option (String × String))) := do
+  let some directory := flags.bitcoinDir | return .ok (pairAuth flags.user flags.password)
+  let cookie ← try pure (parseCookie (← IO.FS.readFile (cookiePath directory))) catch _ => pure none
+  return if cookie.isSome then .ok cookie else .error (.cookie (cookiePath directory).toString)
 
 /-- The URL is caller supplied; HttpRust owns URL validation, limits and deadlines. -/
 structure Client where
   url : String
   auth : Option (String × String) := none
-  /-- Inclusive response-body byte limit; callers can raise it for larger Core results. -/
+  /-- Why there are no credentials although some were named. Every call fails with it, before a request. -/
+  refusal : Option Error := none
+  /-- Inclusive response-body byte limit, for the calls that `growing` does not name. -/
   maxResponseBytes : USize := 1048576
   /-- Deadline for connecting, in milliseconds: the HTTP client's own default. -/
   connectTimeoutMs : UInt32 := 5000
   /-- Whole-transfer deadline in milliseconds; zero follows HttpRust's unlimited setting. -/
   totalTimeoutMs : UInt32 := 30000
+  /-- Told, in one line, of what is left out although the command goes on. -/
+  warn : String → IO Unit := fun _ => pure ()
 
 /-- The client with the limits chosen on the command line; one left out keeps its default. -/
 def Client.withTimeouts (client : Client) (timeouts : TimeoutConfig) : Client :=
@@ -163,14 +174,15 @@ def Client.withTimeouts (client : Client) (timeouts : TimeoutConfig) : Client :=
     totalTimeoutMs := timeouts.total client.totalTimeoutMs }
 
 def Client.ofFlags (flags : RpcFlags) : IO Client := do
-  return { url := flags.url, auth := ← resolveAuth flags }
+  return match ← resolveAuth flags with
+    | .ok auth => { url := flags.url, auth }
+    | .error e => { url := flags.url, refusal := some e }
 
 /-- The result in a parsed response: an object with no `error` other than null. -/
 def decodeValue (value : Json) : Except Error Json := do
   let _ ← value.getObj?.mapError (fun _ => Error.malformed)
   if let .ok error := value.getObjVal? "error" then
-    unless error.isNull do
-      throw (.rpc (error.getObjValAs? Int "code").toOption (error.getObjValAs? String "message").toOption)
+    unless error.isNull do throw (coreError error)
   value.getObjVal? "result" |>.mapError (fun _ => Error.missingResult)
 
 def decodeResponse (response : HttpRust.Response) : Except Error Json := do
@@ -201,18 +213,28 @@ def wireFields : Std.DTreeMap.Internal.Impl String (fun _ => Json) →
     .inner size key (wireJson value) (wireFields left) (wireFields right)
 end
 
+/-- The calls whose answer grows with the coins of the wallet or with a transaction someone else made,
+up to a thousand bytes for each coin. -/
+def growing : List String := ["listunspent", "getrawtransaction", "scantxoutset"]
+
+/-- What a call that got no whole reply reports. -/
+def callError : HttpRust.Error → Error
+  | .timeout .. => .timeout
+  | .tooLarge limit => .tooLarge limit.toNat
+  | _ => .transport
+
 def Client.call (client : Client) (method : String) (params : Array Json)
     (mapResult : String → Json → Json := fun _ value => value) : IO (Except Error Json) := do
+  if let some e := client.refusal then return .error e
   let body := Json.mkObj [("jsonrpc", .str "2.0"), ("id", .str "cyberkrill"),
     ("method", .str method), ("params", .arr params)]
   match ← HttpRust.request {
       method := .post, url := client.url, basicAuth := client.auth,
-      maxResponseBytes := client.maxResponseBytes,
+      maxResponseBytes := if growing.contains method then 16777216 else client.maxResponseBytes,
       connectTimeoutMs := client.connectTimeoutMs,
       totalTimeoutMs := client.totalTimeoutMs,
       headers := #[("Content-Type", "application/json")], body := some (wireJson body).compress.toUTF8 } with
-  | .error (.timeout ..) => return .error .timeout
-  | .error _ => return .error .transport
+  | .error e => return .error (callError e)
   | .ok response =>
     return (decodeResponse response).map (fun value =>
       mapResult ((String.fromUTF8? response.body).getD "") value)
@@ -506,10 +528,36 @@ def Client.getBlock (client : Client) (hash : String) (verbosity : Option Nat :=
       hash := ← string raw "hash", height := ← nat raw "height", time := ← nat raw "time",
       transactions := ← shape (raw.getObjValAs? (Array String) "tx"), raw }
 
-/-- Import without historical rescan; ignore import failure and continue listing.
-Older funds may be missed. Expansion and deduplication retain first-seen order. Each branch of
-a multipath descriptor is imported by itself: for all of them together Core's `getdescriptorinfo`
-names only the first. -/
+/-- Why the answer to an import does not say that every descriptor was imported. -/
+def importRefusal : Except Error (Array Json) → Option Error
+  | .error e => some e
+  | .ok entries =>
+    let refused := entries.find? fun entry => (entry.getObjValAs? Bool "success").toOption != some true
+    match refused with
+    | some entry => some (((entry.getObjVal? "error").toOption.map coreError).getD .invalidResult)
+    | none => if entries.isEmpty then some .invalidResult else none
+
+/-- Whether Core's wallet watches an address, by its `getaddressinfo` answer. -/
+def watched (info : Json) : Bool :=
+  ["ismine", "iswatchonly"].any fun key => (info.getObjValAs? Bool key).toOption == some true
+
+/-- Whether the wallet watches the first and the last of a branch's addresses. A wallet watches the
+addresses of a descriptor without gaps, so it then watches those between them too. The last is the
+thousandth, index 999: a new wallet of Core watches no more, and looks further as soon as one receives.
+An error means that Core did not say. -/
+def Client.watchesEnds (client : Client) (addresses : Array String) : IO (Except Error Bool) := do
+  for address in addresses[0]?.toList ++ (addresses.take 1000).back?.toList do
+    match ← client.call "getaddressinfo" #[.str address] with
+    | .ok info => unless watched info do return .ok false
+    | .error e => return .error e
+  return .ok !addresses.isEmpty
+
+/-- Import without historical rescan, so older coins are missing until the user runs one. A refused
+import is one warning for the descriptor and the listing continues, but there is none when the wallet
+watches the addresses already: once it has received there, it watches more of them than this asks for,
+and Core refuses to narrow the range. Nor is there one when the listing fails, which has its own error.
+Expansion and deduplication retain first-seen order. Each branch of a multipath descriptor is imported by
+itself: for all of them together Core's `getdescriptorinfo` names only the first. -/
 def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO (Except Error (Array Utxo)) := do
   let descriptors ← match Descriptor.branches descriptor with
     | .error e => return .error (.descriptor e)
@@ -518,11 +566,12 @@ def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO
   if descriptors.size > 1 then
     if let .error e ← client.getDescriptorInfo descriptor then return .error e
   let mut result := #[]
+  let mut warned := false
   for desc in descriptors do
     let info ← match ← client.getDescriptorInfo desc with
       | .error e => return .error e
       | .ok info => pure info
-    let _ ← client.importDescriptors #[(info.descriptor, info.isRange)]
+    let refusal := importRefusal (← client.importDescriptors #[(info.descriptor, info.isRange)])
     let addresses ← match ← client.deriveAddresses info.descriptor (if info.isRange then some Descriptor.window else none) with
       | .error e => return .error e
       | .ok addresses => pure addresses
@@ -535,6 +584,16 @@ def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO
         for value in values do
           unless result.any (fun u => u.txid == value.txid && u.vout == value.vout) do
             result := result.push value
+    if let some reason := refusal then
+      unless warned do
+        let problem := match ← client.watchesEnds addresses with
+          | .ok true => none
+          | .ok false => some "does not watch every address of a descriptor and did not import it"
+          | .error _ => some "did not import a descriptor, and did not say whether it watches the addresses already"
+        if let some problem := problem then
+          client.warn <| s!"descriptorNotImported: The wallet loaded in Core {problem}, so coins of it can " ++
+            s!"be missing. {reason.message}"
+          warned := true
   return .ok result
 
 end Cyberkrill.CoreRpc

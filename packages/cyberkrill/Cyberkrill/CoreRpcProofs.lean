@@ -74,7 +74,7 @@ theorem decodeValue_rpc (value error : Json) (field : value.getObjVal? "error" =
   | obj members =>
     unfold decodeValue
     simp only [bind, Except.bind, Except.mapError, Json.getObj?, pure, Except.pure, field]
-    cases error <;> simp_all [Json.isNull, throw, throwThe, MonadExceptOf.throw]
+    cases error <;> simp_all [Json.isNull, coreError, throw, throwThe, MonadExceptOf.throw]
   | _ => simp [Json.getObjVal?, throw, throwThe, MonadExceptOf.throw] at field
 
 /-- Without a `result` field the response is refused, not read as an empty result. -/
@@ -450,6 +450,17 @@ example : positionNumber "12,".toList = some [','] ∧ positionNumber "-1}".toLi
   decide
 example : positionNumber "-0,".toList = none ∧ positionNumber "1.0,".toList = none ∧
     positionNumber "1e0,".toList = none ∧ positionNumber "1".toList = none := by decide
+
+-- A reply over the limit is named with the limit, not reported as a broken connection.
+example (limit : USize) : callError (.tooLarge limit) = .tooLarge limit.toNat := rfl
+
+-- An import counts only when every entry says so; otherwise there is a reason to report.
+example : (importRefusal (.ok #[Json.mkObj [("success", .bool true)]]) == none &&
+    importRefusal (.ok #[Json.mkObj [("success", .bool true)], Json.mkObj [("success", .bool false),
+      ("error", Json.mkObj [("code", .num (-4)), ("message", .str "no")])]]) ==
+        some (.rpc (some (-4)) (some "no")) &&
+    importRefusal (.ok #[.null]) == some .invalidResult && importRefusal (.ok #[]) == some .invalidResult) = true := by
+  decide +kernel
 
 private def funded (position : String) : String :=
   "{\"result\":{\"psbt\":\"cHNidP8=\",\"fee\":0.00001,\"changepos\":" ++ position ++

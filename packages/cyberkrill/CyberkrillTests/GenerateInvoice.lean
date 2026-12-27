@@ -37,25 +37,28 @@ def generateInvoiceVerified : IO Unit := do
     let some row := rows.find? (fun row => (row.getObjValAs? String "name").toOption == some name)
       | throw (IO.userError "assertion failed: BOLT case")
     text row "invoice"
-  let (hashed, spelled) := (← invoice "L466", ← invoice "L410")
+  let (hashed, spelled, testnet) := (← invoice "L466", ← invoice "L410", ← invoice "L491")
   let list := "One piece of chocolate cake, one icecream cone, one pickle, one slice of swiss cheese, " ++
     "one slice of salami, one lollypop, one piece of cherry pie, one sausage, one cupcake, " ++
     "and one slice of watermelon"
   let answer := fun (pr : String) (msat : Nat) (metadata : String) =>
-    GenerateInvoice.accepted "user@example.com" ⟨msat⟩ none
+    GenerateInvoice.accepted 1496314658 "user@example.com" ⟨msat⟩ none
       { callback := "", minSendable := ⟨1⟩, maxSendable := ⟨msat⟩, metadata, tag := "payRequest",
         commentAllowed := none } (Json.mkObj [("pr", .str pr)])
   let mismatch := fun (result : Except Error Json) => match result with
     | .error e => e.message.startsWith "lnurlInvoiceMismatch:"
     | .ok _ => false
   check "LNURL invoice for the amount asked and the metadata sent is accepted"
-    ((answer hashed 2000000000 list).isOk)
+    (((answer hashed 2000000000 list).toOption.map GenerateInvoice.testNetwork) == some none)
+  check "LNURL invoice for a test network is accepted with a warning"
+    (((answer testnet 2000000000 list).toOption.bind GenerateInvoice.testNetwork).any
+      (·.startsWith "lnurlTestNetwork: The invoice is for testnet"))
   check "LNURL invoice for another amount is refused"
     (mismatch (answer hashed 1999999999 list) && mismatch (answer hashed 2000000001 list))
   check "LNURL invoice that commits to other metadata is refused" (mismatch (answer hashed 2000000000 (list ++ ".")))
   check "LNURL invoice without a description hash is refused"
     (mismatch (answer spelled 250000000 "1 cup coffee"))
-  IO.println "LNURL invoice checked against the request: 4/4"
+  IO.println "LNURL invoice checked against the request: 5/5"
 
 /-- A comment is counted in characters: `é` is two bytes and `😀` four. The request only records that it
 was made. -/

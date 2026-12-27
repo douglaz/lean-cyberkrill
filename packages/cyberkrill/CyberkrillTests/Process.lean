@@ -103,10 +103,17 @@ def items (value : Json) (key : String) : IO (Array Json) := do
   | .ok values => pure values
   | .error _ => fail s!"array field {key}" value.compress
 
-/-- A command that succeeded: exit 0, nothing on stderr, and one JSON value on stdout. -/
-def Context.succeeds (ctx : Context) (name : String) (args : Array String) : IO Json := do
+/-- Exactly one line, a warning of this name. -/
+def warns (text name : String) : Bool :=
+  text.startsWith s!"warning: {name}: " && text.endsWith "\n" && (text.splitOn "\n").length == 2
+
+/-- A command that succeeded: exit 0, nothing on stderr but the named warning, and one JSON value on
+stdout. -/
+def Context.succeeds (ctx : Context) (name : String) (args : Array String)
+    (warning : Option String := none) : IO Json := do
   let r ← ctx.cyberkrill args
-  ctx.expect s!"{name}: exit 0" (r.exitCode == 0 && r.stderr.isEmpty) r.describe
+  ctx.expect s!"{name}: exit 0{(warning.map (" and one warning, " ++ ·)).getD ""}"
+    (r.exitCode == 0 && (warning.map (warns r.stderr)).getD r.stderr.isEmpty) r.describe
   json name r.stdout
 
 /-- A refusal: exit 1, nothing on stdout, and the named error first on stderr. -/

@@ -204,6 +204,31 @@ theorem spentOutput_spec {bytes : ByteArray} {input : CoreRpc.Input} {output : T
     cases parsed
     exact ⟨previous, point, rfl, named, found⟩
 
+/-- The value and script of an input are either both the node's word in its `gettxout` answer, or both
+those of an output of the transaction in its `getrawtransaction` answer, which `spentOutput_spec`
+ties to the txid the input names. -/
+theorem readPrevout_spec (input : CoreRpc.Input) (reply : PsbtCommands.InputReply) (amount : Amount)
+    (script : ByteArray) :
+    (∃ address, readPrevout input reply = .ok (amount, ⟨script, address⟩)) ↔ match reply with
+      | .txout unspent => PsbtCommands.inputReplyAmount reply = .ok amount ∧
+          hexField (scriptField unspent) = some script
+      | .rawTx raw _ => ∃ bytes output, hexField raw = some bytes ∧
+          spentOutput bytes input = some output ∧ amount = Amount.ofSats output.amount.toNat ∧
+          script = output.scriptPubKey := by
+  cases reply with
+  | txout unspent =>
+    unfold readPrevout
+    cases value : PsbtCommands.inputReplyAmount (.txout unspent) <;>
+      cases hex : hexField (scriptField unspent) <;>
+      simp [value, hex, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+  | rawTx raw vout =>
+    unfold readPrevout
+    cases hex : hexField raw with
+    | none => simp [hex, throw, throwThe, MonadExceptOf.throw]
+    | some bytes =>
+      cases found : spentOutput bytes input <;>
+        simp [hex, found, pure, Except.pure, throw, throwThe, MonadExceptOf.throw, eq_comm]
+
 /-! ## The PSBT handed on -/
 
 private theorem exact_ok {net : Option Address.Network} {inputs : Array CoreRpc.Input}
@@ -304,8 +329,8 @@ private theorem map_of_filterMap {α β : Type} (f : α → Option β) :
 /-- Conservation through the PSBT. When `plan` settles what to spend and `accept` hands on the
 node's PSBT, it has locktime zero and final input sequences. Every chosen input is in whole
 satoshis, the transaction spends exactly those chosen inputs in order and each with a distinct
-outpoint, and its one output and the fee reported add up to exactly what those chosen inputs
-are worth. -/
+outpoint, and its one output and the fee reported add up to exactly the values that `plan` was given
+for those chosen inputs. -/
 theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum feeRate fee : Option Amount}
     {selection : Array CoreRpc.Input × Amount} {weight : Nat} {p : Plan}
     {net : Option Address.Network} {destination : String} {allow : Bool} {psbt : String}
@@ -397,6 +422,16 @@ example : sum offered.toList < 6000 ∧ ¬ sum offered.toList < 5000 := by decid
 -- A refused script lookup leaves the size unknown; a lost connection or a time limit is reported.
 example : ([.rpc (some (-18)) none, .http 500, .http 404].all CoreRpc.Error.refusedByCore &&
     [.timeout, .transport, .malformed, .http 401, .http 503].all (!CoreRpc.Error.refusedByCore ·)) = true := by decide
+
+private def unspent (value : Lean.JsonNumber) (script : List (String × Lean.Json)) :
+    Option (Nat × List UInt8) :=
+  (readPrevout { txid := "", vout := 0 } (.txout (.mkObj [("value", .num value),
+    ("scriptPubKey", .mkObj script)]))).toOption.map fun (amount, prevout) =>
+      (amount.msat, prevout.script.data.toList)
+
+-- 2 satoshis are read exactly; half a satoshi and an answer without the script are refused.
+example : unspent ⟨2, 8⟩ [("hex", .str "51")] = some (2000, [0x51]) ∧
+    unspent ⟨5, 9⟩ [("hex", .str "51")] = none ∧ unspent ⟨2, 8⟩ [] = none := by decide +kernel
 
 example : resolveFee 438 (some ⟨1150⟩) none = .ok ⟨127000⟩ := by decide
 example : resolveFee 438 none (some ⟨1999⟩) = .ok ⟨1000⟩ := by decide

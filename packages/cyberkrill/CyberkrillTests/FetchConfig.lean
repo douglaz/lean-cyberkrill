@@ -175,6 +175,10 @@ def fetchConfigSecret : IO Unit := withEndpoint false fun endpoint => do
     let (err, _) ← run urls none
     check s!"a refusal among other failures: {err}"
       (err.startsWith "fmAllGuardiansFailed: fmAccessDenied:")
+  -- A guardian whose configuration is refused does not keep the next one from being asked. It answers `{}`.
+  let (err, sent) ← run [guardian "/get-404", guardian "/status-404"] none
+  check s!"a refused configuration: {err}: {sent}"
+    (err.startsWith "fmMissingApiEndpoints" && sent.any (·.1.startsWith "/status-404"))
   -- Guardians reached over Iroh are never asked.
   let iroh := "iroh://" ++ String.ofList (List.replicate 64 'a')
   let (err, sent) ← run [iroh, "IROH://b"] none

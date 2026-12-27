@@ -55,10 +55,10 @@ def Node.callJson (node : Node) (wallet : Option String) (method : String)
 
 /-- `-unsafesqlitesync` is Core's own option for tests: a wallet no longer waits for the disk, which
 on a slow one took longer than all else here, several syncs for each wallet and block. -/
-private def daemonArgs (dataDir : System.FilePath) (port : Nat) (auth : Auth) : Array String :=
+private def daemonArgs (dataDir : System.FilePath) (port : Nat) (auth : Auth) (txindex : Bool) : Array String :=
   #["-regtest", "-server=1", "-networkactive=0", "-listen=0", "-dns=0", "-dnsseed=0", "-discover=0",
     "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", s!"-rpcport={port}", s!"-datadir={dataDir}",
-    "-fallbackfee=0.0001", "-txindex=1", "-unsafesqlitesync=1", "-printtoconsole=0", "-debug=rpc"] ++
+    "-fallbackfee=0.0001", s!"-txindex={txindex.toNat}", "-unsafesqlitesync=1", "-printtoconsole=0", "-debug=rpc"] ++
     (match auth with
       | .cookie => #[]
       | .password user password => #[s!"-rpcuser={user}", s!"-rpcpassword={password}"])
@@ -173,7 +173,7 @@ private def withDataDir {α : Type} (action : System.FilePath → Bool → (Stri
 /-- Run `action` against a fresh node, then stop the node and delete its directory, also when
 `action` fails. The end of the node's log is printed on failure. A node starts only once its process
 is named, so a suite killed in between leaves none behind. -/
-def withNode {α : Type} (auth : Auth) (action : Node → IO α) : IO α :=
+def withNode {α : Type} (auth : Auth) (action : Node → IO α) (txindex : Bool := true) : IO α :=
   withDataDir fun dataDir inMemory name => do
     for attempt in [:5] do
       let dir := dataDir / s!"node{attempt}"
@@ -183,7 +183,7 @@ def withNode {α : Type} (auth : Auth) (action : Node → IO α) : IO α :=
       let reaped ← IO.mkRef false
       let child ← IO.Process.spawn {
         toStdioConfig := stdio, cwd := dataDir, cmd := "sh"
-        args := #["-c", "read -r _ && exec bitcoind \"$@\"", "sh"] ++ daemonArgs dir port auth }
+        args := #["-c", "read -r _ && exec bitcoind \"$@\"", "sh"] ++ daemonArgs dir port auth txindex }
       let node : Node := { dataDir := dir, inMemory, port, auth, child, reaped }
       let result ← cleaning (stop node) do
         name (toString child.pid)
@@ -293,9 +293,9 @@ structure Sent where
   inputs : Array String
   outputs : Array Coin
 
-/-- Core signs the PSBT with `wallet`, finalizes it, accepts it into its mempool and mines it.
-Fails unless the transaction ends up in a block. -/
-def Node.signAndMine (node : Node) (wallet psbt : String) : IO Sent := do
+/-- Core signs the PSBT with `wallet`, finalizes it and would accept it into its mempool. Returns the
+transaction and Core's verdict on it. -/
+def Node.sign (node : Node) (wallet psbt : String) : IO (String × Json) := do
   let signed ← node.callJson (some wallet) "walletprocesspsbt" #[psbt]
   unless (← bool signed "complete") do fail "walletprocesspsbt complete" signed.compress
   let final ← node.callJson none "finalizepsbt" #[← str signed "psbt"]
@@ -304,6 +304,12 @@ def Node.signAndMine (node : Node) (wallet psbt : String) : IO Sent := do
   let verdicts ← node.callJson none "testmempoolaccept" #[(Json.arr #[.str hex]).compress]
   let some verdict := (verdicts.getArr?.toOption.getD #[])[0]? | fail "testmempoolaccept" verdicts.compress
   unless (← bool verdict "allowed") do fail "testmempoolaccept allowed" verdict.compress
+  return (hex, verdict)
+
+/-- Core signs the PSBT with `wallet`, finalizes it, accepts it into its mempool and mines it.
+Fails unless the transaction ends up in a block. -/
+def Node.signAndMine (node : Node) (wallet psbt : String) : IO Sent := do
+  let (hex, verdict) ← node.sign wallet psbt
   let txid ← node.call none "sendrawtransaction" #[hex]
   node.mine
   let tx ← node.callJson none "getrawtransaction" #[txid, "true"]

@@ -35,6 +35,23 @@ def timestampText (seconds : Nat) : String :=
     (Std.Time.Timestamp.ofSecondsSinceUnixEpoch (.ofNat seconds)) .UTC
   time.format "uuuu-MM-dd'T'HH:mm:ss'Z'"
 
+/-- The features an invoice can be written with, and the even bit of each. `payment_metadata` is not one:
+the JSON does not hold the metadata. -/
+def writableFeatures : List (String × Nat) :=
+  [("basic_mpp", 16), ("payment_secret", 14), ("trampoline_routing", 56), ("variable_length_onion", 8)]
+
+/-- The bits of a list of features with their status, or none when an invoice with those bits would not
+show this list or could not be paid (BOLT #9: `payment_secret` depends on `variable_length_onion`). -/
+def featureBits (features : List (String × String)) : Option Features := do
+  let mut bits : Features := 0
+  for (name, status) in features.filter (·.1 != "any_optional_bits") do
+    let bit ← writableFeatures.lookup name
+    if bits.supports bit then none
+    bits := bits + 2 ^ (if status == "required" then bit else bit + 1)
+  guard (bits.supports 14 && bits.supports 8)
+  guard (features.all (·.1 != "any_optional_bits") || !bits.optionalBits.isEmpty)
+  return bits
+
 private def featuresJson (bits : Features) : Json := Id.run do
   let mut values := []
   for (name, bit) in [("basic_mpp", 16), ("payment_metadata", 48),
@@ -128,8 +145,8 @@ private def list {α : Type} (j : Json) (parse : Json → Except Error α) : Exc
   let rows ← jsonResult j.getArr?
   rows.toList.mapM parse
 
-private def checkFeature (j : Json) : Except Error Unit := do
-  if (InvoiceJson.enumName j).toOption == some "any_optional_bits" then return
+private def feature (j : Json) : Except Error (String × String) := do
+  if (InvoiceJson.enumName j).toOption == some "any_optional_bits" then return ("any_optional_bits", "")
   let obj ← jsonResult j.getObj?
   let pairs := obj.toList
   let [(name, status)] := pairs | throw .invalidInvoiceJson
@@ -137,6 +154,7 @@ private def checkFeature (j : Json) : Except Error Unit := do
       "unknown_bits", "variable_length_onion"].contains name do throw .invalidInvoiceJson
   let value ← InvoiceJson.enumName status
   unless ["required", "optional"].contains value do throw .invalidInvoiceJson
+  return (name, value)
 
 private def routeHop (j : Json) : Except Error RouteHop := do
   let j ← InvoiceJson.structObject j ["src_node_id", "short_channel_id", "fees", "cltv_expiry_delta",
@@ -192,13 +210,15 @@ def encodeInvoice (input keyText : String) : Except Error String := do
     | "simnet" => pure Currency.sb | _ => throw Error.invalidInvoiceJson
   let amount ← optional j "amount_msats" (unsigned · 64)
   let timestamp ← text (← field j "timestamp")
-  unless InvoiceJson.timestampValid timestamp do throw .invalidInvoiceJson
+  let some time := InvoiceJson.timestampMillis timestamp | throw .invalidInvoiceJson
   let millis ← unsigned (← field j "timestamp_millis") 128
+  unless time == millis do throw .timestampMismatch
   let paymentHash ← hash (← field j "payment_hash")
   let secret ← hash (← field j "payment_secret")
-  let _ ← list (← field j "features") checkFeature
+  let some features := featureBits (← list (← field j "features") feature) | throw .invoiceFeatures
   let description ← optional j "description" text
   let descriptionHash ← optional j "description_hash" hash
+  if description.isSome && descriptionHash.isSome then throw .descriptionConflict
   let destination ← pubkey (← field j "destination")
   let expiry ← unsigned (← field j "expiry_seconds") 64
   let cltv ← unsigned (← field j "min_final_cltv_expiry") 64
@@ -211,7 +231,7 @@ def encodeInvoice (input keyText : String) : Except Error String := do
   let desc := match description, descriptionHash with
     | some d, _ => Field.description d | none, some h => .descriptionHash h
     | none, none => .description ""
-  let fields := [desc, .paymentHash paymentHash, .paymentSecret secret, .features (2^8 + 2^14),
+  let fields := [desc, .paymentHash paymentHash, .paymentSecret secret, .features features,
     .minFinalCltvExpiryDelta (UInt64.ofNat cltv), .expiry (UInt64.ofNat expiry), .payeePubkey destination] ++
     fallbacks.map Field.fallback ++ (routes.filter (!·.isEmpty)).map Field.route
   let parts : Parts := ⟨← builderHrp currency amount, (millis / 1000) % 2^64, fields⟩

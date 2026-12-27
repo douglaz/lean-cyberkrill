@@ -36,7 +36,7 @@ extern void lck_rs_http_perform(const struct lck_http_request *request,
                                 struct lck_http_response *out);
 extern void lck_rs_http_response_free(struct lck_http_response *response);
 extern int lck_rs_ordinary_file_write(struct lck_bytes path, struct lck_bytes content,
-                                      struct lck_bytes inputs);
+                                      struct lck_bytes inputs, bool secret);
 extern int lck_rs_private_file_write(struct lck_bytes path, struct lck_bytes content);
 
 /* The bytes of a Lean string, without its terminating NUL. */
@@ -90,9 +90,9 @@ LEAN_EXPORT lean_obj_res lck_write_private_file(b_lean_obj_arg path, b_lean_obj_
 
 /* An output file that is one of the inputs is the only error reported as "already exists". */
 LEAN_EXPORT lean_obj_res lck_write_ordinary_file(b_lean_obj_arg path, b_lean_obj_arg content,
-        b_lean_obj_arg inputs) {
+        b_lean_obj_arg inputs, uint8_t secret) {
     int error = lck_rs_ordinary_file_write(string_bytes(path), string_bytes(content),
-                                           string_bytes(inputs));
+                                           string_bytes(inputs), secret != 0);
     if (error == -1) return lean_io_result_mk_error(lean_decode_io_error(EEXIST, path));
     if (error != 0) return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string("Cannot write output")));
     return lean_io_result_mk_ok(lean_box(0));

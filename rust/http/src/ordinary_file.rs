@@ -17,9 +17,10 @@ const TEMP_ATTEMPTS: usize = 128;
 const OUTPUT_IS_INPUT: i32 = -1;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
-fn output() -> OpenOptions {
+/// Opens for writing; `mode`, less the umask, is for a file that the call creates.
+fn output(mode: u32) -> OpenOptions {
     let mut options = OpenOptions::new();
-    options.write(true);
+    options.write(true).mode(mode);
     options
 }
 
@@ -190,7 +191,7 @@ impl Temporary {
             if path == target {
                 continue;
             }
-            match output().create_new(true).mode(mode).open(&path) {
+            match output(mode).create_new(true).open(&path) {
                 Ok(file) => {
                     let mut temp = Self { path, inode: None };
                     let metadata = file.metadata()?;
@@ -273,12 +274,13 @@ fn changed() -> io::Error {
     io::Error::from_raw_os_error(libc::ESTALE)
 }
 
-/// Returns false if the caller needs to write directly.
+/// Returns false if the caller needs to write directly. `mode` is for a new file, from its first byte on.
 fn replace(
     path: &Path,
     content: &[u8],
     old: Option<&Metadata>,
     replaceable: bool,
+    mode: u32,
 ) -> io::Result<bool> {
     let parent = path
         .parent()
@@ -303,7 +305,7 @@ fn replace(
     // The descriptor can write even with mode 000. A write-only target, or a target
     // owned by another user, must not expose any contents while ownership is set.
     let (temp, mut file) =
-        match Temporary::create(&parent, &target, if old.is_some() { 0 } else { 0o666 }) {
+        match Temporary::create(&parent, &target, if old.is_some() { 0 } else { mode }) {
             Ok(pair) => pair,
             Err(error) if cannot_create(&error) => return Ok(false),
             Err(error) => return Err(error),
@@ -395,15 +397,17 @@ fn existing(path: &Path, file: File, content: &[u8], inputs: &[u8]) -> io::Resul
     if !same_file(&old, &target.symlink_metadata()?) {
         return Err(changed());
     }
-    if replace(&target, content, Some(&old), replaceable)? {
+    if replace(&target, content, Some(&old), replaceable, 0)? {
         Ok(())
     } else {
         direct(file, content, true)
     }
 }
 
-/// Writes `content` to `path`, unless that is a regular file among `inputs` (see `is_input`).
-pub fn write(path: &[u8], content: &[u8], inputs: &[u8]) -> io::Result<()> {
+/// Writes `content` to `path`, unless that is a regular file among `inputs` (see `is_input`). A new file
+/// for a `secret` is its owner's alone; a file that exists keeps its mode.
+pub fn write(path: &[u8], content: &[u8], inputs: &[u8], secret: bool) -> io::Result<()> {
+    let mode = if secret { 0o600 } else { 0o666 };
     if path.contains(&0) {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
@@ -411,7 +415,7 @@ pub fn write(path: &[u8], content: &[u8], inputs: &[u8]) -> io::Result<()> {
     match path.metadata() {
         // Only with O_CREAT does Linux refuse another user's file or pipe in a shared folder like /tmp.
         Ok(old) => {
-            let file = match output().create(true).truncate(false).open(path) {
+            let file = match output(mode).create(true).truncate(false).open(path) {
                 Ok(file) => file,
                 // A read-only input, such as a signing key, deserves its own error too.
                 Err(_) if old.is_file() && is_input(&old, inputs) => {
@@ -426,7 +430,7 @@ pub fn write(path: &[u8], content: &[u8], inputs: &[u8]) -> io::Result<()> {
     }
     match path.symlink_metadata() {
         Ok(info) if info.is_symlink() => {
-            let file = output().create(true).truncate(false).open(path)?;
+            let file = output(mode).create(true).truncate(false).open(path)?;
             // Protect data if the target appeared after the first open.
             if file.metadata()?.len() != 0 {
                 return existing(path, file, content, inputs);
@@ -446,8 +450,8 @@ pub fn write(path: &[u8], content: &[u8], inputs: &[u8]) -> io::Result<()> {
     if matches!(leaf, Some(b"" | b"." | b"..")) {
         return Err(io::Error::from_raw_os_error(libc::ENOENT));
     }
-    if proc_fds()?.is_some() && replace(path, content, None, true)? {
+    if proc_fds()?.is_some() && replace(path, content, None, true, mode)? {
         return Ok(());
     }
-    direct(output().create_new(true).open(path)?, content, false)
+    direct(output(mode).create_new(true).open(path)?, content, false)
 }

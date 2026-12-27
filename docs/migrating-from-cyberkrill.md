@@ -35,7 +35,9 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
   and `--descriptor` together with `--bitcoin-dir` on `onchain-list-utxos`,
   `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`, are refused with
   `unsupportedBackend` (`onchain-dca-report` requires `--descriptor` and accepts `--bitcoin-dir`
-  for cookie authentication). The three commands that create PSBTs refuse `--wallet-file` with
+  for cookie authentication). Without `--bitcoin-dir` the three commands that create PSBTs ignore
+  `--descriptor`, as the Reference does, with a warning on stderr (`descriptorIgnored`): it chooses neither
+  coins nor change. They refuse `--wallet-file` with
   `unsupportedWalletFile`. The five on-chain commands that talk to a node (`onchain-list-utxos`,
   `onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos`, and
   `onchain-dca-report`) use Bitcoin Core over RPC; `onchain-decode-psbt` runs offline.
@@ -55,6 +57,12 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
   `rpcError: Core rejected the request (code -5): Invalid address`. The message is put on one line,
   without escape sequences or other control characters, and cut at 200 characters.
 
+- `--rpc-user` without `--rpc-password` or the reverse (`rpcCredentials`), a `.cookie` file that cannot be read
+  (`rpcCookie`), and one file for both `-o` and `--psbt-output` (`outputConflict`) are refused before any
+  request to Core. Up to `v1.5.1` the first two asked Core without credentials, and in the last the report replaced
+  the raw PSBT. Only `onchain-dca-report` without any of these flags still asks without credentials when
+  `$HOME/.bitcoin` holds no cookie, now with a warning.
+
 ### Amounts and fees
 
 - **Fee units are required.** `--fee-rate` and `--fee` need a unit, for example `--fee-rate 15sats`
@@ -69,6 +77,9 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 - The Reference sizes every input in `onchain-move-utxos` as P2WPKH and assumes a 22-byte output
   script. The port predicts the size from the selected coins and the destination script. If a
   coin's size is unknown, use `--fee` to give the total.
+- `onchain-move-utxos` works on a node without `txindex=1` as long as the coins are unspent. The Reference
+  needs the index for confirmed coins, and so do versions up to `v1.5.1`. Without the index,
+  value and script of a confirmed coin are the node's word, as with `onchain-create-psbt`.
 
 ### `generate-mnemonic`
 
@@ -87,6 +98,8 @@ target is inside a missing folder, the command fails when writing the result. Wi
 if `link` points to a missing folder, the command refuses the path before the request.
 An ordinary output file that is also an input of the command is refused (`outputIsInput`); the Reference
 overwrites it.
+A new file for an invite with an API secret has mode `0600`; the Reference and versions up to `v1.5.1` use
+the default permissions.
 [Output files](cli-usage.md#output-files) lists what counts as an input, the direct-write cases and
 private files.
 
@@ -133,15 +146,22 @@ private files.
   User info, IPv6, other IPv4 spellings, non-ASCII and `xn--` hosts are refused with
   `unsupportedUrlForm`, other schemes with `unsupportedScheme`. The same applies to the URL a
   Lightning address turns into.
-- `ln-generate-invoice` verifies the service's invoice: its amount must be the one asked for and
-  its description hash the SHA-256 of the service's metadata (LUD-06). Otherwise it fails with
-  `lnurlInvoiceMismatch`. The Reference does not check. The service's limit on `--comment` is
-  counted in characters (LUD-12), where the Reference counts bytes.
+- `ln-generate-invoice` verifies the service's invoice: its amount must be the one asked for,
+  its description hash the SHA-256 of the service's metadata (LUD-06), and it must not have expired more than
+  ten minutes ago by this computer's clock. Otherwise it fails with `lnurlInvoiceMismatch`. The Reference
+  does not check. An invoice for a test network is printed with a warning on stderr (`lnurlTestNetwork`),
+  since the address does not say which network it is for. The service's limit on `--comment` is counted in
+  characters (LUD-12), where the Reference counts bytes.
 - `ln-encode-invoice` also reads the signing key from a file, `--private-key-file <path>`, or from
   stdin, `--private-key-file -`, so it stays out of the process arguments; surrounding whitespace
   is trimmed. `-k` keeps working. Both together are refused (`privateKeyConflict`), as is reading
   the key and the invoice JSON both from stdin (`stdinConflict`); an unreadable key file fails with
   `keyReadFailure`. No error repeats the key.
+- `ln-encode-invoice` writes the `features` listed, or refuses them with `invoiceFeatures`. It refuses
+  `description` together with `description_hash` (`descriptionConflict`), and a `timestamp` that is not the
+  time in `timestamp_millis` (`timestampMismatch`). The Reference and versions up to `v1.5.1` accept all three
+  and leave something out. A script that sends `"features": []` must now
+  [list the features](cli-usage.md#encoding-an-invoice).
 - `ln-encode-invoice` refuses a `destination` that is not the signing key's public key, with
   `destinationMismatch`. The Reference signs such an invoice, which no payer accepts.
 
@@ -157,7 +177,9 @@ are under [Time limits](cli-usage.md#time-limits). They include 2 seconds per in
 60 seconds per guardian request. A slow service that the Reference waited for can now time out
 (`rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or `timeout` in a transport error); raise
 `--timeout` if needed. A reply to an invoice, guardian, Bitcoin Core or price-history request may
-be at most 1 MiB, except that Core's `scantxoutset` answer may be 16 MiB.
+be at most 1 MiB, except that Core's answer to `listunspent`, `getrawtransaction` and `scantxoutset` may
+be 16 MiB. A larger answer from Core is refused with `rpcTooLarge`, which names the limit; up to `v1.5.1`
+that was `rpcTransport`, and only `scantxoutset` had the higher limit.
 
 ### HTTPS certificates and the static binary
 
@@ -207,10 +229,16 @@ federation ID nobody wrote.
 
 - Before listing a descriptor's coins, the port asks Core to import the descriptor with a request
   Core 31.1 accepts; the Reference's import is refused by Core 31.1, so it lists only coins the
-  wallet already watched.
+  wallet already watched. When Core refuses the port's request, a warning on stderr
+  (`descriptorNotImported`) says so and the command goes on; the Reference and versions up to `v1.5.1`
+  say nothing.
+- `onchain-create-funded-psbt` refuses to send change to an address of the descriptor that the loaded wallet
+  does not watch (`changeNotWatched`).
 - `fm-fetch-config` asks each guardian for `/config`, as the Reference does, and when a guardian
   answers with an error status or as a JSON-RPC server, asks for `client_config` by JSON-RPC. The
   Reference fails on such guardians.
+- `fm-fetch-config` asks the next guardian when it refuses a guardian's configuration, and then warns
+  (`fmGuardianSkipped`). The Reference and versions up to `v1.5.1` stop at the first.
 - `fm-fetch-config` recomputes the federation ID from the configuration's `api_endpoints`, as
   Fedimint derives it, and refuses a configuration whose ID is not the invite's
   (`fmFederationIdMismatch`) or whose endpoints are malformed (`fmInvalidApiEndpoints`,
