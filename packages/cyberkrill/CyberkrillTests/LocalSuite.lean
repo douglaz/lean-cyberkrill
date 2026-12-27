@@ -329,14 +329,15 @@ def feeFits (fee rate : Nat) (sent : Sent) (extraVbytes : Nat := 0) : Bool :=
 def psbtCommand (node : Node) (command : String) (more : Array String) : Array String :=
   #[command] ++ connect node "spend" ++ #["--network", "regtest"] ++ more
 
-private def withAugur (args : Array String) (test : String → IO Unit) : IO Unit :=
+/-- The server quotes no rate below `floor`, in sat/vB. -/
+private def withAugur (args : Array String) (test : String → IO Unit) (floor : String := "2") : IO Unit :=
   IO.FS.withTempDir fun dir => do
     -- Port zero lets the OS bind an available port without a probe-and-bind race.
     -- The parent-death signal also reaches the watchdog when the suite cannot run its cleanup.
     let child ← IO.Process.spawn {
       cmd := "setpriv", args := #["--pdeathsig", "TERM", "timeout", "--kill-after=5s", "600s",
         "bitcoin-augur-server",
-        "--host", "127.0.0.1", "--port", "0", "--interval-secs", "1", "--min-fee-rate", "2",
+        "--host", "127.0.0.1", "--port", "0", "--interval-secs", "1", "--min-fee-rate", floor,
         "--data-dir", dir.toString, "--log-filter", "bitcoin_augur_server::server=info"] ++ args
       cwd := some dir, stdin := .null, stdout := .null, stderr := .piped
       env := #[("NO_COLOR", some "1")] }
@@ -378,6 +379,70 @@ private def waitAugur (url : String) : IO Json := do
       then return rate
     if (← IO.monoMsNow) ≥ deadline then fail "Augur quote" "No fresh rate for target 6 at 0.80 within 360 seconds"
     IO.sleep 250
+
+/-- Give Core what it needs for an estimate of its own, 10 sat/vB for a target of 6 blocks: transactions
+at that rate, each without an unconfirmed parent, in as many blocks as Core wants to have seen. -/
+private def teachFees (node : Node) : IO Unit := do
+  for _ in [:16] do
+    for _ in [:2] do
+      let address ← node.call (some "miner") "getnewaddress"
+      let _ ← node.call (some "miner") "-named" #["sendtoaddress", s!"address={address}", "amount=1",
+        "fee_rate=10"]
+    node.mine
+
+/-- The limit on a quote, with quotes just above 10 sat/vB while Core has no estimate, the same quotes
+once it has one, and quotes above 5 times that; and the two warnings. -/
+private def augurLimits (ctx : Context) (node : Node) (rpc : Array String) : IO Unit := IO.FS.withTempDir fun dir => do
+  let coins ← node.pay "spend" #[20000000, 30000000]
+  node.mine
+  let destination ← node.call (some "miner") "getnewaddress"
+  let funded := psbtCommand node "onchain-create-funded-psbt"
+    #["--inputs", coins[0]!.outpoint, "--outputs", s!"{destination}:10000000sats"]
+  let moving := #["--network", "regtest", "--inputs", coins[1]!.outpoint, "--destination", destination]
+  let move := #["onchain-move-utxos"] ++ connect node "spend" ++ moving
+  let limited := #["onchain-move-utxos", "--rpc-url", node.url "spend"] ++ limitedUser ++ moving
+  let output := dir / "report.json"
+  let raw := dir / "out.psbt"
+  let outputFlags := #["-o", output.toString, "--psbt-output", raw.toString]
+  IO.FS.writeFile output "keep report"
+  IO.FS.writeFile raw "keep PSBT"
+  let refuses := fun (name : String) (args : Array String) (reason : String) => do
+    let before := (← node.served).size
+    let r ← ctx.cyberkrill (args ++ outputFlags)
+    ctx.expect s!"{name}: refused, with no PSBT made and both files left alone"
+      (r.exitCode == 1 && r.stdout.isEmpty && r.stderr.startsWith "augurFeeLimit: " &&
+        (r.stderr.splitOn reason).length == 2 && (r.stderr.splitOn "--allow-high-fee").length == 2 &&
+        (← IO.FS.readFile output) == "keep report" && (← IO.FS.readFile raw) == "keep PSBT" &&
+        ((← node.served).extract before).all
+          (fun method => method != "createpsbt" && method != "walletcreatefundedpsbt")) r.describe
+  withAugur rpc (floor := "0.05") fun url => do
+    let _ ← waitAugur url
+    let before := (← node.served).size
+    for (name, command) in [("funded PSBT", funded), ("move", move)] do
+      let _ ← ctx.succeeds s!"{name} below what the node's mempool takes" (command ++ augurFlags url)
+        (warning := "belowMempoolMinimum")
+    ctx.expect "a quote up to 10 sat/vB is used without an estimate from Core"
+      (!((← node.served).extract before).contains "estimatesmartfee")
+    let _ ← ctx.succeeds "a node that does not allow getmempoolinfo" (limited ++ augurFlags url)
+  withAugur rpc (floor := "11") fun url => do
+    let _ ← waitAugur url
+    let commands := [("funded PSBT", funded), ("move", move)]
+    for (name, command) in commands do
+      refuses s!"{name} above 10 sat/vB without an estimate from Core" (command ++ augurFlags url)
+        "Insufficient data or no feerate found"
+      let _ ← ctx.succeeds s!"{name} with --allow-high-fee" (command ++ augurFlags url ++ #["--allow-high-fee"])
+    refuses "a node that does not allow estimatesmartfee" (limited ++ augurFlags url) "HTTP 403"
+    teachFees node
+    let _ ← waitAugur url
+    for (name, command) in commands do
+      let _ ← ctx.succeeds s!"{name} above 10 sat/vB within 5 times Core's estimate" (command ++ augurFlags url)
+  withAugur rpc (floor := "201") fun url => do
+    let _ ← waitAugur url
+    let _ ← ctx.succeeds "an estimate above 200 sat/vB" (augurEstimate url) (warning := "augurHighFee")
+    let known ← node.callJson none "estimatesmartfee" #["6", "conservative"]
+    let estimate := (Json.num ⟨← sats (← field known "feerate"), 3⟩).compress
+    for (name, command) in [("funded PSBT", funded), ("move", move)] do
+      refuses s!"{name} above 5 times Core's estimate" (command ++ augurFlags url) s!"estimate of {estimate} sat/vB"
 
 def augurFees (ctx : Context) : IO Unit := withNode .cookie fun node => do
   let rpc := #[ "--rpc-url", s!"http://127.0.0.1:{node.port}",
@@ -462,6 +527,7 @@ def augurFees (ctx : Context) : IO Unit := withNode .cookie fun node => do
           #["-o", output.toString, "--psbt-output", raw.toString]) "rpcError"
       ctx.expect "A failure before or after the quote leaves both files alone"
         ((← IO.FS.readFile output) == "keep report" && (← IO.FS.readFile raw) == "keep PSBT")
+  augurLimits ctx node rpc
 
 /-- Core mined the PSBT; it spent these inputs, paid these outputs and left this fee. -/
 def expectMined (ctx : Context) (node : Node) (name psbt : String) (inputs : Array String)

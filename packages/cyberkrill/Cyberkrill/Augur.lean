@@ -204,6 +204,26 @@ def Quote.json (quote : Quote) : Json := Json.mkObj [
   ("blocks", toJson quote.blocks), ("confidence", .str quote.confidence.key),
   ("mempool_update_time", .str quote.mempoolUpdateTime), ("network", .str quote.network)]
 
+/-- A rate in sat/vB, without trailing zeros. -/
+def satText (rate : Bitcoin.Amount) : String := (Json.num ⟨rate.msat, 3⟩).compress
+
+/-- Whether a quote may set the fee: at most 10 sat/vB, or at most 5 times Core's estimate. Either
+bound alone refuses right quotes: at low rates a right quote can be many times Core's estimate, and
+in a spike right quotes are above any fixed rate. Without an estimate only the first bound counts. -/
+def withinLimit (rate : Bitcoin.Amount) (estimate : Option Bitcoin.Amount) : Bool :=
+  rate.msat ≤ 10000 || estimate.any (fun core => rate.msat ≤ 5 * core.msat)
+
+/-- The refusal of a quote: what it was compared with, and the ways on. -/
+def feeLimit (quote : Quote) (compared waysOn : String) : Error :=
+  .onchain s!"augurFeeLimit: The server's rate of {satText quote.rate} sat/vB is above 10 sat/vB {compared}. {waysOn}"
+
+/-- The warning for a quote above 200 sat/vB, when there is no node to compare it with. -/
+def highFee (quote : Quote) : Option String :=
+  if quote.rate.msat > 200000 then
+    some <| s!"augurHighFee: The server's rate of {satText quote.rate} sat/vB is above 200 sat/vB. " ++
+      "Compare it with another source before you use it"
+  else none
+
 def staleAllowed (answer : Answer) : Prop :=
   PriceFeed.preparedFields answer.body "stale" = [] ∨
     PriceFeed.preparedFields answer.body "stale" = [.bool false]
@@ -245,6 +265,7 @@ def responseStatus (status : UInt32) : Except Error Unit :=
   match status with
   | 200 => .ok ()
   | 400 => .error (.onchain "augurHttp: HTTP 400 (target out of range)")
+  | 429 => .error (.onchain "augurHttp: HTTP 429 (too many requests, try again later)")
   | 503 => .error (.onchain "augurHttp: HTTP 503 (server not ready or busy)")
   | _ => .error (.onchain s!"augurHttp: Unexpected HTTP {status}")
 

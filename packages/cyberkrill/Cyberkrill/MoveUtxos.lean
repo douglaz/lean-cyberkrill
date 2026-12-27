@@ -165,7 +165,7 @@ def previous (client : CoreRpc.Client) (input : CoreRpc.Input) :
   match ← client.call "getrawtransaction" #[.str input.txid, .bool true] with
   | .ok raw => return .ok (.rawTx raw input.vout)
   | .error refusal =>
-    if refusal.refusedByCore || refusal == .http 403 then
+    if refusal.refused then
       return orUnspent refusal (← client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true])
     return .error (.onchain refusal.message)
 

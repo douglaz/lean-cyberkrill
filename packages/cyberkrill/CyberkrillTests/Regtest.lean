@@ -53,12 +53,19 @@ def Node.callJson (node : Node) (wallet : Option String) (method : String)
     (params : Array String := #[]) : IO Json := do
   json s!"bitcoin-cli {method}" (← node.call wallet method params)
 
+/-- A user of every node, whom it allows these calls alone. Any other gets HTTP 403. -/
+def limitedUser : Array String := #["--rpc-user", "limited", "--rpc-password", "local-suite"]
+
+private def limitedArgs : Array String := #["-rpcauth=limited:73616c74$702a55bfd67c43799ada6ae94e70d4bcb66c91f661607d404be2fc10f8fd0f52",
+  "-rpcwhitelist=limited:getblockchaininfo,getrawtransaction,createpsbt", "-rpcwhitelistdefault=0"]
+
 /-- `-unsafesqlitesync` is Core's own option for tests: a wallet no longer waits for the disk, which
 on a slow one took longer than all else here, several syncs for each wallet and block. -/
 private def daemonArgs (dataDir : System.FilePath) (port : Nat) (auth : Auth) (txindex : Bool) : Array String :=
   #["-regtest", "-server=1", "-networkactive=0", "-listen=0", "-dns=0", "-dnsseed=0", "-discover=0",
     "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", s!"-rpcport={port}", s!"-datadir={dataDir}",
     "-fallbackfee=0.0001", s!"-txindex={txindex.toNat}", "-unsafesqlitesync=1", "-printtoconsole=0", "-debug=rpc"] ++
+    limitedArgs ++
     (match auth with
       | .cookie => #[]
       | .password user password => #[s!"-rpcuser={user}", s!"-rpcpassword={password}"])
