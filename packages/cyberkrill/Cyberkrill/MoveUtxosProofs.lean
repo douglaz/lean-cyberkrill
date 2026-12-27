@@ -329,8 +329,8 @@ private theorem map_of_filterMap {α β : Type} (f : α → Option β) :
 /-- Conservation through the PSBT. When `plan` settles what to spend and `accept` hands on the
 node's PSBT, it has locktime zero and final input sequences. Every chosen input is in whole
 satoshis, the transaction spends exactly those chosen inputs in order and each with a distinct
-outpoint, and its one output and the fee reported add up to exactly what those chosen inputs
-are worth. -/
+outpoint, and its one output and the fee reported add up to exactly the values that `plan` was given
+for those chosen inputs. -/
 theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum feeRate fee : Option Amount}
     {selection : Array CoreRpc.Input × Amount} {weight : Nat} {p : Plan}
     {net : Option Address.Network} {destination : String} {allow : Bool} {psbt : String}

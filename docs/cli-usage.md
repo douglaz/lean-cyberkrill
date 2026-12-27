@@ -124,7 +124,7 @@ to look for:
 The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
 directory that holds Core's `.cookie` file (for regtest, the `regtest` directory inside the data
 directory), or `--rpc-user` with `--rpc-password`. A directory whose cookie cannot be read (`rpcCookie`) and
-one of the two flags without the other (`rpcCredentials`) are refused before any request. To use one wallet
+one of the two flags without the other (`rpcCredentials`) are refused before any request to Core. To use one wallet
 of a node that has several loaded, end the URL with `/wallet/<name>`. The Local suite runs these five against
 Bitcoin Core; the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice`, `fm-fetch-config`
 and `onchain-dca-report` against public services.
@@ -174,7 +174,9 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
   with one warning on stderr, `descriptorNotImported`, and Core's reason: coins of the descriptor can then be
   missing. A wallet with private keys refuses every descriptor of public keys. For its own descriptor that
   does no harm and there is no warning; for any other, use a wallet without private keys. The command takes
-  the wallet to watch a branch when it watches indexes 0 and 999 of it, as a new wallet of Core does.
+  the wallet to watch a branch when it watches indexes 0 and 999 of it, as a new wallet of Core does. Such a
+  wallet sees a coin at index 1000 only once an earlier address was used. If `rpcwhitelist` keeps
+  `getaddressinfo` from you, the command cannot tell, and warns.
 - Coins from before a descriptor's first import are missing, **without a warning**, until you run
   `bitcoin-cli rescanblockchain` with a block height from before the first of them. Core's answer to the
   import does not say whether there are any. [An example is below](#change-made-by-v100-to-v150).

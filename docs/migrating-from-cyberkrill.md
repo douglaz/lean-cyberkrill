@@ -59,7 +59,7 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 
 - `--rpc-user` without `--rpc-password` or the reverse (`rpcCredentials`), a `.cookie` file that cannot be read
   (`rpcCookie`), and one file for both `-o` and `--psbt-output` (`outputConflict`) are refused before any
-  request. Up to `v1.5.1` the first two asked Core without credentials, and in the last the report replaced
+  request to Core. Up to `v1.5.1` the first two asked Core without credentials, and in the last the report replaced
   the raw PSBT. Only `onchain-dca-report` without any of these flags still asks without credentials when
   `$HOME/.bitcoin` holds no cookie, now with a warning.
 

@@ -543,13 +543,14 @@ def watched (info : Json) : Bool :=
 
 /-- Whether the wallet watches the first and the last of a branch's addresses. A wallet watches the
 addresses of a descriptor without gaps, so it then watches those between them too. The last is the
-thousandth, index 999: a new wallet of Core watches no more, and looks further as soon as one receives. -/
-def Client.watchesEnds (client : Client) (addresses : Array String) : IO Bool := do
+thousandth, index 999: a new wallet of Core watches no more, and looks further as soon as one receives.
+An error means that Core did not say. -/
+def Client.watchesEnds (client : Client) (addresses : Array String) : IO (Except Error Bool) := do
   for address in addresses[0]?.toList ++ (addresses.take 1000).back?.toList do
     match ← client.call "getaddressinfo" #[.str address] with
-    | .ok info => unless watched info do return false
-    | .error _ => return false
-  return !addresses.isEmpty
+    | .ok info => unless watched info do return .ok false
+    | .error e => return .error e
+  return .ok !addresses.isEmpty
 
 /-- Import without historical rescan, so older coins are missing until the user runs one. A refused
 import is one warning for the descriptor and the listing continues, but there is none when the wallet
@@ -584,10 +585,15 @@ def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO
           unless result.any (fun u => u.txid == value.txid && u.vout == value.vout) do
             result := result.push value
     if let some reason := refusal then
-      unless warned || (← client.watchesEnds addresses) do
-        client.warn <| "descriptorNotImported: The wallet loaded in Core does not watch every address of a " ++
-          s!"descriptor and did not import it, so coins of it can be missing. {reason.message}"
-        warned := true
+      unless warned do
+        let problem := match ← client.watchesEnds addresses with
+          | .ok true => none
+          | .ok false => some "does not watch every address of a descriptor and did not import it"
+          | .error _ => some "did not import a descriptor, and did not say whether it watches the addresses already"
+        if let some problem := problem then
+          client.warn <| s!"descriptorNotImported: The wallet loaded in Core {problem}, so coins of it can " ++
+            s!"be missing. {reason.message}"
+          warned := true
   return .ok result
 
 end Cyberkrill.CoreRpc
