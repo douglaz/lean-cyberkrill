@@ -163,7 +163,8 @@ private def withDataDir {α : Type} (action : System.FilePath → (String → IO
     unless (← child.wait) == 0 do fail "regtest node" s!"its directory in {parent} could not be made or removed"
   cleaning cleanup do
     let dir := (← child.stdout.getLine).trimAscii.toString
-    if dir.isEmpty then fail "regtest node" s!"no directory in {parent}"
+    -- Also refuses a parent whose name holds a line break: only its first line would be read.
+    unless dir.startsWith s!"{parent}/regtest." do fail "regtest node" s!"no directory in {parent}"
     action dir tell
 
 /-- Run `action` against a fresh node, then stop the node and delete its directory, also when

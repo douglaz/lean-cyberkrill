@@ -226,7 +226,7 @@ private theorem increasing_iff (records : List Record) :
 
 /-- Accept exactly the records whose types strictly increase and that satisfy the per-record reader
 rules, the three cross-field presence rules and the limit on a millisatoshi amount. This specifies
-the actual validator on both outcomes. -/
+the actual validator: it refuses every other list, without saying which error it gives. -/
 theorem validate_iff (curve : Curve) (records : List Record) (offer : Offer) :
     validate curve records = .ok offer ↔
       records.Pairwise (fun a b => a.type < b.type) ∧
