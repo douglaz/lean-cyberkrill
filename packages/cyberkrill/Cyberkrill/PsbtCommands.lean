@@ -246,12 +246,13 @@ def inspected (psbt : String) : Except Error (Transaction × List Psbt.InputFiel
 def matched (mode : Psbt.Mode) (request : Option Psbt.Request) (tx : Transaction) : Except Error Unit :=
   if request.any (Psbt.matchesRequest mode · tx) then .ok () else .error mismatch
 
-/-- Judge a quote by Core's answer for its target. What stopped Core from answering, such as the time
+/-- Judge a quote by Core's answer for its target. For a target longer than its history allows Core answers
+with its longest shorter one, and that estimate counts. What stopped Core from answering, such as the time
 limit, is named itself. -/
 def withinFeeLimit (quote : Augur.Quote) (answer : Except CoreRpc.Error CoreRpc.FeeEstimate) :
     Except Error Unit :=
   let refusal := fun core => Augur.feeLimit quote core
-    "Give a rate with --fee-rate, or accept this one with --allow-high-fee"
+    "Use --fee-rate instead of the Augur flags, or accept this rate with --allow-high-fee"
   match answer with
   | .ok (.rate estimate blocks) =>
     if Augur.withinLimit quote.rate (some estimate) then .ok () else
@@ -275,7 +276,7 @@ def belowMempoolMinimum (quote : Augur.Quote) (answer : Except CoreRpc.Error Bit
   let minimum ← answer.toOption
   guard (quote.rate.msat < minimum.msat)
   return s!"belowMempoolMinimum: The server's rate of {Augur.satText quote.rate} sat/vB is below " ++
-    s!"{Augur.satText minimum} sat/vB, the lowest this node's mempool takes, so the node would not pass " ++
+    s!"{Augur.satText minimum} sat/vB, the lowest this node's mempool takes, so the node may not pass " ++
     "the transaction on"
 
 /-- Refuse a fee above the ceiling for the transaction's predicted size, unless allowed. -/

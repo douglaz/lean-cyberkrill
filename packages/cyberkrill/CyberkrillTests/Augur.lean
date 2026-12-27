@@ -99,7 +99,7 @@ def augurLimits : IO Unit := do
   let core := refused ++ "above 5 times Bitcoin Core's estimate of 5 sat/vB"
   let cases : List (Nat × Except CoreRpc.Error CoreRpc.FeeEstimate × String) := [
     (25000, .ok (.rate ⟨5000⟩ 6), "ok"), (25000, .ok (.rate ⟨5000⟩ 12), "ok"),
-    (25001, .ok (.rate ⟨5000⟩ 6), core ++ ". Give a rate with --fee-rate, or accept this one with --allow-high-fee"),
+    (25001, .ok (.rate ⟨5000⟩ 6), core ++ ". Use --fee-rate instead of the Augur flags, or accept this rate with --allow-high-fee"),
     (25001, .ok (.rate ⟨5000⟩ 12), core ++ ", which is for 12 blocks instead of 6."),
     (25001, .ok (.none "too few"), refused ++ "Bitcoin Core has no estimate to compare it with (too few)."),
     (25001, .error (.http 403), refused ++ "Bitcoin Core gave no estimate to compare it with (rpcHttp: HTTP 403)."),

@@ -334,18 +334,22 @@ include it as `augur_quote` in the JSON.
 A faulty or hostile server could name any rate, so the two commands limit what they take from one:
 
 - A quote of at most 10 sat/vB is used.
-- A higher quote is used only when it is at most 5 times Bitcoin Core's own estimate for the same target
-  (`estimatesmartfee`, mode `conservative`). Otherwise the command is refused with `augurFeeLimit` before
-  a PSBT is made. The error names the quoted rate and Core's estimate, or why Core has none. When Core's
-  estimate is for another target than the one asked for, the error names that target too.
-- To go on after a refusal, give a rate with `--fee-rate`, or accept the quote with `--allow-high-fee`.
+- A higher quote is used only when it is at most 5 times Bitcoin Core's own estimate for the target
+  (`estimatesmartfee`, mode `conservative`). A quote above that, or one for which Core has no estimate, is
+  refused with `augurFeeLimit` before a PSBT is made. The error names the quoted rate and Core's estimate,
+  or why there is none. When Core does not answer in time or cannot be reached, the command stops with that
+  error instead.
+- A node that has not run for long has no estimate for long targets. Core then answers for the longest target
+  it can, that estimate is used, and a refusal names its target.
+- To go on after a refusal, use `--fee-rate` instead of the Augur flags, or accept the quote with
+  `--allow-high-fee`.
 - The 10,000 sat/vB ceiling (`feeTooHigh`) applies as well. `--allow-high-fee` skips both limits.
 
 **Scripts:** versions up to `v1.6.0` took any quote up to 10,000 sat/vB. A quote above 10 sat/vB can now be
 refused. A node that was started a short time ago, or that runs with `-blocksonly`, has no estimate.
 
 A quote below the lowest rate the node's mempool takes gives the warning `belowMempoolMinimum` on stderr,
-and the command goes on. The node would not pass such a transaction on. When the node gives no usable answer
+and the command goes on. The node may not pass such a transaction on. When the node gives no usable answer
 about its mempool, there is no warning and the command goes on too.
 
 `onchain-estimate-fee` asks no node, so it has nothing to compare a quote with. It prints every quote, and

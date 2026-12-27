@@ -127,7 +127,8 @@ private files.
   - `feeTooHigh`: a fee above **10,000 sat/vB**, Bitcoin Core's own default ceiling, for the size
     predicted from the inputs and outputs. **`--allow-high-fee`** accepts it.
   - `augurFeeLimit`: a [quote from an Augur server](cli-usage.md#augur-fee-quotes) above 10 sat/vB that is
-    also above 5 times Bitcoin Core's estimate. `--allow-high-fee` accepts it too.
+    also above 5 times Bitcoin Core's estimate, or for which Core has no estimate. `--allow-high-fee` accepts
+    it too.
   - A refusal leaves both output files alone. A successful command saves the raw PSBT before its report.
 - **`--network` matters on these commands.** The addresses are read for the network it names
   (default `mainnet`). A regtest, testnet or signet address needs its `--network`; the Reference
