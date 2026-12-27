@@ -18,9 +18,8 @@
 
 use std::io::{ErrorKind, Read};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
@@ -560,28 +559,20 @@ fn trim_whitespace(mut value: &[u8]) -> &[u8] {
     value
 }
 
-/// The CA bundles opened by this process, which an output file must not replace.
-static CA_BUNDLES_READ: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-
-pub fn ca_bundles_read() -> MutexGuard<'static, Vec<PathBuf>> {
-    CA_BUNDLES_READ.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// The roots of the one bundle in use. An unset or empty `SSL_CERT_FILE` falls through to the
 /// override, then to the probes; a set one is used alone, readable or not. Reads are capped at
 /// `CA_BUNDLE_MAX_BYTES` and stop if `deadline` passes.
 fn trusted_roots(fallback: Option<&[u8]>, deadline: Instant) -> Result<Vec<Certificate<'static>>, u32> {
     use std::os::unix::ffi::OsStrExt;
-    let chosen: Option<PathBuf> = match env::var_os("SSL_CERT_FILE") {
+    let chosen: Option<std::path::PathBuf> = match env::var_os("SSL_CERT_FILE") {
         Some(path) if !path.is_empty() => Some(path.into()),
         _ => match fallback {
             Some(path) => Some(std::ffi::OsStr::from_bytes(path).into()),
-            None => CA_PATHS.iter().map(PathBuf::from).find(|p| fs::metadata(p).is_ok()),
+            None => CA_PATHS.iter().map(std::path::PathBuf::from).find(|p| fs::metadata(p).is_ok()),
         },
     };
     let path = chosen.filter(|p| !p.as_os_str().is_empty()).ok_or(code::CA_BUNDLE)?;
-    let mut file = fs::File::open(&path).map_err(|_| code::CA_BUNDLE)?;
-    ca_bundles_read().push(path);
+    let mut file = fs::File::open(path).map_err(|_| code::CA_BUNDLE)?;
     let mut pem = Vec::new();
     let mut buf = [0u8; 8192];
     loop {

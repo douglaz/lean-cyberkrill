@@ -217,8 +217,8 @@ saved first. If its write fails, the report is left alone, unless both flags nam
 it is written directly. An error writing the report can leave the new raw PSBT in place.
 
 The output file may not be a file the command read: its input file, a signing key, a wallet export, an
-invite's JSON, Bitcoin Core's cookie, a cached price, the CA bundle, or the file that standard input was
-redirected from. Such an output is refused with `outputIsInput` and the file stays as it was. Another
+invite's JSON, Bitcoin Core's cookie, a cached price, or the file that standard input was redirected
+from. Such an output is refused with `outputIsInput` and the file stays as it was. Another
 spelling of the path, a symbolic link and a hard link are recognized. A terminal, a pipe or another
 device may be both. The check is made when the output is written, so with `--psbt-output` the raw
 PSBT may already be saved.

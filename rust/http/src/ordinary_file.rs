@@ -43,15 +43,15 @@ fn same_file(a: &Metadata, b: &Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
 }
 
-/// Whether the regular file `old` is one of the command's `inputs`: paths separated by NUL bytes, or
-/// the CA bundle of its HTTPS requests. Links are followed, `/dev/stdin` to the redirected file. A
-/// path that leads nowhere now names no file that could be lost.
+/// Whether the regular file `old` is one of the command's `inputs`: paths separated by NUL bytes.
+/// Links are followed, `/dev/stdin` to the redirected file. A path that leads nowhere now names no
+/// file that could be lost.
 fn is_input(old: &Metadata, inputs: &[u8]) -> bool {
-    let same = |path: &Path| path.metadata().is_ok_and(|input| same_file(old, &input));
-    inputs
-        .split(|byte| *byte == 0)
-        .any(|path| same(Path::new(OsStr::from_bytes(path))))
-        || crate::http::ca_bundles_read().iter().any(|path| same(path))
+    inputs.split(|byte| *byte == 0).any(|path| {
+        Path::new(OsStr::from_bytes(path))
+            .metadata()
+            .is_ok_and(|input| same_file(old, &input))
+    })
 }
 
 fn fd_path(fd: RawFd) -> PathBuf {

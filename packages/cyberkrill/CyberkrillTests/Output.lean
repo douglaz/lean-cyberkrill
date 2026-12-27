@@ -3,7 +3,6 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import CyberkrillTests.JsonText
-import Std.Async.System
 
 namespace CyberkrillTests
 open Cyberkrill Lean
@@ -288,16 +287,12 @@ def outputIsInput : IO Unit := IO.FS.withTempDir fun dir => do
   let files := [("psbt", "cHNidP8BAAoAAAAAAAAAAAAAAA=="), ("invoice", invoice),
     ("key", "e126f68f7eafcc8b74f54d269fe206be715000f94dac067d1c04a8ca3b2db734"),
     ("invite", (← getOk "invite JSON" (invites[0]!.getObjVal? "decoded")).compress),
-    ("wallet", frozenkrillText "frozenkrill" "0"), (".cookie", "user:password"), ("bundle", "no certificate")]
+    ("wallet", frozenkrillText "frozenkrill" "0"), (".cookie", "user:password")]
   for (name, content) in files do IO.FS.writeFile (dir / name) content
   IO.FS.hardLink (dir / "psbt") (dir / "hard")
   IO.FS.createDir (dir / "null")
   for (target, link) in [("psbt", "link"), ("/dev/null", "null/.cookie")] do
     discard <| IO.Process.run { cmd := "ln", args := #["-s", target, path link] }
-  -- The CA bundle is opened, then refused for holding no certificate: nothing connects.
-  Std.Async.System.setEnvVar "SSL_CERT_FILE" (path "bundle")
-  discard <| HttpRust.request { url := "https://127.0.0.1:1" }
-  Std.Async.System.unsetEnvVar "SSL_CERT_FILE"
   let services := { productionServices with listUtxos := fun _ _ _ => pure (.ok .null) }
   let unchanged := files.allM fun (name, content) => return (← IO.FS.readFile (dir / name)) == content
   let decode := ["onchain-decode-psbt", path "psbt"]
@@ -305,8 +300,7 @@ def outputIsInput : IO Unit := IO.FS.withTempDir fun dir => do
   let list := ["onchain-list-utxos", "--addresses", "a", "--bitcoin-dir"]
   let cases := [(decode, "psbt"), (decode, "link"), (decode, "hard"), (decode, "null/../psbt"),
     (sign, "invoice"), (sign, "key"), (["fm-encode-invite", path "invite"], "invite"),
-    (["onchain-list-utxos", "--wallet-file", path "wallet"], "wallet"), (list ++ [dir.toString], ".cookie"),
-    (decode, "bundle")]
+    (["onchain-list-utxos", "--wallet-file", path "wallet"], "wallet"), (list ++ [dir.toString], ".cookie")]
   for (args, output) in cases do
     let (status, out, err) ← runCase services (args ++ ["-o", path output])
     check s!"{args.head!}: output {output} is an input: {err}" (status == 1 && out.isEmpty &&
@@ -322,6 +316,6 @@ def outputIsInput : IO Unit := IO.FS.withTempDir fun dir => do
   let (status, _, err) ← runCase services (decode ++ ["-o", path "other"])
   check "another existing file is replaced" (status == 0 && err.isEmpty && (← unchanged) &&
     (← IO.FS.readFile (dir / "other")).startsWith "{")
-  counted "outputs that are inputs" (cases.length + 1) 11
+  counted "outputs that are inputs" (cases.length + 1) 10
 
 end CyberkrillTests

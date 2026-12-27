@@ -380,6 +380,8 @@ example : (metrics coins 30000).totalBtc = 2 ∧ (metrics coins 30000).totalInve
 
 example : 0 < covered coins ∧ 0 < totalInvested coins := by decide +kernel
 
+example : (∀ utxo ∈ coins.take 1, utxo.price.isSome) ∧ ¬ ∀ utxo ∈ coins, utxo.price.isSome := by decide
+
 example : ¬ 0 < covered [] ∧ ¬ 0 < totalInvested (coins.drop 1) ∧
     (metrics (coins.drop 1) 30000).averageCost = 0 ∧
     (metrics (coins.drop 1) 30000).profitPercentage = 0 ∧
