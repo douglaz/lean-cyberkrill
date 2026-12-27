@@ -10,7 +10,7 @@ open Cyberkrill Lean
 def generateInvoiceOrdering : IO Unit := IO.FS.withTempDir fun dir => do
   let events ← IO.mkRef ([] : List String)
   let service := { productionServices with
-    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["write"])
+    writeOrdinaryFile := fun _ _ _ => events.modify (· ++ ["write"])
     price := fun _ _ => do
       events.modify (· ++ ["price"])
       throw (IO.userError "unexpected price request")

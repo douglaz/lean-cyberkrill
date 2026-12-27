@@ -188,6 +188,8 @@ structure Context where
   sleep : UInt32 → IO Unit := fun ms => IO.sleep ms
   now : IO Nat := IO.monoMsNow
   home : IO (Option String) := IO.getEnv "HOME"
+  /-- Told the path of each price file looked up in the cache. -/
+  noteCache : System.FilePath → IO Unit := fun _ => pure ()
 
 /-- A currency code is one to sixteen ASCII letters or digits. It becomes part of a cache file's
 name, so nothing that could leave the cache directory is taken. -/
@@ -342,6 +344,7 @@ def historical (context : Context) (timeouts : TimeoutConfig) (date currency : S
     (cache : Option String) (warn : String → IO Unit) : IO (Except Error (Option Rat)) := do
   if let some directory := cache then
     let path := cacheFile directory currency date
+    context.noteCache path
     if ← path.pathExists then return (← readCache date currency path).map some
   let some url := historyQuery context.history date | return .ok none
   context.sleep 300

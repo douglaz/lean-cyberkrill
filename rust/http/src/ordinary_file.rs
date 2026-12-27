@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const PROC_FDS: &str = "/proc/self/fd";
 const TEMP_ATTEMPTS: usize = 128;
+/// The error number, unused by the system, of an output that is a file the command read.
+const OUTPUT_IS_INPUT: i32 = -1;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 fn output() -> OpenOptions {
@@ -39,6 +41,17 @@ fn direct(mut file: File, content: &[u8], truncate: bool) -> io::Result<()> {
 
 fn same_file(a: &Metadata, b: &Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+/// Whether the regular file `old` is one of the command's `inputs`: paths separated by NUL bytes, or
+/// the CA bundle of its HTTPS requests. Links are followed, `/dev/stdin` to the redirected file. A
+/// path that leads nowhere now names no file that could be lost.
+fn is_input(old: &Metadata, inputs: &[u8]) -> bool {
+    let same = |path: &Path| path.metadata().is_ok_and(|input| same_file(old, &input));
+    inputs
+        .split(|byte| *byte == 0)
+        .any(|path| same(Path::new(OsStr::from_bytes(path))))
+        || crate::http::ca_bundles_read().iter().any(|path| same(path))
 }
 
 fn fd_path(fd: RawFd) -> PathBuf {
@@ -352,10 +365,13 @@ fn proc_fds() -> io::Result<Option<ReadDir>> {
     }
 }
 
-fn existing(path: &Path, file: File, content: &[u8]) -> io::Result<()> {
+fn existing(path: &Path, file: File, content: &[u8], inputs: &[u8]) -> io::Result<()> {
     let old = file.metadata()?;
     if !old.is_file() {
         return direct(file, content, false);
+    }
+    if is_input(&old, inputs) {
+        return Err(io::Error::from_raw_os_error(OUTPUT_IS_INPUT));
     }
     let Some(fds) = proc_fds()? else {
         return direct(file, content, true);
@@ -379,7 +395,8 @@ fn existing(path: &Path, file: File, content: &[u8]) -> io::Result<()> {
     }
 }
 
-pub fn write(path: &[u8], content: &[u8]) -> io::Result<()> {
+/// Writes `content` to `path`, unless that is a regular file among `inputs` (see `is_input`).
+pub fn write(path: &[u8], content: &[u8], inputs: &[u8]) -> io::Result<()> {
     if path.contains(&0) {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
@@ -391,6 +408,7 @@ pub fn write(path: &[u8], content: &[u8]) -> io::Result<()> {
                 path,
                 output().create(true).truncate(false).open(path)?,
                 content,
+                inputs,
             )
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -401,7 +419,7 @@ pub fn write(path: &[u8], content: &[u8]) -> io::Result<()> {
             let file = output().create(true).truncate(false).open(path)?;
             // Protect data if the target appeared after the first open.
             if file.metadata()?.len() != 0 {
-                return existing(path, file, content);
+                return existing(path, file, content, inputs);
             }
             return direct(file, content, false);
         }

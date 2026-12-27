@@ -11,7 +11,7 @@ def moveBoundaries : IO Unit := do
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
     price := fun _ _ => throw (IO.userError "unexpected price request")
-    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["json"])
+    writeOrdinaryFile := fun _ _ _ => events.modify (· ++ ["json"])
     coreClient := fun _ => do
       events.modify (· ++ ["client"])
       throw (IO.userError "unexpected Core client")

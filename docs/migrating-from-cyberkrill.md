@@ -85,6 +85,7 @@ Missing output folders and output paths that name directories are still caught b
 by the commands that check their paths early. When a symbolic link is the final component and its
 target is inside a missing folder, the command fails when writing the result. With `-o link/report`,
 if `link` points to a missing folder, the command refuses the path before the request.
+An output file that the command also read is refused (`outputIsInput`); the Reference overwrites it.
 [Output files](cli-usage.md#output-files) covers the direct-write cases and private files.
 
 ### PSBTs

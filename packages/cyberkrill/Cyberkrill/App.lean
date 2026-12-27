@@ -569,8 +569,11 @@ structure Output where
   ordinaryFile : Option (String × String) := none
   rawPsbtFile : Option (String × String) := none
 
+/-- Write an ordinary output file. `inputs` holds the paths the command read, separated by NUL
+characters. An output that is one of those files is left as it is and fails with `alreadyExists`,
+which no other failure gives. -/
 @[extern "lck_write_ordinary_file"]
-opaque writeOrdinaryFile (path content : @& String) : IO Unit
+opaque writeOrdinaryFile (path content inputs : @& String) : IO Unit
 
 /-- Internal injection is intentionally absent from CLI flags and environment. -/
 structure Services where
@@ -585,7 +588,9 @@ structure Services where
   listUtxos : CoreRpc.Client → ListUtxos.Args → Option Frozenkrill.Wallet → IO (Except CoreRpc.Error Json) := ListUtxos.fetch
   psbt : CoreRpc.Client → PsbtCommands.Args → Array (String × Bitcoin.Amount) → IO (Except Error PsbtCommands.Result) := PsbtCommands.fetch
   move : CoreRpc.Client → MoveUtxos.Args → Option Bitcoin.Amount → IO (Except Error PsbtCommands.Result) := MoveUtxos.fetch
-  writeOrdinaryFile : String → String → IO Unit := Cyberkrill.writeOrdinaryFile
+  /-- The path, the content and the paths of the files that the command read. -/
+  writeOrdinaryFile : String → String → List String → IO Unit := fun path content inputs =>
+    Cyberkrill.writeOrdinaryFile path content (String.intercalate "\x00" inputs)
   price : TimeoutConfig → String → IO PriceFeed.Result :=
     fun timeouts currency => PriceFeed.fetch currency (timeouts := timeouts)
   lnurlRequest : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response) := HttpRust.request
@@ -961,23 +966,39 @@ def reportError (services : Services) (error : Error) : IO UInt32 := do
   try services.stderr (error.message ++ "\n") catch _ => pure ()
   return 1
 
+/-- The services, with every file they read for the command noted in `inputs`: standard input, the
+files named by arguments, Bitcoin Core's cookie and the price cache. -/
+def Services.noting (services : Services) (inputs : IO.Ref (List String)) : Services :=
+  let note := fun (path : String) => inputs.modify (path :: ·)
+  let client := fun (open_ : RpcFlags → IO CoreRpc.Client) (flags : RpcFlags) => do
+    if let some directory := flags.bitcoinDir then note (CoreRpc.cookiePath directory).toString
+    open_ flags
+  { services with
+    readStdin := do note "/dev/stdin"; services.readStdin
+    readFile := fun path => do note path; services.readFile path
+    coreClient := client services.coreClient
+    dca := { services.dca with
+      client := client services.dca.client
+      noteCache := fun path => do note path.toString; services.dca.noteCache path } }
+
 def runWith (version : String) (services : Services) (args : List String)
     (configLimits : FetchConfig.Limits := {}) : IO UInt32 := do
   let cmd ← match parseCommand args with
     | .error e => return ← reportError services e
     | .ok cmd => pure cmd
-  match ← execute version services configLimits cmd with
+  let inputs ← IO.mkRef []
+  match ← execute version (services.noting inputs) configLimits cmd with
   | .error e => reportError services e
   | .ok out =>
     try
       if let some (path, text) := out.file then services.writeFile path text
-      if let some (path, text) := out.rawPsbtFile then services.writeOrdinaryFile path text
-      if let some (path, text) := out.ordinaryFile then services.writeOrdinaryFile path text
+      for (path, text) in out.rawPsbtFile.toList ++ out.ordinaryFile.toList do
+        services.writeOrdinaryFile path text (← inputs.get)
       if !out.stderr.isEmpty then services.stderr out.stderr
       if !out.stdout.isEmpty then services.stdout out.stdout
       return 0
     catch e => reportError services (match e with
-      | .alreadyExists .. => if out.file.isSome then .outputPathExists else .outputFailure
+      | .alreadyExists .. => if out.file.isSome then .outputPathExists else .outputIsInput
       | _ => .outputFailure)
 
 /-- Future fee registrations share this refusal boundary, before backend action. -/

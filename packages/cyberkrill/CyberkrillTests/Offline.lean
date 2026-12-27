@@ -21,7 +21,7 @@ def offlineBoundaries : IO Unit := do
     readStdin := do events.modify (· ++ ["stdin"]); throw (IO.userError "unavailable")
     readFile := fun p => do events.modify (· ++ ["read:" ++ p]); throw (IO.userError "unavailable")
     pathExists := fun p => do events.modify (· ++ ["exists:" ++ p]); return true
-    writeOrdinaryFile := fun p _ => do events.modify (· ++ ["write:" ++ p]); throw (IO.userError "unavailable")
+    writeOrdinaryFile := fun p _ _ => do events.modify (· ++ ["write:" ++ p]); throw (IO.userError "unavailable")
     writeFile := fun _ _ => throw (IO.userError "private writer reached") }
   let typedHelp := [
     (["convert-amount", "--as=x", "-hx"], false),
@@ -85,7 +85,7 @@ def offlineBoundaries : IO Unit := do
     let calls ← IO.mkRef 0
     let service := { service with
       readFile := fun p => do events.modify (· ++ ["read:" ++ p]); return content
-      writeOrdinaryFile := fun p value => do
+      writeOrdinaryFile := fun p value _ => do
         calls.modify (· + 1)
         events.modify (· ++ ["write:" ++ p])
         written.set value }
@@ -95,7 +95,7 @@ def offlineBoundaries : IO Unit := do
     check ("offline writer newline " ++ command) (!value.isEmpty && value.endsWith "\n" == newline)
     check ("offline final writer event " ++ command) ((← events.get).getLast? == some "write:dest")
     let failing := { service with
-      writeOrdinaryFile := fun _ _ => throw (IO.userError "do not disclose this exception") }
+      writeOrdinaryFile := fun _ _ _ => throw (IO.userError "do not disclose this exception") }
     let (code, out, err) ← runCase failing [command,input,"-o","dest"]
     check ("offline failed write " ++ command) (code == 1 && out.isEmpty && err == Error.outputFailure.message ++ "\n")
   events.set []

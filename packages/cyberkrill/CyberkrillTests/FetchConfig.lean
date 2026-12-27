@@ -11,7 +11,7 @@ open Cyberkrill Lean HttpRustTestSupport
 def fetchConfigOrdering : IO Unit := IO.FS.withTempDir fun dir => do
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
-    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["write"])
+    writeOrdinaryFile := fun _ _ _ => events.modify (· ++ ["write"])
     configRequest := fun _ => do
       events.modify (· ++ ["network"])
       throw (IO.userError "unexpected network request") }

@@ -10,7 +10,7 @@ open Lean Cyberkrill
 private def listSplit : IO Unit := do
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
-    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["write"])
+    writeOrdinaryFile := fun _ _ _ => events.modify (· ++ ["write"])
     readFile := fun _ => do events.modify (· ++ ["read"]); pure "{}"
     coreClient := fun _ => do events.modify (· ++ ["client"]); throw (IO.userError "unexpected Core client")
     listUtxos := fun _ _ _ => do events.modify (· ++ ["rpc"]); throw (IO.userError "unexpected RPC") }
@@ -55,7 +55,7 @@ def listBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
   listSplit
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
-    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["write"])
+    writeOrdinaryFile := fun _ _ _ => events.modify (· ++ ["write"])
     readFile := fun _ => do
       events.modify (· ++ ["read"])
       throw (IO.userError "private-wallet-sentinel")

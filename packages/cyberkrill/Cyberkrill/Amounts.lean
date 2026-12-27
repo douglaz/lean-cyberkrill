@@ -11,7 +11,7 @@ inductive Error where
   | amount (cause : Bitcoin.Amount.InputError)
   | fiatNotSupported | lessThanOneSat | wholeSatRequired | feeUnitRequired
   | invalidArguments | invalidUnit | invalidWordCount
-  | entropyFailure | shortEntropy | outputFailure | outputPathExists
+  | entropyFailure | shortEntropy | outputFailure | outputPathExists | outputIsInput
   | inputFailure | invalidInvoiceJson | badPublicKey | badPrivateKey
   | privateKeyConflict | stdinConflict | keyReadFailure
   | ecashArguments | ecashName
@@ -38,6 +38,8 @@ def Error.message : Error → String
   | .entropyFailure => "entropyFailure: Cannot acquire entropy"
   | .shortEntropy => "shortEntropy: Entropy source returned the wrong byte count"
   | .outputFailure => "outputFailure: Cannot write output"
+  | .outputIsInput =>
+    "outputIsInput: The output file is also an input of this command; choose another output name"
   | .outputPathExists => "outputPathExists: Refusing an existing output path"
   | .inputFailure => "inputFailure: Cannot read UTF-8 input"
   | .invalidInvoiceJson => "invalidInvoiceJson: Invalid invoice description"

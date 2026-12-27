@@ -909,6 +909,12 @@ def dcaReport (ctx : Context) (node : Node) (bought : Bought) : IO Unit := IO.FS
     (dcaCommand node bought.single (cached ++ #["--currency", "../usd"])) "invalidCurrency"
   ctx.expect "refused reports ask the node nothing" ((← node.served).size == before)
     (toString ((← node.served).extract before))
+  -- The price files are inputs of the report.
+  let price := cache / s!"btc_usd_{boughtDates[0]!}.json"
+  let kept ← IO.FS.readFile price
+  ctx.refuses "report over one of its price files"
+    (dcaCommand node bought.single (cached ++ #["-o", price.toString])) "outputIsInput"
+  ctx.expect "the price file is unchanged" ((← IO.FS.readFile price) == kept)
   -- A cache file that holds no price stops the report, and no output file is left behind.
   let broken := dir / "broken"
   IO.FS.createDirAll broken

@@ -107,6 +107,8 @@ reason is one of these.
 - Ordinary files are replaced once the result is ready and fully written. The Reference may empty an
   output file while checking its inputs or waiting for a reply. [Output files](cli-usage.md#output-files)
   lists the cases that write directly.
+- An output file that is also an input of the command is refused with `outputIsInput`, whatever name or
+  link leads to it. The Reference overwrites the input.
 - `generate-mnemonic -o FILE` creates a new file with mode `0600` and refuses an existing path with
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
