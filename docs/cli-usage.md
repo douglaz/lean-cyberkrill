@@ -343,11 +343,13 @@ input is final only its final data is counted, but a signature kept beside it is
 final data an ECDSA signature is recognized by its form, and a Taproot signature when it is a key
 spend. The signatures of a finished Taproot script spend cannot be told from other data. Such an input
 has `unrecognized_final_data` set to `true` and no signature counted: check its hash types in the
-signer, or give the command the PSBT from before it was made final. `all_inputs_signed` is `true` when
-every input has a recognized signature, and `signatures_verified` is always `false`.
+signer, or give the command the PSBT from before it was made final. `all_inputs_have_signatures` is
+`true` when every input has at least one recognized signature, and `signatures_verified` is always `false`.
 
-**Exit status 0 alone is not a full pass.** It also covers inputs that are unsigned or whose final data
-was not recognized. A script must check that `all_inputs_signed` is `true` as well.
+**Exit status 0 does not mean that the transaction is ready.** Some inputs may still be unsigned, or hold
+final data that was not recognized. A script must check that `all_inputs_have_signatures` is `true` as
+well. Even then a multi-signature input may need more signatures: its `status` stays `partial` until the
+PSBT is made final.
 
 `fee` is in satoshis, from the original when it has every input value and otherwise from the signed
 PSBT, which only repeats what the signer returned; see the witness-only caveat below.

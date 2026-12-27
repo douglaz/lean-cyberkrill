@@ -117,8 +117,8 @@ private theorem firstOpenSignature_eq_none (reports : List InputReport) :
   simp [or_imp, forall_and]
 
 /-- A signed transaction is accepted exactly when it is the transaction that was built, no input has
-two justified values that differ, some input is signed at least in part, and every signature
-recognised in it covers the whole transaction. -/
+two justified values that differ, some input holds a signature record or final data, and every
+signature recognised in it covers the whole transaction. -/
 theorem checkSigned_ok (isDer : ByteArray → Bool) (built signed : Filled)
     (reports : List InputReport) :
     checkSigned isDer built signed = .ok reports ↔

@@ -49,23 +49,27 @@ private def accepts (name original signed : String) (inputs : List (String × Na
     (found.map (fun input => (field input "status", field input "signatures")) ==
         inputs.map (fun (status, count) => (Json.str status, toJson count)) &&
       found.all (field · "unrecognized_final_data" == toJson unrecognized) &&
-      field report "all_inputs_signed" == toJson (inputs.all (·.2 > 0)) &&
+      field report "all_inputs_have_signatures" == toJson (inputs.all (·.2 > 0)) &&
       field report "signatures_verified" == toJson false && field report "fee" == fee)
 
 def checkSignedPublished : IO Unit := do
   let role := fun (index : Nat) => bip174Roles[index]!.2.2
   let (creator, updater) := (role 0, role 1)
-  for (name, index, count) in [("first signer", 3, 1), ("second signer", 4, 1), ("combiner", 5, 2)] do
-    accepts s!"BIP174 {name}" creator (role index) [("partial", count), ("partial", count)] 10000
-  for (name, signed) in [("finalizer", role 6), ("extractor", bip174Roles[7]!.2.1)] do
-    accepts s!"BIP174 {name}" updater signed [("final", 2), ("final", 2)] 10000
-  accepts "BIP174 extractor, no values" creator bip174Roles[7]!.2.1 [("final", 2), ("final", 2)] .null
-  refuses "BIP174 updater" creator updater "notSigned:"
   let taproot := fun (index : Nat) => bip371Valid[index]!.2.2
-  accepts "BIP371 key spend" (taproot 0) (taproot 1) [("partial", 1)] 3000
-  accepts "BIP371 script spend" (taproot 3) (taproot 5) [("partial", 3)] 3000
-  refuses "BIP371 another transaction" (taproot 0) (taproot 5) "signedTransactionChanged:"
-  IO.println "check-signed on published vectors: 10/10"
+  let accepted : List (String × String × String × List (String × Nat) × Json) := [
+    ("BIP174 first signer", creator, role 3, [("partial", 1), ("partial", 1)], 10000),
+    ("BIP174 second signer", creator, role 4, [("partial", 1), ("partial", 1)], 10000),
+    ("BIP174 combiner", creator, role 5, [("partial", 2), ("partial", 2)], 10000),
+    ("BIP174 finalizer", updater, role 6, [("final", 2), ("final", 2)], 10000),
+    ("BIP174 extractor", updater, bip174Roles[7]!.2.1, [("final", 2), ("final", 2)], 10000),
+    ("BIP174 extractor, no values", creator, bip174Roles[7]!.2.1, [("final", 2), ("final", 2)], .null),
+    ("BIP371 key spend", taproot 0, taproot 1, [("partial", 1)], 3000),
+    ("BIP371 script spend", taproot 3, taproot 5, [("partial", 3)], 3000)]
+  for (name, original, signed, inputs, fee) in accepted do accepts name original signed inputs fee
+  let refused := [("BIP174 updater", creator, updater, "notSigned:"),
+    ("BIP371 another transaction", taproot 0, taproot 5, "signedTransactionChanged:")]
+  for (name, original, signed, message) in refused do refuses name original signed message
+  counted "check-signed on published vectors" (accepted.length + refused.length) 10
 
 def checkSignedChanges : IO Unit := do
   let original := psbt built [[], []]

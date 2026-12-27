@@ -93,7 +93,7 @@ private def report (built signed : Filled) (inputs : List InputReport) : Json :=
         ("status", .str (progressText found.progress)),
         ("signatures", toJson found.signatures.length),
         ("unrecognized_final_data", toJson (found.progress == Progress.final && found.signatures.isEmpty))])),
-    ("all_inputs_signed", toJson (inputs.all (!·.signatures.isEmpty))),
+    ("all_inputs_have_signatures", toJson (inputs.all (!·.signatures.isEmpty))),
     ("signatures_verified", toJson false),
     ("fee", toJson ((fee built).or (fee signed)))]
 

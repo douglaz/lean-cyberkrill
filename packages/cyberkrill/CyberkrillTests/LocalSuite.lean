@@ -705,7 +705,7 @@ def checkSigned (ctx : Context) (node : Node) : IO Unit := do
         ((← field report "inputs") == Json.arr #[Json.mkObj [("index", toJson 0), ("txid", .str coin.txid),
             ("vout", toJson coin.vout), ("status", .str status), ("signatures", toJson 1),
             ("unrecognized_final_data", .bool false)]] &&
-          (← bool report "all_inputs_signed") && !(← bool report "signatures_verified") &&
+          (← bool report "all_inputs_have_signatures") && !(← bool report "signatures_verified") &&
           (← field report "fee") == fee) report.compress
     for hashType in ["NONE", "SINGLE", "ALL|ANYONECANPAY"] do
       let final ← sign original hashType true
