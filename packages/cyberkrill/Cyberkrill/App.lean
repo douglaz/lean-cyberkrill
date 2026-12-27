@@ -65,7 +65,7 @@ private def augurFlags : Array Cli.Flag := #[
 
 private def psbtFlags (funded : Bool) : Array Cli.Flag :=
   RpcFlags.flags ++ #[
-    ⟨none, "descriptor", "Accepted without a directory; requires BDK with bitcoin-dir", String⟩,
+    ⟨none, "descriptor", "Accepted and ignored: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
     ⟨none, "wallet-file", "Unsupported on PSBT commands", String⟩,
     ⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
     ⟨none, "inputs", "Repeatable txid:vout or output descriptor", String⟩,
@@ -89,7 +89,7 @@ private def parser : Cli.Cmd :=
     (subCmds := #[
       Cli.Cmd.mk "onchain-move-utxos" none "Consolidate selected UTXOs using Bitcoin Core RPC"
         (flags := RpcFlags.flags ++ #[
-          ⟨none, "descriptor", "Accepted without a directory; requires BDK with bitcoin-dir", String⟩,
+          ⟨none, "descriptor", "Accepted and ignored: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
           ⟨none, "wallet-file", "Unsupported on PSBT commands", String⟩,
           ⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
           ⟨none, "inputs", "Required repeatable txid:vout or output descriptor", String⟩,

@@ -142,9 +142,10 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
 
 - Of a descriptor with `*`, every command looks at the addresses with indexes 0 to 1000 of each branch,
   1001 in all, and Core is asked to watch the same ones. A coin beyond them is not listed, not moved and
-  not in the report. To reach it, have Core derive its address (`bitcoin-cli deriveaddresses
-  "$DESCRIPTOR" "[1001,2000]"`) and watch it (`importdescriptors` with that `range`, for one branch at a
-  time, and a `timestamp` from before the coin), then list it with `onchain-list-utxos --addresses` and spend it as `--inputs txid:vout`.
+  not in the report. To reach it, have Core watch more addresses: `bitcoin-cli importdescriptors`, for one
+  branch at a time with the checksum that `getdescriptorinfo` gives, a `timestamp` from before the coin and
+  a `range` such as `[0,2000]`. Core refuses a range that leaves out addresses it watches already. Then
+  list the coin with `onchain-list-utxos --addresses` and spend it as `--inputs txid:vout`.
 - Core checks the descriptor as you gave it, with its checksum, before any branch is used. A version of
   Core that does not know multipath descriptors refuses it with `rpcError`; give one branch at a time there.
 - `--addresses` of `onchain-list-utxos` must name an address: an empty list, such as an unset variable in a
@@ -156,7 +157,8 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
 
 `onchain-create-funded-psbt` sends change to the second branch of the first multipath descriptor in
 `--inputs`: to the first address there that has not received, or to its only address when the descriptor
-has no `*`. The command stops before it funds anything when it cannot tell that address:
+has no `*`. Core's wallet knows of older payments to an address it has just begun to watch only after a
+rescan. The command stops before it funds anything when it cannot tell the change address:
 
 - `noChangeBranch`: the descriptor has more than two branches, and none of them is agreed to be for change.
 - `changeAddressUnavailable`: every change address the command looks at has received before.
@@ -165,22 +167,49 @@ has no `*`. The command stops before it funds anything when it cannot tell that 
 When no input is a multipath descriptor, only outpoints or descriptors without a selector, the wallet
 loaded in Core chooses the change address. Check that it is the wallet you want the change in.
 
+The three commands that create PSBTs accept a `--descriptor` flag and ignore it, or refuse it together with
+`--bitcoin-dir`. It chooses neither coins nor the change address: name descriptors with `--inputs`.
+
 ### Change made by `v1.0.0` to `v1.5.0`
 
-These versions sent change of `onchain-create-funded-psbt` to the wrong address when the descriptor in
-`--inputs` had more than one selector, as a multi-signature wallet has. The first key written with `<0;1>`
-used its second path and every other key its first. **The coins are not lost**: the same keys sign for them.
-But the wallet does not show them, because no branch of its own descriptor holds their address.
+These versions, and the pre-release `v1.0.0-rc1`, sent change of `onchain-create-funded-psbt` to the wrong
+address when the descriptor in `--inputs` had more than one selector, as a multi-signature wallet has.
+**The coins are not lost**: the same keys sign for them. But the wallet does not show them, because no
+branch of its own descriptor holds their address.
 
-To find them, write that descriptor out, with the keys in the order you gave them then. For
-`wsh(sortedmulti(2,A/<0;1>/*,B/<0;1>/*))` it is `wsh(sortedmulti(2,A/1/*,B/0/*))`; with a third key `C`,
-`C/0/*`. If the descriptor had a checksum, leave it out: it does not fit the new text.
+To find them, write the descriptor that the change went to, with the keys in the order you gave them then
+and without a checksum, which would not fit the new text:
+
+- The first `<0;1>` in the text becomes `1`.
+- Every other selector becomes its own first number: `0` for another `<0;1>`, `2` for `<2;3>`.
+- A key without a selector stays as it is.
+
+| Descriptor in `--inputs` | Change went to |
+|---|---|
+| `wsh(sortedmulti(2,A/<0;1>/*,B/<0;1>/*))` | `wsh(sortedmulti(2,A/1/*,B/0/*))` |
+| `wsh(sortedmulti(2,A/<0;1>/*,B/<0;1>/*,C/<0;1>/*))` | `wsh(sortedmulti(2,A/1/*,B/0/*,C/0/*))` |
+| `wsh(sortedmulti(2,A/<2;3>/*,B/<0;1>/*))` | `wsh(sortedmulti(2,A/2/*,B/1/*))` |
+
+When no selector was exactly `<0;1>`, or when no unused change address was found, the wallet loaded in Core
+chose the change address, so look in that wallet.
+
+Core watches a descriptor of public keys only in a wallet without private keys. The first command makes one;
+leave it out if you have such a wallet, and give its name instead of `watch`. `onchain-list-utxos` takes
+`--descriptor` only with a user and a password. If you have none, use the two parts of Core's `.cookie`
+file, before and after the colon.
 
 ```bash
+bitcoin-cli -named createwallet wallet_name=watch disable_private_keys=true
 STRAY='wsh(sortedmulti(2,A/1/*,B/0/*))'
-cyberkrill onchain-list-utxos --descriptor "$STRAY" --bitcoin-dir "$HOME/.bitcoin"  # Core now watches it
-bitcoin-cli rescanblockchain "$HEIGHT"   # a block from before the first of these payments
-cyberkrill onchain-list-utxos --descriptor "$STRAY" --bitcoin-dir "$HOME/.bitcoin"  # older coins too
+WALLET_URL=http://127.0.0.1:8332/wallet/watch
+# Core now watches the descriptor:
+cyberkrill onchain-list-utxos --descriptor "$STRAY" --rpc-url "$WALLET_URL" \
+  --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
+# From a block before the first of these payments:
+bitcoin-cli -rpcwallet=watch rescanblockchain "$HEIGHT"
+# Older coins are listed too:
+cyberkrill onchain-list-utxos --descriptor "$STRAY" --rpc-url "$WALLET_URL" \
+  --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
 ```
 
 Core only sees new coins of a descriptor it has just begun to watch, so older ones need the rescan; on a
@@ -189,10 +218,17 @@ with `$HOME_ADDRESS` a fresh receiving address of it:
 
 ```bash
 cyberkrill onchain-move-utxos --inputs "$STRAY" --destination "$HOME_ADDRESS" --fee-rate 2sats \
-  --bitcoin-dir "$HOME/.bitcoin"
+  --rpc-url "$WALLET_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
 ```
 
 Sign it with the same keys. A signer that asks for the wallet's descriptor needs `$STRAY`, not the usual one.
+
+### A recipient given twice in `v1.0.0` to `v1.5.0`
+
+These versions, and `v1.0.0-rc1`, paid a recipient given twice in `--outputs` only the last of its amounts:
+if the transaction has one output to that address, with the last amount, the other payments were left out.
+`onchain-create-funded-psbt` returned their amount as change, but `onchain-create-psbt` left it to the fee,
+and a fee in a confirmed transaction cannot be taken back.
 
 ## `onchain-dca-report`
 
