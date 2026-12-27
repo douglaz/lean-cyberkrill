@@ -345,7 +345,8 @@ A faulty or hostile server could name any rate, so the two commands limit what t
 refused. A node that was started a short time ago, or that runs with `-blocksonly`, has no estimate.
 
 A quote below the lowest rate the node's mempool takes gives the warning `belowMempoolMinimum` on stderr,
-and the command goes on. The node would not pass such a transaction on.
+and the command goes on. The node would not pass such a transaction on. When the node gives no usable answer
+about its mempool, there is no warning and the command goes on too.
 
 `onchain-estimate-fee` asks no node, so it has nothing to compare a quote with. It prints every quote, and
 above 200 sat/vB it adds the warning `augurHighFee` on stderr.
@@ -376,6 +377,9 @@ Use a server you trust or run one yourself. Run
 never read their answers can keep others from reaching `0.2.0`. `0.1.0` does not name its network, so its quotes are refused, and it
 can make its Bitcoin node run out of memory.
 If `rpcwhitelist` limits the server's user on the node, it must allow `getmempoolentry`.
+
+A server that refuses the request gives `augurHttp` with the status. HTTP 429 means too many requests, so
+try again later. HTTP 503 means the server is not ready or busy.
 
 The server learns the requesting IP address, the target and the time. How often transactions
 at these rates confirm within the requested target has yet to be measured.

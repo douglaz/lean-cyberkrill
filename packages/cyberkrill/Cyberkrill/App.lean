@@ -830,10 +830,7 @@ private def prepareFeeClient (services : Services) (rpc : RpcFlags) (timeouts : 
   unless allowHighFee do
     if quote.rate.msat > 1000 * Bitcoin.Fee.ceilingRate then return .error PsbtCommands.feeTooHigh
     if let .error error ← PsbtCommands.checkFeeLimit client quote then return .error error
-  match ← client.mempoolMinimum with
-  | .ok minimum => if let some text := PsbtCommands.belowMempoolMinimum quote minimum then client.warn text
-  -- The answer can only warn, so a node that does not allow the question stops nothing.
-  | .error error => unless error.refused do return .error (.onchain error.message)
+  if let some text := PsbtCommands.belowMempoolMinimum quote (← client.mempoolMinimum) then client.warn text
   return .ok (client, some quote)
 
 def descriptorIgnored : String :=

@@ -265,6 +265,7 @@ def responseStatus (status : UInt32) : Except Error Unit :=
   match status with
   | 200 => .ok ()
   | 400 => .error (.onchain "augurHttp: HTTP 400 (target out of range)")
+  | 429 => .error (.onchain "augurHttp: HTTP 429 (too many requests, try again later)")
   | 503 => .error (.onchain "augurHttp: HTTP 503 (server not ready or busy)")
   | _ => .error (.onchain s!"augurHttp: Unexpected HTTP {status}")
 

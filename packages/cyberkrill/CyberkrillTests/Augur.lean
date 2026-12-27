@@ -84,7 +84,7 @@ def augurQuotes : IO Unit := do
   refusal "wrong network" "augurNetwork: Server network does not match" good snapshot "signet"
   refusal "invented network" "augurNetwork: Server network does not match"
     (answer selected stamp "\"network\":\"test mode\"") snapshot "test mode"
-  for (status, message) in [(400, "HTTP 400"), (503, "HTTP 503"), (302, "HTTP 302"), (201, "HTTP 201")] do
+  for (status, message) in [(400, "HTTP 400"), (429, "too many requests"), (503, "HTTP 503"), (302, "HTTP 302"), (201, "HTTP 201")] do
     match Augur.responseStatus status with
     | .ok _ => throw (IO.userError s!"Augur accepted {message}")
     | .error e => verify message ((e.message.splitOn message).length == 2)
@@ -112,8 +112,8 @@ def augurLimits : IO Unit := do
     verify s!"{expected}: {said}" (said.startsWith expected)
   verify "the warning above 200 sat/vB" ((Augur.highFee (quote 200000)).isNone &&
     (Augur.highFee (quote 200001)).any (·.startsWith "augurHighFee: The server's rate of 200.001 sat/vB"))
-  verify "the warning below the node's minimum" ((PsbtCommands.belowMempoolMinimum (quote 100) ⟨100⟩).isNone &&
-    (PsbtCommands.belowMempoolMinimum (quote 99) ⟨100⟩).any (fun text =>
+  verify "the warning below the node's minimum" ((PsbtCommands.belowMempoolMinimum (quote 100) (.ok ⟨100⟩)).isNone &&
+    (PsbtCommands.belowMempoolMinimum (quote 99) (.ok ⟨100⟩)).any (fun text =>
       text.startsWith "belowMempoolMinimum: The server's rate of 0.099 sat/vB is below 0.1 sat/vB"))
 
 def augurArguments : IO Unit := do

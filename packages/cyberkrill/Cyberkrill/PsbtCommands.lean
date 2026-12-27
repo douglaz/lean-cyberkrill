@@ -269,13 +269,14 @@ def checkFeeLimit (client : CoreRpc.Client) (quote : Augur.Quote) : IO (Except E
   if Augur.withinLimit quote.rate none then return .ok ()
   return withinFeeLimit quote (← client.estimateSmartFee quote.blocks)
 
-/-- The warning for a quote below the lowest rate the node's mempool takes. -/
-def belowMempoolMinimum (quote : Augur.Quote) (minimum : Bitcoin.Amount) : Option String :=
-  if quote.rate.msat < minimum.msat then
-    some <| s!"belowMempoolMinimum: The server's rate of {Augur.satText quote.rate} sat/vB is below " ++
-      s!"{Augur.satText minimum} sat/vB, the lowest this node's mempool takes, so the node would not pass " ++
-      "the transaction on"
-  else none
+/-- The warning for a quote below the lowest rate the node's mempool takes. The answer can only warn, so
+without one, whatever the reason, there is no warning and the command goes on. -/
+def belowMempoolMinimum (quote : Augur.Quote) (answer : Except CoreRpc.Error Bitcoin.Amount) : Option String := do
+  let minimum ← answer.toOption
+  guard (quote.rate.msat < minimum.msat)
+  return s!"belowMempoolMinimum: The server's rate of {Augur.satText quote.rate} sat/vB is below " ++
+    s!"{Augur.satText minimum} sat/vB, the lowest this node's mempool takes, so the node would not pass " ++
+    "the transaction on"
 
 /-- Refuse a fee above the ceiling for the transaction's predicted size, unless allowed. -/
 def withinCeiling (allowHighFee : Bool) (tx : Transaction) (feeSats : Nat) : Except Error Unit :=
