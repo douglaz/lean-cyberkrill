@@ -91,6 +91,7 @@ example : type_of% @Bolt12.decode_reencode = (∀ (curve : Bolt12.Curve) (text :
 
 example : type_of% @Bolt12.validate_iff = (∀ (curve : Bolt12.Curve) (records : List Bolt12.Record)
     (offer : Bolt12.Offer), Bolt12.validate curve records = .ok offer ↔
+      records.Pairwise (fun a b => a.type < b.type) ∧
       records.mapM (Bolt12.parseField curve) = .ok offer.fields ∧ offer.records = records ∧
       (Bolt12.hasType records 8 = true → Bolt12.hasType records 10 = true) ∧
       (Bolt12.hasType records 6 = true → Bolt12.hasType records 8 = true) ∧

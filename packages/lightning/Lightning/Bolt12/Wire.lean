@@ -78,12 +78,15 @@ def Record.encode (record : Record) : List UInt8 :=
 
 def encodeRecords (records : List Record) : List UInt8 := records.flatMap Record.encode
 
+/-- Why records with a repeated or out-of-order type are refused. -/
+def orderError : String := "BOLT12 record types are not strictly increasing"
+
 private def readRecords (previous : Option Nat) : Nat → List UInt8 → Except String (List Record)
   | _, [] => .ok []
   | 0, _ :: _ => .error "truncated BOLT12 stream"
   | fuel + 1, byte :: tail => do
     let (type, afterType) ← readBigSize (byte :: tail)
-    if (previous.any (type ≤ ·)) then throw "BOLT12 record types are not strictly increasing"
+    if (previous.any (type ≤ ·)) then throw orderError
     let (size, afterSize) ← readBigSize afterType
     let (value, rest) ← takeExact size afterSize
     let records ← readRecords (some type) fuel rest
