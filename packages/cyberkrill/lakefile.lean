@@ -31,15 +31,15 @@ lean_exe cyberkrill where
 lean_lib CyberkrillTestSupport where
   globs := #[.submodules `CyberkrillTests]
 
-/-- The Local suite needs `bitcoind`, `bitcoin-cli`, `bitcoin-augur-server`, `curl`, `setpriv`
-and GNU coreutils on `PATH`. `lake test` builds it and never runs it.
+/-- The Local suite needs `bitcoind`, `bitcoin-cli`, `bitcoin-augur-server`, `curl`, `setpriv`,
+`sh` and GNU coreutils on `PATH`. `lake test` builds it and never runs it.
 Not a default target: `lake check` loads every default root at once, and each
 executable root defines `main`. -/
 lean_exe «cyberkrill-local-suite» where
   root := `CyberkrillTests.LocalSuite
 
-/-- The Live suite: needs `bitcoind`, `bitcoin-cli` and GNU `timeout` on `PATH` and reaches the
-public internet. `lake test` builds it and never runs it. -/
+/-- The Live suite: needs `bitcoind`, `bitcoin-cli`, `sh` and GNU coreutils on `PATH` and reaches
+the public internet. `lake test` builds it and never runs it. -/
 lean_exe «cyberkrill-live-suite» where
   root := `CyberkrillTests.LiveSuite
 

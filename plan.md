@@ -51,8 +51,9 @@ Words such as Reference, Equivalent, Proof, Published vector, Local suite and Li
   with no internet. It runs on every change.
   - In place: `packages/cyberkrill/CyberkrillTests/LocalSuite.lean`, a Lean
     executable that `nix flake check` runs as `checks.x86_64-linux.local`, beside `checks.x86_64-linux.default`.
-  - It starts Bitcoin Core 31.1 in a temporary directory, once with cookie authentication and once with a user
-    and password, and stops and removes it whether or not the checks pass.
+  - It starts Bitcoin Core 31.1 once with cookie authentication and once with a user and password, and stops
+    and removes it whether or not the checks pass. Its data is in memory (`/dev/shm`) when the host offers it,
+    else in the temporary directory.
   - The node creates every wallet and key during the run, and the frozenkrill exports are written from its
     public keys. Nothing is committed.
   - Core signs, finalizes, accepts and mines every PSBT the binary builds.

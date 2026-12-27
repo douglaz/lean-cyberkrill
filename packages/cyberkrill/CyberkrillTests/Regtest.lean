@@ -5,8 +5,9 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import CyberkrillTests.Process
 
 /-! A throwaway regtest Bitcoin Core node for the Local suite. `bitcoind` and `bitcoin-cli` come
-from `PATH`. The node lives in a temporary directory, listens for RPC on loopback only, makes no
-outbound connection, and is stopped and removed whether or not the checks pass. -/
+from `PATH`. The node's data is in memory when the host offers it, else in the temporary directory.
+The node listens for RPC on loopback only, makes no outbound connection, and is stopped and removed
+whether or not the checks pass, also when the suite itself is killed. -/
 
 namespace CyberkrillTests.Regtest
 open Lean CyberkrillTests.Suite
@@ -50,10 +51,12 @@ def Node.callJson (node : Node) (wallet : Option String) (method : String)
     (params : Array String := #[]) : IO Json := do
   json s!"bitcoin-cli {method}" (← node.call wallet method params)
 
+/-- `-unsafesqlitesync` is Core's own option for tests: a wallet no longer waits for the disk, which
+on a slow one took longer than all else here, several syncs for each wallet and block. -/
 private def daemonArgs (dataDir : System.FilePath) (port : Nat) (auth : Auth) : Array String :=
   #["-regtest", "-server=1", "-networkactive=0", "-listen=0", "-dns=0", "-dnsseed=0", "-discover=0",
     "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", s!"-rpcport={port}", s!"-datadir={dataDir}",
-    "-fallbackfee=0.0001", "-txindex=1", "-printtoconsole=0", "-debug=rpc"] ++
+    "-fallbackfee=0.0001", "-txindex=1", "-unsafesqlitesync=1", "-printtoconsole=0", "-debug=rpc"] ++
     (match auth with
       | .cookie => #[]
       | .password user password => #[s!"-rpcuser={user}", s!"-rpcpassword={password}"])
@@ -108,10 +111,54 @@ private def lastLines (path : System.FilePath) (count : Nat) : IO String := do
     return String.intercalate "\n" (lines.drop (lines.length - count))
   catch _ => return ""
 
+/-- The file system in memory, and the MiB it must have free. A node here takes about 20, and Core
+stops when fewer than 50 are left. -/
+def memory : String := "/dev/shm"
+def memoryNeeded : Nat := 128
+
+/-- The MiB this user can write in memory, zero when the host offers none. -/
+def memoryFree : IO Nat := do
+  unless (← run "test" #["-d", memory, "-a", "-w", memory] 5).exitCode == 0 do return 0
+  let r ← run "df" #["--output=avail", "--block-size=1M", memory] 5
+  match (r.stdout.trimAscii.toString.splitOn "\n").getLast!.trimAscii.toString.toNat? with
+  | some free => return free
+  | none => fail "free memory" r.describe
+
+/-- Makes the node's directory under `$1`, prints it, and removes it once this suite says `done` or
+is gone, killed or not. It runs in its own session and ignores the signals that end the suite. Each
+other line it reads is the process of the node then running, empty for none. -/
+private def keeper : String := "trap '' HUP INT TERM PIPE
+dir=$(mktemp -d \"$1/regtest.XXXXXX\") || exit 1
+printf '%s\\n' \"$dir\"
+node=
+while read -r line && [ \"$line\" != done ]; do node=$line; done
+if [ -n \"$node\" ] && kill \"$node\"; then
+  tenths=0
+  while [ $tenths -lt 300 ] && kill -0 \"$node\"; do sleep 0.1; tenths=$((tenths + 1)); done
+  kill -KILL \"$node\"
+fi 2>/dev/null
+rm -rf -- \"$dir\""
+
+/-- Run `action` with a fresh directory for nodes and a way to name the running node's process. -/
+private def withDataDir {α : Type} (action : System.FilePath → (String → IO Unit) → IO α) : IO α := do
+  let parent ← if (← memoryFree) ≥ memoryNeeded then pure memory
+    else pure ((← IO.getEnv "TMPDIR").getD "/tmp")
+  let child ← IO.Process.spawn {
+    cmd := "sh", args := #["-c", keeper, "sh", parent]
+    stdin := .piped, stdout := .piped, stderr := .inherit, setsid := true }
+  let tell := fun line => do child.stdin.putStrLn line; child.stdin.flush
+  try
+    let dir := (← child.stdout.getLine).trimAscii.toString
+    if dir.isEmpty then fail "regtest node" s!"no directory in {parent}"
+    action dir tell
+  finally
+    try tell "done" catch _ => pure ()
+    unless (← child.wait) == 0 do fail "regtest node" s!"its directory in {parent} could not be made or removed"
+
 /-- Run `action` against a fresh node, then stop the node and delete its directory, also when
 `action` fails. The end of the node's log is printed on failure. -/
 def withNode {α : Type} (auth : Auth) (action : Node → IO α) : IO α :=
-  IO.FS.withTempDir fun dataDir => do
+  withDataDir fun dataDir running => do
     for attempt in [:5] do
       let dir := dataDir / s!"node{attempt}"
       IO.FS.createDirAll dir
@@ -120,6 +167,7 @@ def withNode {α : Type} (auth : Auth) (action : Node → IO α) : IO α :=
       let reaped ← IO.mkRef false
       let child ← IO.Process.spawn
         { toStdioConfig := stdio, cmd := "bitcoind", args := daemonArgs dir port auth }
+      running (toString child.pid)
       let node : Node := { dataDir := dir, port, auth, child, reaped }
       try
         if ← ready node then return ← action node
@@ -127,7 +175,9 @@ def withNode {α : Type} (auth : Auth) (action : Node → IO α) : IO α :=
       catch e =>
         IO.eprintln s!"regtest node log, last lines:\n{← lastLines node.logPath 30}"
         throw e
-      finally stop node
+      finally
+        stop node
+        running ""
     fail "regtest node" "bitcoind did not answer RPC on five ports"
 
 /-- The RPC methods the node has served so far, in order, from its own log. -/
@@ -188,9 +238,11 @@ def Node.outputs (node : Node) (txid : String) : IO (Array Coin) := do
       address := ← str (← field output "scriptPubKey") "address" }
   return found
 
+/-- At most ten blocks for each call, so that one call on a slow disk stays inside its limit. -/
 def Node.mine (node : Node) (blocks : Nat := 1) : IO Unit := do
   let address ← node.call (some "miner") "getnewaddress"
-  let _ ← node.call none "generatetoaddress" #[toString blocks, address]
+  for mined in [0:blocks:10] do
+    let _ ← node.call none "generatetoaddress" #[toString (min 10 (blocks - mined)), address]
 
 /-- Pay each address its amount in one transaction from the miner's wallet, leaving it
 unconfirmed. The coins come back in the order of `payments`. -/

@@ -933,7 +933,10 @@ def main : IO UInt32 := do
     let ctx ← Context.new
     augurFees ctx
     -- Cookie authentication through --bitcoin-dir.
-    withNode .cookie fun node => do
+    let dataDir ← withNode .cookie fun node => do
+      ctx.expect "the node's data is in memory when the host offers it"
+        ((← memoryFree) < memoryNeeded || node.dataDir.toString.startsWith (memory ++ "/"))
+        node.dataDir.toString
       let bought ← buy node
       dcaReport ctx node bought
       node.prepare
@@ -943,6 +946,8 @@ def main : IO UInt32 := do
       createFundedPsbt ctx node
       moveUtxos ctx node
       routeRefusals ctx node
+      return node.dataDir
+    ctx.expect "the node's data is removed with the node" (!(← dataDir.pathExists)) dataDir.toString
     -- A user and a password made up for this run, through --rpc-user and --rpc-password.
     let random ← IO.getRandomBytes 16
     let password := String.join (random.toList.map fun byte => toString byte.toNat)

@@ -13,7 +13,9 @@ between. There are no stand-in servers, no captured outputs and no committed rec
 - **Bitcoin Core commands** are checked by the Local suite on every change
   (`packages/cyberkrill/CyberkrillTests/LocalSuite.lean`). It starts regtest Bitcoin Core twice, once
   with cookie authentication and once with a user and password, and runs the built binary against
-  it. The node makes every wallet, key and address during the run, and the wallet exports for
+  it. The node's data is in memory (`/dev/shm`, about 20 MiB) when the host offers it, else in the
+  temporary directory, and is removed also when the suite is killed. The node makes every wallet, key
+  and address during the run, and the wallet exports for
   `--wallet-file` are written from its public keys; nothing is committed. Bitcoin Core judges the
   result: each PSBT from `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`
   is decoded, signed, finalized, accepted and mined by Core, and the suite checks the fee Core
