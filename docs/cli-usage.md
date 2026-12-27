@@ -154,8 +154,11 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
 - Today's price is required (`dcaCurrentPrice`). A coin whose day has no price keeps `null` for
   `price_at_purchase` and `cost_basis`, with a warning on stderr, and the report still succeeds.
   CoinGecko's unauthenticated history can refuse dates more than a year old. A matching cache
-  entry supplies the price for such a day. Coins with unknown costs still contribute their full
-  current value to unrealized profit, so missing prices can overstate the gain.
+  entry supplies the price for such a day.
+- `unrealized_profit` and `profit_percentage` cover only the coins with a known purchase price. The
+  others stay in `total_btc`, `current_value` and `purchases_count`. `unpriced_count` and
+  `unpriced_btc` say how many coins and how much bitcoin have no price, zero when all have one, and
+  a last line on stderr says it too. With no price for any coin the profit is 0.
 - `-o` writes the file only once the whole report exists; a failed report leaves none.
 
 ## Augur fee quotes

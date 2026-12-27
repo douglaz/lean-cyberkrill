@@ -171,6 +171,9 @@ The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-
   keeps it on both branches, where it no longer matches, so Core refuses the scan.
 - Prices and figures are exact decimals; a quotient that repeats is printed to 24 places. The
   Reference computes in binary64.
+- `unrealized_profit` and `profit_percentage` cover only coins whose purchase price is known. The
+  Reference counts the whole value of the others as profit. `unpriced_count` and `unpriced_btc` in
+  `metrics` are additions that say how many coins and how much bitcoin are left out.
 - A price lookup sends `User-Agent: cyberkrill/1.4.0`. CoinGecko answers a request without one
   with status 403, which is read as a day without a price.
   It sends no `Referer` on a redirect.

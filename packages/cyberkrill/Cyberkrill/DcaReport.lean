@@ -82,6 +82,9 @@ def totalInvested (utxos : List Utxo) : Rat := total (utxos.map fun utxo => utxo
 def covered (utxos : List Utxo) : Rat :=
   total ((utxos.filter (·.price.isSome)).map (·.amount))
 
+/-- The coins without a known price. -/
+def unpriced (utxos : List Utxo) : List Utxo := utxos.filter (·.price.isNone)
+
 structure Metrics where
   totalBtc : Rat
   totalInvested : Rat
@@ -90,21 +93,24 @@ structure Metrics where
   currentValue : Rat
   unrealizedProfit : Rat
   profitPercentage : Rat
+  unpricedCount : Nat
+  unpricedBtc : Rat
 
-/-- The report's figures. The average is taken over the bitcoin with a known price and the
-percentage over what was invested; each is zero when that is not positive, never a division
-by it. -/
+/-- The report's figures. The profit and the average are taken over the bitcoin with a known price
+and the percentage over what was invested. The average and the percentage are zero when their
+divisor is not positive, never a division by it. The value is that of all the bitcoin. -/
 def metrics (utxos : List Utxo) (current : Rat) : Metrics :=
   let invested := totalInvested utxos
-  let value := totalBtc utxos * current
-  let profit := value - invested
+  let profit := covered utxos * current - invested
   { totalBtc := totalBtc utxos
     totalInvested := invested
     averageCost := if 0 < covered utxos then invested / covered utxos else 0
     currentPrice := current
-    currentValue := value
+    currentValue := totalBtc utxos * current
     unrealizedProfit := profit
-    profitPercentage := if 0 < invested then profit / invested * 100 else 0 }
+    profitPercentage := if 0 < invested then profit / invested * 100 else 0
+    unpricedCount := (unpriced utxos).length
+    unpricedBtc := total ((unpriced utxos).map (·.amount)) }
 
 /-- The earliest and the latest known day; `YYYY-MM-DD` orders as text. -/
 def dateRange (utxos : List Utxo) : String × String :=
@@ -125,6 +131,7 @@ def metricsJson (utxos : List Utxo) (current : Rat) : Json :=
     ("unrealized_profit", render m.unrealizedProfit),
     ("profit_percentage", render m.profitPercentage),
     ("purchases_count", toJson utxos.length),
+    ("unpriced_count", toJson m.unpricedCount), ("unpriced_btc", render m.unpricedBtc),
     ("date_range", Json.mkObj [("first", .str range.1), ("last", .str range.2)])]
 
 /-! ## Days -/
@@ -456,7 +463,8 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
 /-! ## The report -/
 
 /-- Price the coins and build the report. Today's price is required. A coin whose day has no
-price keeps `null` for its price and cost, with a warning. -/
+price keeps `null` for its price and cost, with a warning, and a last line says how many such
+coins the profit leaves out. -/
 def report (args : Args) (context : Context) (warn : String → IO Unit) (backend : String)
     (utxos : Array Utxo) : IO (Except Error Json) := do
   let date ← context.today
@@ -480,6 +488,10 @@ def report (args : Args) (context : Context) (warn : String → IO Unit) (backen
       warn s!"No historical price found for {utxo.date}\n"
       priced := priced.push { utxo with price := none }
     | some price => priced := priced.push { utxo with price := some price }
+  let left := metrics priced.toList current
+  if left.unpricedCount != 0 then
+    warn (s!"The profit leaves out coins without a purchase price: {left.unpricedCount}, " ++
+      s!"holding {(render left.unpricedBtc).compress} BTC\n")
   return .ok (Json.mkObj [
     ("report_date", .str date), ("currency", .str args.currency), ("backend", .str backend),
     ("descriptor", .str args.descriptor), ("utxos", .arr (priced.map Utxo.json)),

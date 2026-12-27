@@ -43,33 +43,36 @@ def dcaFigures : IO Unit := do
   let metrics := metricsJson coins 30000
   let exact := [("total_btc", (2 : Rat)), ("total_invested", 120003 / 4),
     ("average_cost_per_btc", 40001 / 2), ("current_btc_price", 30000),
-    ("current_value", 60000), ("unrealized_profit", 119997 / 4)]
+    ("current_value", 60000), ("unrealized_profit", 59997 / 4),
+    ("unpriced_count", 1), ("unpriced_btc", 1 / 2)]
   for (name, value) in exact do
     check s!"figure {name}" (numberAt metrics [name] == some value)
   -- A repeating quotient is printed to at least 24 places.
   let some percentage := numberAt metrics ["profit_percentage"]
     | throw (IO.userError "assertion failed: profit_percentage")
-  let error := percentage - 3999900 / 40001
+  let error := percentage - 1999900 / 40001
   check "figure profit_percentage" (-(1 / 10 ^ 20 : Rat) < error && error < 1 / 10 ^ 20)
   check "figure purchases_count and date_range"
     ((metrics.getObjValAs? Nat "purchases_count").toOption == some 2 &&
       (metrics.getObjVal? "date_range").toOption == some (Json.mkObj [
         ("first", .str "2023-12-31"), ("last", .str "2024-01-01")]))
-  counted "figures of two coins" (exact.length + 2) 8
-  -- Nothing bought at a known price: no division, and the profit is the whole value.
+  counted "figures of two coins" (exact.length + 2) 10
+  -- Nothing bought at a known price: no division, and no profit although the coin has a value.
   let nothing := metricsJson [unpriced] 30000
   check "figures with no price" (numberAt nothing ["total_invested"] == some 0 &&
     numberAt nothing ["average_cost_per_btc"] == some 0 &&
     numberAt nothing ["profit_percentage"] == some 0 &&
-    numberAt nothing ["unrealized_profit"] == some 15000)
+    numberAt nothing ["unrealized_profit"] == some 0 && numberAt nothing ["current_value"] == some 15000)
   let empty := metricsJson [] 30000
   check "figures of no coins" (numberAt empty ["total_btc"] == some 0 &&
     numberAt empty ["current_value"] == some 0 && numberAt empty ["profit_percentage"] == some 0 &&
     (empty.getObjVal? "date_range").toOption == some (Json.mkObj [("first", .str ""), ("last", .str "")]))
-  -- A loss, to the last digit.
+  -- A loss with every coin priced: the whole object, to the last digit.
   let loss := metricsJson [{ bought with price := some 40000 }] 30000
-  check "figures of a loss" (numberAt loss ["unrealized_profit"] == some (-15000) &&
-    numberAt loss ["profit_percentage"] == some (-25))
+  check "figures of a loss" (loss.compress == "{\"average_cost_per_btc\":40000,\"current_btc_price\":30000," ++
+    "\"current_value\":45000,\"date_range\":{\"first\":\"2024-01-01\",\"last\":\"2024-01-01\"}," ++
+    "\"profit_percentage\":-25,\"purchases_count\":1,\"total_btc\":1.5,\"total_invested\":60000," ++
+    "\"unpriced_btc\":0,\"unpriced_count\":0,\"unrealized_profit\":-15000}")
   IO.println "figures without a price, without coins and at a loss: 3/3"
   let coin := Utxo.json { bought with price := some (40001 / 2) }
   check "a priced coin" (numberAt coin ["amount_btc"] == some (3 / 2) &&
@@ -360,12 +363,13 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
     let report ← getOk "report with a missing day" result
     let coins := (report.getObjValAs? (Array Json) "utxos").toOption.getD #[]
     check "missing purchase price" (
-      (← warnings.get) == #["No historical price found for 2023-12-31\n"] &&
+      (← warnings.get) == #["No historical price found for 2023-12-31\n",
+        "The profit leaves out coins without a purchase price: 1, holding 0.5 BTC\n"] &&
       (← urls.get) == #["/status-404?date=31-12-2023"] && coins.size == 2 &&
       numberAt coins[0]! ["cost_basis"] == some (120003 / 4) &&
       nullAt coins[1]! "price_at_purchase" && nullAt coins[1]! "cost_basis" &&
       numberAt report ["metrics", "total_invested"] == some (120003 / 4) &&
-      numberAt report ["metrics", "unrealized_profit"] == some (119997 / 4) &&
+      numberAt report ["metrics", "unrealized_profit"] == some (59997 / 4) &&
       numberAt report ["metrics", "current_btc_price"] == some 30000 &&
       (report.getObjVal? "report_date").toOption == some (.str "2024-01-02") &&
       (report.getObjVal? "currency").toOption == some (.str "usd") &&
@@ -381,7 +385,8 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
     check "dedup dates and cleared stale price" (
       (← urls.get) == #["/status-404?date=31-12-2023"] &&
       (← warnings.get) == #["No historical price found for 2023-12-31\n",
-        "No historical price found for 2023-12-31\n"] &&
+        "No historical price found for 2023-12-31\n",
+        "The profit leaves out coins without a purchase price: 2, holding 1 BTC\n"] &&
       dedupCoins.size == 3 &&
       numberAt dedupCoins[0]! ["price_at_purchase"] == some 30000 &&
       nullAt dedupCoins[1]! "price_at_purchase" && nullAt dedupCoins[1]! "cost_basis" &&

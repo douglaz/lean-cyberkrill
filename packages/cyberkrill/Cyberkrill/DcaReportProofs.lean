@@ -6,8 +6,9 @@ import Cyberkrill.DcaReport
 
 /-! # What `onchain-dca-report` computes
 
-The report's figures are exact rationals. These theorems fix what they are: the profit is the
-value less what was invested and is the sum of every coin's own gain, the average and the
+The report's figures are exact rationals. These theorems fix what they are: the profit is the sum
+of the gains of exactly the coins with a known price, the coins without one are counted apart, the
+average and the
 percentage are never a division by nothing, a price or an amount is exactly the JSON number
 that was read and lies inside binary64's finite range, and a service's JSON is parsed only
 within the limits on size, numbers and nesting. -/
@@ -219,14 +220,15 @@ theorem ofNumber_finite (n : JsonNumber) (finite : JsonBounds.finite n = true) :
 theorem total_cons (value : Rat) (values : List Rat) :
     total (value :: values) = value + total values := rfl
 
-/-- What a coin has gained: its value today less what it cost. A coin with no price for its
-day counts as having cost nothing. -/
-def gain (current : Rat) (utxo : Utxo) : Rat := utxo.amount * current - utxo.cost.getD 0
+theorem total_append (front rest : List Rat) : total (front ++ rest) = total front + total rest := by
+  induction front with
+  | nil => exact (Rat.zero_add _).symm
+  | cons value front ih => rw [List.cons_append, total_cons, total_cons, ih, Rat.add_assoc]
 
-/-- The profit is the value today less what was invested, exactly. -/
-theorem metrics_profit (utxos : List Utxo) (current : Rat) :
-    (metrics utxos current).unrealizedProfit =
-      (metrics utxos current).currentValue - (metrics utxos current).totalInvested := rfl
+/-- What a coin has gained: its value today less what it cost. A coin with no price for its
+day has no known gain. -/
+def gain (current : Rat) (utxo : Utxo) : Option Rat :=
+  utxo.cost.map (utxo.amount * current - ·)
 
 /-- The value today is all the bitcoin at today's price, and the invested total and the
 bitcoin are the sums over the coins. -/
@@ -236,16 +238,68 @@ theorem metrics_totals (utxos : List Utxo) (current : Rat) :
     (metrics utxos current).currentValue = total (utxos.map (·.amount)) * current ∧
     (metrics utxos current).currentPrice = current := ⟨rfl, rfl, rfl, rfl⟩
 
-/-- The profit is the sum of every coin's own gain: nothing is counted twice or left out. -/
+/-- The profit is the sum of the gains of exactly the coins with a known price: none of them is
+counted twice or left out, and no other coin counts. -/
 theorem metrics_profit_sum (utxos : List Utxo) (current : Rat) :
-    (metrics utxos current).unrealizedProfit = total (utxos.map (gain current)) := by
-  show totalBtc utxos * current - totalInvested utxos = _
+    (metrics utxos current).unrealizedProfit = total (utxos.filterMap (gain current)) := by
+  show covered utxos * current - totalInvested utxos = _
   induction utxos with
-  | nil => simp [totalBtc, totalInvested, total]; grind
+  | nil => simp [covered, totalInvested, total]; grind
   | cons utxo rest ih =>
-    simp only [totalBtc, totalInvested, List.map_cons, total_cons, gain] at ih ⊢
-    rw [← ih]
-    grind
+    cases known : utxo.price <;>
+      simp only [covered, totalInvested, List.filter_cons, List.filterMap_cons, List.map_cons,
+        total_cons, gain, Utxo.cost, known, Option.isSome_none, Option.isSome_some, Option.map_none,
+        Option.map_some, Option.getD_none, Option.getD_some, Bool.false_eq_true, ite_true,
+        ite_false] at ih ⊢ <;>
+      rw [← ih] <;> grind
+
+/-- The bitcoin with a known price and the bitcoin without one are all the bitcoin, and the coins
+without one are counted. -/
+theorem metrics_unpriced_part (utxos : List Utxo) (current : Rat) :
+    covered utxos + (metrics utxos current).unpricedBtc = (metrics utxos current).totalBtc ∧
+    (metrics utxos current).unpricedCount = utxos.countP (·.price.isNone) := by
+  refine ⟨?_, List.countP_eq_length_filter.symm⟩
+  show covered utxos + total ((unpriced utxos).map (·.amount)) = totalBtc utxos
+  induction utxos with
+  | nil => exact Rat.add_zero 0
+  | cons utxo rest ih =>
+    cases known : utxo.price <;>
+      simp only [covered, unpriced, totalBtc, List.filter_cons, List.map_cons, total_cons, known,
+        Option.isSome_none, Option.isSome_some, Option.isNone_none, Option.isNone_some,
+        Bool.false_eq_true, ite_true, ite_false] at ih ⊢ <;>
+      rw [← ih] <;> grind
+
+/-- A coin without a price, wherever it stands, changes neither the profit nor the percentage. -/
+theorem metrics_ignores_unpriced (front rest : List Utxo) (utxo : Utxo) (current : Rat)
+    (unknown : utxo.price = none) :
+    (metrics (front ++ utxo :: rest) current).unrealizedProfit =
+      (metrics (front ++ rest) current).unrealizedProfit ∧
+    (metrics (front ++ utxo :: rest) current).profitPercentage =
+      (metrics (front ++ rest) current).profitPercentage := by
+  have bitcoin : covered (front ++ utxo :: rest) = covered (front ++ rest) := by
+    simp [covered, unknown]
+  have invested : totalInvested (front ++ utxo :: rest) = totalInvested (front ++ rest) := by
+    simp only [totalInvested, List.map_append, List.map_cons, total_append, total_cons, Utxo.cost,
+      unknown, Option.map_none, Option.getD_none, Rat.zero_add]
+  constructor <;> simp only [metrics, bitcoin, invested]
+
+/-- With a price for every coin the profit is the value today less what was invested, and nothing
+is counted apart. -/
+theorem metrics_all_priced (utxos : List Utxo) (current : Rat)
+    (known : ∀ utxo ∈ utxos, utxo.price.isSome) :
+    (metrics utxos current).unrealizedProfit =
+      (metrics utxos current).currentValue - (metrics utxos current).totalInvested ∧
+    (metrics utxos current).unpricedCount = 0 ∧ (metrics utxos current).unpricedBtc = 0 := by
+  have all : utxos.filter (·.price.isSome) = utxos := List.filter_eq_self.mpr known
+  have none : unpriced utxos = [] := by
+    apply List.filter_eq_nil_iff.mpr
+    intro utxo member
+    simp [Option.isSome_iff_ne_none.mp (known utxo member)]
+  refine ⟨?_, ?_, ?_⟩
+  · simp only [metrics, covered, totalBtc, all]
+  · simp only [metrics, none, List.length_nil]
+  · simp only [metrics, none, List.map_nil]
+    rfl
 
 /-- The average cost is what was invested over the bitcoin with a known price, and zero when
 there is none: never a division by zero. -/
@@ -275,13 +329,13 @@ theorem metrics_percentage (utxos : List Utxo) (current : Rat) :
   · intro none
     simp only [metrics, none, ite_false]
 
-/-- With no price for any coin, nothing was invested: the average and the percentage are zero
-and the profit is the whole value. -/
+/-- With no price for any coin, nothing was invested: the average, the percentage and the profit
+are zero. -/
 theorem metrics_unpriced (utxos : List Utxo) (current : Rat)
     (unpriced : ∀ utxo ∈ utxos, utxo.price = none) :
     (metrics utxos current).totalInvested = 0 ∧ (metrics utxos current).averageCost = 0 ∧
     (metrics utxos current).profitPercentage = 0 ∧
-    (metrics utxos current).unrealizedProfit = (metrics utxos current).currentValue := by
+    (metrics utxos current).unrealizedProfit = 0 := by
   have invested : totalInvested utxos = 0 := by
     unfold totalInvested
     induction utxos with
@@ -303,7 +357,7 @@ theorem metrics_unpriced (utxos : List Utxo) (current : Rat)
   refine ⟨invested, ?_, ?_, ?_⟩
   · simp only [metrics, nothing, irreflexive, ite_false]
   · simp only [metrics, invested, irreflexive, ite_false]
-  · simp only [metrics, invested]
+  · simp only [metrics, invested, nothing]
     grind
 
 /-! Numbers read and refused, and the figures of two coins of which one has a price. -/
@@ -320,15 +374,16 @@ private def coins : List Utxo := [
 
 example : (metrics coins 30000).totalBtc = 2 ∧ (metrics coins 30000).totalInvested = 30000 ∧
     (metrics coins 30000).averageCost = 20000 ∧ (metrics coins 30000).currentValue = 60000 ∧
-    (metrics coins 30000).unrealizedProfit = 30000 ∧
-    (metrics coins 30000).profitPercentage = 100 := by decide +kernel
+    (metrics coins 30000).unrealizedProfit = 15000 ∧ (metrics coins 30000).profitPercentage = 50 ∧
+    (metrics coins 30000).unpricedCount = 1 ∧ (metrics coins 30000).unpricedBtc = 1 / 2 := by
+  decide +kernel
 
 example : 0 < covered coins ∧ 0 < totalInvested coins := by decide +kernel
 
 example : ¬ 0 < covered [] ∧ ¬ 0 < totalInvested (coins.drop 1) ∧
     (metrics (coins.drop 1) 30000).averageCost = 0 ∧
     (metrics (coins.drop 1) 30000).profitPercentage = 0 ∧
-    (metrics (coins.drop 1) 30000).unrealizedProfit = 15000 := by decide +kernel
+    (metrics (coins.drop 1) 30000).unrealizedProfit = 0 := by decide +kernel
 
 /-- The day of four published times: the epoch, the genesis block, a leap day and the last
 second a 32-bit block time can hold. -/

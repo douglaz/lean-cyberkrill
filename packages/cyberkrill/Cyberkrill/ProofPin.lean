@@ -395,7 +395,9 @@ example : @covered = fun utxos => total ((utxos.filter (·.price.isSome)).map (�
 
 example : @totalInvested = fun utxos => total (utxos.map fun utxo => utxo.cost.getD 0) := rfl
 
-example : @gain = fun current utxo => utxo.amount * current - utxo.cost.getD 0 := rfl
+example : @unpriced = fun utxos => utxos.filter (·.price.isNone) := rfl
+
+example : @gain = fun current utxo => utxo.cost.map (utxo.amount * current - ·) := rfl
 
 example : type_of% @ofNumber_exact = (∀ n : JsonNumber,
     ofNumber n * ((10 ^ n.exponent : Nat) : Rat) = (n.mantissa : Rat)) := rfl
@@ -407,10 +409,6 @@ example : type_of% @number?_spec = (∀ (value : Json) (r : Rat),
 example : type_of% @ofNumber_finite = (∀ n : JsonNumber, JsonBounds.finite n = true →
     -(JsonBounds.overflow : Rat) < ofNumber n ∧ ofNumber n < (JsonBounds.overflow : Rat)) := rfl
 
-example : type_of% @metrics_profit = (∀ (utxos : List Utxo) (current : Rat),
-    (metrics utxos current).unrealizedProfit =
-      (metrics utxos current).currentValue - (metrics utxos current).totalInvested) := rfl
-
 example : type_of% @metrics_totals = (∀ (utxos : List Utxo) (current : Rat),
     (metrics utxos current).totalBtc = total (utxos.map (·.amount)) ∧
     (metrics utxos current).totalInvested = total (utxos.map fun utxo => utxo.cost.getD 0) ∧
@@ -418,7 +416,24 @@ example : type_of% @metrics_totals = (∀ (utxos : List Utxo) (current : Rat),
     (metrics utxos current).currentPrice = current) := rfl
 
 example : type_of% @metrics_profit_sum = (∀ (utxos : List Utxo) (current : Rat),
-    (metrics utxos current).unrealizedProfit = total (utxos.map (gain current))) := rfl
+    (metrics utxos current).unrealizedProfit = total (utxos.filterMap (gain current))) := rfl
+
+example : type_of% @metrics_unpriced_part = (∀ (utxos : List Utxo) (current : Rat),
+    covered utxos + (metrics utxos current).unpricedBtc = (metrics utxos current).totalBtc ∧
+    (metrics utxos current).unpricedCount = utxos.countP (·.price.isNone)) := rfl
+
+example : type_of% @metrics_ignores_unpriced = (∀ (front rest : List Utxo) (utxo : Utxo)
+    (current : Rat), utxo.price = none →
+      (metrics (front ++ utxo :: rest) current).unrealizedProfit =
+        (metrics (front ++ rest) current).unrealizedProfit ∧
+      (metrics (front ++ utxo :: rest) current).profitPercentage =
+        (metrics (front ++ rest) current).profitPercentage) := rfl
+
+example : type_of% @metrics_all_priced = (∀ (utxos : List Utxo) (current : Rat),
+    (∀ utxo ∈ utxos, utxo.price.isSome) →
+      (metrics utxos current).unrealizedProfit =
+        (metrics utxos current).currentValue - (metrics utxos current).totalInvested ∧
+      (metrics utxos current).unpricedCount = 0 ∧ (metrics utxos current).unpricedBtc = 0) := rfl
 
 example : type_of% @metrics_average = (∀ (utxos : List Utxo) (current : Rat),
     (0 < covered utxos →
@@ -435,7 +450,7 @@ example : type_of% @metrics_unpriced = (∀ (utxos : List Utxo) (current : Rat),
     (∀ utxo ∈ utxos, utxo.price = none) →
       (metrics utxos current).totalInvested = 0 ∧ (metrics utxos current).averageCost = 0 ∧
       (metrics utxos current).profitPercentage = 0 ∧
-      (metrics utxos current).unrealizedProfit = (metrics utxos current).currentValue) := rfl
+      (metrics utxos current).unrealizedProfit = 0) := rfl
 
 example : type_of% @cachedPrice_key = (∀ (expectedDate expectedCurrency : String)
     (bytes : ByteArray) (price : Rat),

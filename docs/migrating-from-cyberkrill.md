@@ -173,7 +173,9 @@ be at most 1 MiB.
 - Prices come from CoinGecko's history, one lookup per purchase day, 300 ms apart, with at most ten
   redirects, sending `User-Agent: cyberkrill/1.4.0`. Today's price is required
   (`dcaCurrentPrice`). A day without a price leaves `price_at_purchase` and `cost_basis` `null`
-  with a warning on stderr, and unknown costs can overstate the gain.
+  with a warning on stderr. Such a coin is left out of `unrealized_profit` and `profit_percentage`,
+  where the Reference counts its whole value as profit. The `metrics` fields `unpriced_count` and
+  `unpriced_btc`, which the Reference does not have, say how much is left out.
 - CoinGecko's unauthenticated history can refuse days more than a year old. A cache entry for that
   day supplies the price. `--cache-dir` keeps one file per day,
   `btc_<currency>_<YYYY-MM-DD>.json`, of at most 1 MiB, holding `date`, `currency` and `price`; an
