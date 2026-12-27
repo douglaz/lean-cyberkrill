@@ -22,8 +22,8 @@ warnings, runs every `lake test`, checks that the binary and the two bindings' t
 carry one Rust static library and no C secp256k1, HTTP or TLS library, libsecp256k1, libcurl and
 OpenSSL included (`scripts/check-native-deps.sh`), and runs the proof bar.
 `checks.x86_64-linux.local` runs the Local suite: the binary that check built, against a regtest
-Bitcoin Core 31.1 node that lives for the run in a temporary directory. The Nix sandbox gives it the
-loopback interface and no other network. `checks.x86_64-linux.consumer` builds and runs
+Bitcoin Core 31.1 node that lives for the run, its data in memory when the host offers it. The Nix
+sandbox gives it the loopback interface and no other network. `checks.x86_64-linux.consumer` builds and runs
 `examples/consumer` with the Lean toolchain alone, no native library and not the binding packages'
 environment variable.
 `checks.x86_64-linux.cyberkrill-sh` runs the installer tests offline using local archives and JSON inputs.

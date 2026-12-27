@@ -182,8 +182,15 @@ private def msatInRange (records : List Record) (fields : List Field) : Bool :=
     | .amount value => value ≤ maxMsat
     | _ => true
 
-/-- Validate the parsed fields, including rules that depend on which other fields occur. -/
+/-- Whether each record's type is above the one before it, so that none is repeated. -/
+def increasing : List Record → Bool
+  | first :: second :: rest => first.type < second.type && increasing (second :: rest)
+  | _ => true
+
+/-- Validate the order of the records and the parsed fields, including rules that depend on which
+other fields occur. `decode` reads only records in order; a direct caller may pass any. -/
 def validate (curve : Curve) (records : List Record) : Except String Offer := do
+  if !increasing records then throw orderError
   let fields ← records.mapM (parseField curve)
   let has := hasType records
   if has 8 && !has 10 then throw "BOLT12 amount requires a description"
@@ -203,18 +210,37 @@ private theorem msatInRange_iff (records : List Record) (fields : List Field) :
   cases field <;> simp
   exact h _ mem
 
-/-- Decode exactly the fields that satisfy the per-record reader rules, the three cross-field
-presence rules and the limit on a millisatoshi amount. This specifies the actual validator on both outcomes. -/
+private theorem increasing_iff (records : List Record) :
+    increasing records = true ↔ records.Pairwise (fun a b => a.type < b.type) := by
+  induction records with
+  | nil => simp [increasing]
+  | cons first tail ih =>
+    cases tail with
+    | nil => simp [increasing]
+    | cons second rest =>
+      simp only [increasing, Bool.and_eq_true, decide_eq_true_eq, ih, List.pairwise_cons (a := first)]
+      refine and_congr_left fun sorted => ⟨fun h record mem => ?_, fun h => h _ List.mem_cons_self⟩
+      rcases List.mem_cons.mp mem with rfl | later
+      · exact h
+      · exact Nat.lt_trans h ((List.pairwise_cons.mp sorted).1 _ later)
+
+/-- Accept exactly the records whose types strictly increase and that satisfy the per-record reader
+rules, the three cross-field presence rules and the limit on a millisatoshi amount. This specifies
+the actual validator: it refuses every other list, without saying which error it gives. -/
 theorem validate_iff (curve : Curve) (records : List Record) (offer : Offer) :
     validate curve records = .ok offer ↔
+      records.Pairwise (fun a b => a.type < b.type) ∧
       records.mapM (parseField curve) = .ok offer.fields ∧ offer.records = records ∧
       (hasType records 8 = true → hasType records 10 = true) ∧
       (hasType records 6 = true → hasType records 8 = true) ∧
       (hasType records 6 = true ∨ ∀ value, .amount value ∈ offer.fields → value ≤ maxMsat) ∧
       (hasType records 22 = true ∨ hasType records 16 = true) := by
-  rw [← msatInRange_iff]
+  rw [← msatInRange_iff, ← increasing_iff]
+  cases order : increasing records with
+  | false => simp [validate, order, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+  | true =>
   cases hm : records.mapM (parseField curve) with
-  | error e => simp [validate, hm, bind, Except.bind]
+  | error e => simp [validate, order, hm, bind, Except.bind]
   | ok fields =>
     cases offer with
     | mk raw output =>
@@ -227,7 +253,7 @@ theorem validate_iff (curve : Curve) (records : List Record) (offer : Offer) :
       have recipient : (!(!hasType records 22 && !hasType records 16)) = true ↔
           (hasType records 22 = true ∨ hasType records 16 = true) := by
         cases hasType records 22 <;> cases hasType records 16 <;> decide
-      simp only [validate, hm, bind, Except.bind, Except.ok.injEq, Bool.not_eq_true'] at *
+      simp only [validate, order, hm, bind, Except.bind, Except.ok.injEq, Bool.not_eq_true'] at *
       rw [← amount, ← currency, ← recipient]
       by_cases same : fields = output
       · subst same
@@ -251,7 +277,7 @@ theorem decode_reencode (curve : Curve) (text : String) (offer : Offer)
   | error e => simp [decode, hr, Except.bind] at h
   | ok records =>
     have hv : validate curve records = .ok offer := by simpa [decode, hr, Except.bind] using h
-    rw [(validate_iff _ _ _).mp hv |>.2.1]
+    rw [(validate_iff _ _ _).mp hv |>.2.2.1]
     exact decodeRecords_reencode _ _ hr
 
 end Lightning.Bolt12

@@ -13,8 +13,10 @@ between. There are no stand-in servers, no captured outputs and no committed rec
 - **Bitcoin Core commands** are checked by the Local suite on every change
   (`packages/cyberkrill/CyberkrillTests/LocalSuite.lean`). It starts regtest Bitcoin Core twice, once
   with cookie authentication and once with a user and password, and runs the built binary against
-  it. The node makes every wallet, key and address during the run, and the wallet exports for
-  `--wallet-file` are written from its public keys; nothing is committed. Bitcoin Core judges the
+  it. The node's data is in memory (`/dev/shm`, about 20 MiB) when the host offers it, else in the
+  temporary directory, and is removed even when the suite's own process is killed. The node makes
+  every wallet, key and address during the run, and the wallet exports for `--wallet-file` are
+  written from its public keys; nothing is committed. Bitcoin Core judges the
   result: each PSBT from `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`
   is decoded, signed, finalized, accepted and mined by Core, and the suite checks the fee Core
   measures against the fee the command reported. It also checks the refusals that write no PSBT:
@@ -33,7 +35,7 @@ between. There are no stand-in servers, no captured outputs and no committed rec
     the refusals, which leave no output file.
   - The warning for a day without a price cannot be shown there: without a cache file the price
     must be looked up, and the Local suite reaches no service. `lake test` shows it against the
-    localhost endpoint answering 404.
+    localhost endpoint answering 429, whose status the warning names.
 - **Internet commands** are checked by the Live suite, daily and on demand
   (`packages/cyberkrill/CyberkrillTests/LiveSuite.lean`). It converts fiat amounts through the public
   price feeds and accepts any price between 100 and 10,000,000 per bitcoin, asks an LNURL-pay
@@ -102,9 +104,9 @@ has a sandbox around the whole check.
 ## What is proved
 
 **Offers and payment links.** BOLT #12 offer records re-encode to exactly the normalized bytes. The
-offer validator accepts precisely when field parsing succeeds, the cross-field reader rules hold and
-an amount in millisatoshi is at most 21 million BTC. BIP 321 decimal amounts have exactly the
-reported satoshi value and obey the 21-million-BTC bound. An accepted link has no unknown required
+offer validator accepts precisely when the record types strictly increase, field parsing succeeds,
+the cross-field reader rules hold and an amount in millisatoshi is at most 21 million BTC. BIP 321
+decimal amounts have exactly the reported satoshi value and obey the 21-million-BTC bound. An accepted link has no unknown required
 key, including after percent decoding. The Bitcoin and Lightning packages pin those statements and
 check light vectors in the kernel. `lake test` checks all 65 BOLT #12 vectors with the reason for
 each refusal, the 26 BIP 321 example URIs, the whole JSON both commands print for a made-up input,

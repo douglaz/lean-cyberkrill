@@ -696,6 +696,16 @@ def routeRefusals (ctx : Context) (node : Node) : IO Unit := do
     ctx.refuses s!"{command} --descriptor --bitcoin-dir"
       (#[command] ++ directory ++ arguments ++ descriptor) "unsupportedBackend"
 
+/-- `onchain-list-utxos` refuses an unknown network before it opens the wallet file. The file is a
+named pipe that nothing writes to, so opening it would hold the command until the time limit. -/
+def networkBeforeWalletFile (ctx : Context) : IO Unit := IO.FS.withTempDir fun dir => do
+  let pipe := (dir / "wallet.json").toString
+  let made ← run "mkfifo" #[pipe] 5
+  unless made.exitCode == 0 do fail "mkfifo" made.describe
+  let r ← run ctx.bin #["onchain-list-utxos", "--network", "bad", "--wallet-file", pipe] 10
+  ctx.expect "an unknown network is refused before the wallet file is opened"
+    (r.exitCode == 1 && r.stdout.isEmpty && r.stderr.startsWith "invalidNetwork:") r.describe
+
 /-- Three blocks mined before any other, each at a time of its own, and what they pay: one
 address, and the first receiving and the first change address of a wallet's descriptor. -/
 structure Bought where
@@ -931,9 +941,13 @@ open CyberkrillTests.Suite CyberkrillTests.Regtest CyberkrillTests.LocalSuite in
 def main : IO UInt32 := do
   try
     let ctx ← Context.new
+    networkBeforeWalletFile ctx
     augurFees ctx
     -- Cookie authentication through --bitcoin-dir.
-    withNode .cookie fun node => do
+    let dataDir ← withNode .cookie fun node => do
+      if (← memoryFree) ≥ memoryNeeded then
+        ctx.expect "the node's data is in memory when the host offers it"
+          (node.dataDir.toString.startsWith s!"{← IO.FS.realPath memory}/") node.dataDir.toString
       let bought ← buy node
       dcaReport ctx node bought
       node.prepare
@@ -943,6 +957,8 @@ def main : IO UInt32 := do
       createFundedPsbt ctx node
       moveUtxos ctx node
       routeRefusals ctx node
+      return node.dataDir
+    ctx.expect "the node's data is removed with the node" (!(← dataDir.pathExists)) dataDir.toString
     -- A user and a password made up for this run, through --rpc-user and --rpc-password.
     let random ← IO.getRandomBytes 16
     let password := String.join (random.toList.map fun byte => toString byte.toNat)

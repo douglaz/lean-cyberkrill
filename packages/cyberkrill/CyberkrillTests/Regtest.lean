@@ -5,8 +5,9 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import CyberkrillTests.Process
 
 /-! A throwaway regtest Bitcoin Core node for the Local suite. `bitcoind` and `bitcoin-cli` come
-from `PATH`. The node lives in a temporary directory, listens for RPC on loopback only, makes no
-outbound connection, and is stopped and removed whether or not the checks pass. -/
+from `PATH`. The node's data is in memory when the host offers it, else in the temporary directory.
+The node listens for RPC on loopback only, makes no outbound connection, and is stopped and removed
+whether or not the checks pass, also when the suite itself is killed. -/
 
 namespace CyberkrillTests.Regtest
 open Lean CyberkrillTests.Suite
@@ -16,7 +17,7 @@ inductive Auth where
   | cookie
   | password (user password : String)
 
-abbrev stdio : IO.Process.StdioConfig := { stdin := .null, stdout := .null, stderr := .inherit }
+abbrev stdio : IO.Process.StdioConfig := { stdin := .piped, stdout := .null, stderr := .inherit }
 
 structure Node where
   dataDir : System.FilePath
@@ -50,10 +51,12 @@ def Node.callJson (node : Node) (wallet : Option String) (method : String)
     (params : Array String := #[]) : IO Json := do
   json s!"bitcoin-cli {method}" (← node.call wallet method params)
 
+/-- `-unsafesqlitesync` is Core's own option for tests: a wallet no longer waits for the disk, which
+on a slow one took longer than all else here, several syncs for each wallet and block. -/
 private def daemonArgs (dataDir : System.FilePath) (port : Nat) (auth : Auth) : Array String :=
   #["-regtest", "-server=1", "-networkactive=0", "-listen=0", "-dns=0", "-dnsseed=0", "-discover=0",
     "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", s!"-rpcport={port}", s!"-datadir={dataDir}",
-    "-fallbackfee=0.0001", "-txindex=1", "-printtoconsole=0", "-debug=rpc"] ++
+    "-fallbackfee=0.0001", "-txindex=1", "-unsafesqlitesync=1", "-printtoconsole=0", "-debug=rpc"] ++
     (match auth with
       | .cookie => #[]
       | .password user password => #[s!"-rpcuser={user}", s!"-rpcpassword={password}"])
@@ -108,26 +111,89 @@ private def lastLines (path : System.FilePath) (count : Nat) : IO String := do
     return String.intercalate "\n" (lines.drop (lines.length - count))
   catch _ => return ""
 
+/-- The file system in memory, and the MiB it must have free. A node here takes about 20, and Core
+stops when fewer than 50 are left. -/
+def memory : String := "/dev/shm"
+def memoryNeeded : Nat := 128
+
+/-- The MiB this user can write in memory, zero when the host offers none. -/
+def memoryFree : IO Nat := do
+  unless (← run "test" #["-d", memory, "-a", "-w", memory] 5).exitCode == 0 do return 0
+  let r ← run "df" #["--output=avail", "--block-size=1M", memory] 5
+  match (r.stdout.trimAscii.toString.splitOn "\n").getLast!.trimAscii.toString.toNat? with
+  | some free => return free
+  | none => fail "free memory" r.describe
+
+/-- Makes the node's directory under `$1`, prints it, and removes it once this suite says `done` or
+is gone, killed or not. It runs in its own session and ignores the signals that end the suite. Each
+other line it reads is the process of a node about to start. Only a process that still works in this
+directory is that node: its number may have gone to another one since. -/
+private def keeper : String := "trap '' HUP INT TERM PIPE
+dir=$(mktemp -d \"$1/regtest.XXXXXX\") || exit 1
+printf '%s\\n' \"$dir\"
+node=
+while read -r line && [ \"$line\" != done ]; do node=$line; done
+is_node() { [ -n \"$node\" ] && [ \"/proc/$node/cwd\" -ef \"$dir\" ]; }
+for signal in TERM KILL; do
+  if is_node; then kill -$signal \"$node\"; fi
+  tenths=0
+  while [ $tenths -lt 300 ] && is_node; do sleep 0.1; tenths=$((tenths + 1)); done
+done
+rm -rf -- \"$dir\""
+
+/-- Run `action`, then `cleanup` whether or not it failed. When both fail, the error of `action` is
+the one thrown and that of `cleanup` is printed. -/
+private def cleaning {α : Type} (cleanup : IO Unit) (action : IO α) : IO α := do
+  let result ← try action catch e =>
+    try cleanup catch late => IO.eprintln late.toString
+    throw e
+  cleanup
+  return result
+
+/-- Run `action` with a fresh directory for nodes and a way to name the process of the next one. -/
+private def withDataDir {α : Type} (action : System.FilePath → (String → IO Unit) → IO α) : IO α := do
+  let parent ← if (← memoryFree) ≥ memoryNeeded then pure memory
+    else pure ((← IO.getEnv "TMPDIR").getD "/tmp")
+  let child ← IO.Process.spawn {
+    cmd := "sh", args := #["-c", keeper, "sh", parent]
+    stdin := .piped, stdout := .piped, stderr := .inherit, setsid := true }
+  let tell := fun line => do child.stdin.putStrLn line; child.stdin.flush
+  let cleanup := do
+    try tell "done" catch _ => pure ()
+    unless (← child.wait) == 0 do fail "regtest node" s!"its directory in {parent} could not be made or removed"
+  cleaning cleanup do
+    let dir := (← child.stdout.getLine).trimAscii.toString
+    -- Also refuses a parent whose name holds a line break: only its first line would be read.
+    unless dir.startsWith s!"{parent}/regtest." do fail "regtest node" s!"no directory in {parent}"
+    action dir tell
+
 /-- Run `action` against a fresh node, then stop the node and delete its directory, also when
-`action` fails. The end of the node's log is printed on failure. -/
+`action` fails. The end of the node's log is printed on failure. A node starts only once its process
+is named, so a suite killed in between leaves none behind. -/
 def withNode {α : Type} (auth : Auth) (action : Node → IO α) : IO α :=
-  IO.FS.withTempDir fun dataDir => do
+  withDataDir fun dataDir name => do
     for attempt in [:5] do
       let dir := dataDir / s!"node{attempt}"
       IO.FS.createDirAll dir
       let dir ← IO.FS.realPath dir
       let port ← choosePort
       let reaped ← IO.mkRef false
-      let child ← IO.Process.spawn
-        { toStdioConfig := stdio, cmd := "bitcoind", args := daemonArgs dir port auth }
+      let child ← IO.Process.spawn {
+        toStdioConfig := stdio, cwd := dataDir, cmd := "sh"
+        args := #["-c", "read -r _ && exec bitcoind \"$@\"", "sh"] ++ daemonArgs dir port auth }
       let node : Node := { dataDir := dir, port, auth, child, reaped }
-      try
-        if ← ready node then return ← action node
-        IO.eprintln s!"regtest node did not become ready:\n{← lastLines node.logPath 30}"
-      catch e =>
-        IO.eprintln s!"regtest node log, last lines:\n{← lastLines node.logPath 30}"
-        throw e
-      finally stop node
+      let result ← cleaning (stop node) do
+        name (toString child.pid)
+        child.stdin.putStrLn "start"
+        child.stdin.flush
+        try
+          if ← ready node then return some (← action node)
+          IO.eprintln s!"regtest node did not become ready:\n{← lastLines node.logPath 30}"
+          return none
+        catch e =>
+          IO.eprintln s!"regtest node log, last lines:\n{← lastLines node.logPath 30}"
+          throw e
+      if let some result := result then return result
     fail "regtest node" "bitcoind did not answer RPC on five ports"
 
 /-- The RPC methods the node has served so far, in order, from its own log. -/
@@ -188,9 +254,11 @@ def Node.outputs (node : Node) (txid : String) : IO (Array Coin) := do
       address := ← str (← field output "scriptPubKey") "address" }
   return found
 
+/-- At most ten blocks for each call, so that one call on a slow disk stays inside its limit. -/
 def Node.mine (node : Node) (blocks : Nat := 1) : IO Unit := do
   let address ← node.call (some "miner") "getnewaddress"
-  let _ ← node.call none "generatetoaddress" #[toString blocks, address]
+  for mined in [0:blocks:10] do
+    let _ ← node.call none "generatetoaddress" #[toString (min 10 (blocks - mined)), address]
 
 /-- Pay each address its amount in one transaction from the miner's wallet, leaving it
 unconfirmed. The coins come back in the order of `payments`. -/

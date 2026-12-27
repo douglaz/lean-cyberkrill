@@ -16,12 +16,13 @@ private def failedWith {α : Type} (start : String) : Except Error α → Bool
   | .error e => e.message.startsWith start
   | .ok _ => false
 
-private def priced : Except Error (Option Rat) → Option Rat
-  | .ok price => price
-  | .error _ => none
+private def priced : Except Error DayPrice → Option Rat
+  | .ok (.found price) => some price
+  | _ => none
 
-private def noPrice : Except Error (Option Rat) → Bool
-  | .ok none => true
+private def noPrice (result : Except Error DayPrice) (status : Option UInt32 := some 404) : Bool :=
+  match result with
+  | .ok (.missing actual) => actual == status
   | _ => false
 
 private def numberAt (value : Json) (path : List String) : Option Rat :=
@@ -313,10 +314,10 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
   check "no price for an error status" (noPrice result &&
     (← urls.get) == #["/status-404?date=31-01-2024"] && (← sleeps.get) == #[300] &&
     (← agents.get) == #["cyberkrill/1.4.1"])
-  check "no price for a throttled lookup" (noPrice (← lookup "/status-429" "2024-01-31"))
+  check "no price for a throttled lookup" (noPrice (← lookup "/status-429" "2024-01-31") (some 429))
   -- A date that is not a day asks nothing.
   let result ← lookup "/status-404" "unknown"
-  check "no price for an unknown day" (noPrice result && (← urls.get).isEmpty && (← sleeps.get).isEmpty)
+  check "no price for an unknown day" (noPrice result none && (← urls.get).isEmpty && (← sleeps.get).isEmpty)
   -- A success that is not JSON is an error, not a missing price.
   check "an answer that is not JSON" (failedWith "dcaHistoryJson: JSON parse" (← lookup "/empty" "2024-01-31"))
   -- Only the final head's Location is followed: the interim head's fields are not seen.
@@ -335,7 +336,7 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
   check "eleven redirects" (failedWith "dcaHistoryTransport: redirect limit" result &&
     (← urls.get).size == 11 && (← sleeps.get) == #[300])
   -- A redirect status without a Location is the answer itself.
-  check "a redirect status without a Location" (noPrice (← lookup "/status-302" "2024-01-31"))
+  check "a redirect status without a Location" (noPrice (← lookup "/status-302" "2024-01-31") (some 302))
   -- No connection at all is an error.
   let closedUrl := s!"http://127.0.0.1:{endpoint.closedPort}/x"
   let closed : Context := { history := closedUrl, sleep := fun _ => pure () }
@@ -352,20 +353,21 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
     let run := fun (coins : Array Utxo) => do
       urls.set #[]
       warnings.set #[]
-      DcaReport.report args (context "/status-404") warn (backend (some "dir")) coins
+      DcaReport.report args (context "/status-429") warn (backend (some "dir")) coins
     -- No price for today, cached or found: the report fails, with no warning about any coin.
     let result ← run #[bought]
-    check "missing current price" (failedWith "dcaCurrentPrice:" result &&
-      (← urls.get) == #["/status-404?date=02-01-2024"] && (← warnings.get).isEmpty)
+    check "missing current price" (failedWith ("dcaCurrentPrice: Failed to fetch current price " ++
+        "(the price history answered status 429)") result &&
+      (← urls.get) == #["/status-429?date=02-01-2024"] && (← warnings.get).isEmpty)
     writeCache directory "usd" "2024-01-02" 30000 warn
     writeCache directory "usd" "2024-01-01" (40001 / 2) warn
     let result ← run #[bought, unpriced]
     let report ← getOk "report with a missing day" result
     let coins := (report.getObjValAs? (Array Json) "utxos").toOption.getD #[]
     check "missing purchase price" (
-      (← warnings.get) == #["No historical price found for 2023-12-31\n",
+      (← warnings.get) == #["No historical price found for 2023-12-31 (the price history answered status 429)\n",
         "The profit leaves out coins without a purchase price: 1, holding 0.5 BTC\n"] &&
-      (← urls.get) == #["/status-404?date=31-12-2023"] && coins.size == 2 &&
+      (← urls.get) == #["/status-429?date=31-12-2023"] && coins.size == 2 &&
       numberAt coins[0]! ["cost_basis"] == some (120003 / 4) &&
       nullAt coins[1]! "price_at_purchase" && nullAt coins[1]! "cost_basis" &&
       numberAt report ["metrics", "total_invested"] == some (120003 / 4) &&
@@ -383,9 +385,9 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
     let dedup ← getOk "report deduplication and cleared stale price" result
     let dedupCoins := (dedup.getObjValAs? (Array Json) "utxos").toOption.getD #[]
     check "dedup dates and cleared stale price" (
-      (← urls.get) == #["/status-404?date=31-12-2023"] &&
-      (← warnings.get) == #["No historical price found for 2023-12-31\n",
-        "No historical price found for 2023-12-31\n",
+      (← urls.get) == #["/status-429?date=31-12-2023"] &&
+      (← warnings.get) == #["No historical price found for 2023-12-31 (the price history answered status 429)\n",
+        "No historical price found for 2023-12-31 (the price history answered status 429)\n",
         "The profit leaves out coins without a purchase price: 2, holding 1 BTC\n"] &&
       dedupCoins.size == 3 &&
       numberAt dedupCoins[0]! ["price_at_purchase"] == some 30000 &&

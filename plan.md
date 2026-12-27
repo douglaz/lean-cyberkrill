@@ -51,14 +51,15 @@ Words such as Reference, Equivalent, Proof, Published vector, Local suite and Li
   with no internet. It runs on every change.
   - In place: `packages/cyberkrill/CyberkrillTests/LocalSuite.lean`, a Lean
     executable that `nix flake check` runs as `checks.x86_64-linux.local`, beside `checks.x86_64-linux.default`.
-  - It starts Bitcoin Core 31.1 in a temporary directory, once with cookie authentication and once with a user
-    and password, and stops and removes it whether or not the checks pass.
+  - It starts Bitcoin Core 31.1 once with cookie authentication and once with a user and password, and stops
+    and removes it whether or not the checks pass. Its data is in memory (`/dev/shm`) when the host offers it,
+    else in the temporary directory.
   - The node creates every wallet and key during the run, and the frozenkrill exports are written from its
     public keys. Nothing is committed.
   - Core signs, finalizes, accepts and mines every PSBT the binary builds.
   - `onchain-dca-report` runs against coins mined on known days, with every price it needs already in
     `--cache-dir`, so that it reaches nothing but the node. A day without a price cannot be shown without a
-    service, so that warning is checked in `lake test` against the localhost endpoint's 404.
+    service, so that warning is checked in `lake test` against the localhost endpoint's 429.
 - **Live suite, required for v1.** End-to-end tests against the public price feeds, LNURL services, Fedimint
   guardians and CoinGecko's price history. It runs daily and on demand, checks sanity rather than exact output, sends no funds and never
   blocks a change.

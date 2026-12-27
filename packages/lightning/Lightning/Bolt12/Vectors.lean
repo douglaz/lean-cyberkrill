@@ -47,6 +47,11 @@ example : (validate curve (priced (List.replicate 8 0xff) [⟨6, "USD".toUTF8.da
 example : validate curve [⟨6, "USD".toUTF8.data.toList⟩, ⟨22, issuer.data.toList⟩] =
     .error "BOLT12 currency requires an amount" := by decide +kernel
 
+-- `decode` never passes these on: an amount given twice, and a description before the amount.
+example : validate curve (⟨8, [1]⟩ :: priced [2] []) = .error orderError := by decide +kernel
+example : validate curve [⟨10, [97]⟩, ⟨8, [1]⟩, ⟨22, issuer.data.toList⟩] = .error orderError := by
+  decide +kernel
+
 example : parseField curve ⟨8, []⟩ = .error "zero BOLT12 amount" := by decide +kernel
 
 example : parseField curve ⟨2, []⟩ = .error "empty BOLT12 chains" := by decide +kernel
