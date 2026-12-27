@@ -12,7 +12,7 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 
 | Command | Notes for migration |
 |---|---|
-| `version` | Prints `{"version":"1.4.0"}`, the port's own version. The Reference at that commit prints `0.2.0`. |
+| `version` | Prints `{"version":"1.4.1"}`, the port's own version. The Reference at that commit prints `0.2.0`. |
 | `convert-amount` | Exact amounts. Fiat goes through nine price feeds with a quorum of three, as in the Reference. Takes `--timeout` and `--connect-timeout`. |
 | `generate-mnemonic` | Same JSON (`mnemonic`, `words`, `entropy_bits`). `-o` creates a new owner-only file. |
 | `ln-decode-invoice` | Stricter BOLT #11 checks. |
@@ -85,8 +85,10 @@ Missing output folders and output paths that name directories are still caught b
 by the commands that check their paths early. When a symbolic link is the final component and its
 target is inside a missing folder, the command fails when writing the result. With `-o link/report`,
 if `link` points to a missing folder, the command refuses the path before the request.
-An output file that the command also read is refused (`outputIsInput`); the Reference overwrites it.
-[Output files](cli-usage.md#output-files) covers the direct-write cases and private files.
+An ordinary output file that is also an input of the command is refused (`outputIsInput`); the Reference
+overwrites it.
+[Output files](cli-usage.md#output-files) lists what counts as an input, the direct-write cases and
+private files.
 
 ### PSBTs
 
@@ -172,7 +174,7 @@ be at most 1 MiB.
   `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. Core needs
   `txindex=1`.
 - Prices come from CoinGecko's history, one lookup per purchase day, 300 ms apart, with at most ten
-  redirects, sending `User-Agent: cyberkrill/1.4.0`. Today's price is required
+  redirects, sending `User-Agent: cyberkrill/1.4.1`. Today's price is required
   (`dcaCurrentPrice`). A day without a price leaves `price_at_purchase` and `cost_basis` `null`
   with a warning on stderr. Such a coin is left out of `unrealized_profit` and `profit_percentage`,
   where the Reference counts its whole value as profit. The `metrics` fields `unpriced_count` and
