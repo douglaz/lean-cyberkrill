@@ -1196,8 +1196,8 @@ def main : IO UInt32 := do
       let address ← node.call (some "spend") "getnewaddress"
       authRefusals ctx node address
       listDescriptors ctx node
-      unwatchedDescriptors ctx node
       fundFromDescriptor ctx node
+      unwatchedDescriptors ctx node
       multisigDescriptors ctx node
     withNode (.password "local-suite" password) (txindex := false) fun node => do
       node.prepare
