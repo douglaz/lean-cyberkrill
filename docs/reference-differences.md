@@ -92,7 +92,7 @@ reason is one of these.
   accepts, and `onchain-move-utxos` would count its value twice.
 - A recipient given twice in `--outputs` is refused with `duplicateOutput`, before any request. Two
   spellings of one address, such as bech32 in upper and in lower case, are one recipient. The Reference
-  keeps the last amount and leaves the others to the fee or to change.
+  pays only the last amount.
 - A fee above 10,000 sat/vB is refused with `feeTooHigh` unless `--allow-high-fee` is given.
 - The Reference sizes every input in `onchain-move-utxos` as P2WPKH and every output script as
   22 bytes. The port uses the selected inputs' scripts and the destination's script length.
@@ -101,9 +101,9 @@ reason is one of these.
 - `onchain-move-utxos` reads the value and script of each input from the raw previous transaction and
   refuses the node's answer when that transaction does not have the txid asked for. The Reference
   uses the value the node decoded.
-- Change of `onchain-create-funded-psbt` goes to the
-  [second branch of a multipath descriptor](cli-usage.md#where-change-goes) or the command is refused.
-  The Reference leaves the choice to Core's wallet when it finds no change address.
+- When a descriptor in `--inputs` of `onchain-create-funded-psbt` is multipath, change goes to
+  [its second branch](cli-usage.md#where-change-goes) or the command is refused. The Reference leaves the
+  choice to Core's wallet when it finds no change address. Without a multipath descriptor, both do.
 
 **LNURL**
 - URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,
