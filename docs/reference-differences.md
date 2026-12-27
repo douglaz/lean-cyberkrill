@@ -116,7 +116,7 @@ reason is one of these.
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
   that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason.
-- `version` prints the port's own version, `1.4.0`. The Reference at its pinned commit prints `0.2.0`.
+- `version` prints the port's own version, `1.4.1`. The Reference at its pinned commit prints `0.2.0`.
 
 **Services**
 - Before listing a descriptor's coins, both ask Bitcoin Core to import the descriptor and carry on if
@@ -177,7 +177,7 @@ The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-
 - `unrealized_profit` and `profit_percentage` cover only coins whose purchase price is known. The
   Reference counts the whole value of the others as profit. `unpriced_count` and `unpriced_btc` in
   `metrics` are additions that say how many coins and how much bitcoin are left out.
-- A price lookup sends `User-Agent: cyberkrill/1.4.0`. CoinGecko answers a request without one
+- A price lookup sends `User-Agent: cyberkrill/1.4.1`. CoinGecko answers a request without one
   with status 403, which is read as a day without a price.
   It sends no `Referer` on a redirect.
 - `--currency` is one to sixteen ASCII letters or digits (`invalidCurrency` otherwise), since it

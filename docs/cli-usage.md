@@ -222,7 +222,8 @@ be a price file that the report read or has just saved. Such an output is refuse
 and the file stays as it was. Another spelling of the path, a symbolic link and a hard link are
 recognized. A terminal, a pipe or another device may be both. The check is made when the output is
 written, so with `--psbt-output` the raw PSBT may already be saved. It cannot protect a file that is
-moved or linked elsewhere while the command runs.
+moved or linked elsewhere while the command runs, and it does not cover the certificate bundle that
+`SSL_CERT_FILE` names.
 
 Some outputs cannot be replaced that way and are written directly, so a failed write can leave them
 incomplete:
@@ -241,7 +242,8 @@ incomplete:
 
 If the program is killed during a replacement, a `.cyberkrill-*.tmp` file may stay in the folder.
 
-`generate-mnemonic -o` and `fm-decode-ecash -o` create owner-only files and refuse existing paths.
+`generate-mnemonic -o` and `fm-decode-ecash -o` only ever create a new owner-only file. When the path
+exists, as an input file does, they stop with `outputPathExists`.
 
 ## Time limits
 
