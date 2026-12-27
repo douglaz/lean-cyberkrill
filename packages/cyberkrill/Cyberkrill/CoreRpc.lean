@@ -19,6 +19,8 @@ refused the request. -/
 inductive Error where
   | transport
   | timeout
+  /-- The reply is larger than this many bytes. -/
+  | tooLarge (limit : Nat)
   | http (status : UInt32)
   | rpc (code : Option Int) (message : Option String)
   | malformed
@@ -95,6 +97,7 @@ def sanitizeMessage (message : String) : String :=
 def Error.message : Error → String
   | .transport => "rpcTransport: HTTP transport failed"
   | .timeout => "rpcTimeout: Core did not answer within the time limit"
+  | .tooLarge limit => s!"rpcTooLarge: Core's reply is larger than the limit of {limit} bytes"
   | .http status => s!"rpcHttp: HTTP {status}"
   | .rpc code message =>
     let detail := (message.map sanitizeMessage).filter (!·.isEmpty)
@@ -153,7 +156,7 @@ def resolveAuth (flags : RpcFlags) : IO (Option (String × String)) := do
 structure Client where
   url : String
   auth : Option (String × String) := none
-  /-- Inclusive response-body byte limit; callers can raise it for larger Core results. -/
+  /-- Inclusive response-body byte limit, for the calls that `growing` does not name. -/
   maxResponseBytes : USize := 1048576
   /-- Deadline for connecting, in milliseconds: the HTTP client's own default. -/
   connectTimeoutMs : UInt32 := 5000
@@ -206,18 +209,27 @@ def wireFields : Std.DTreeMap.Internal.Impl String (fun _ => Json) →
     .inner size key (wireJson value) (wireFields left) (wireFields right)
 end
 
+/-- The calls whose answer grows with the coins of the wallet or with a transaction someone else made,
+up to a thousand bytes for each coin. -/
+def growing : List String := ["listunspent", "getrawtransaction", "scantxoutset"]
+
+/-- What a call that got no whole reply reports. -/
+def callError : HttpRust.Error → Error
+  | .timeout .. => .timeout
+  | .tooLarge limit => .tooLarge limit.toNat
+  | _ => .transport
+
 def Client.call (client : Client) (method : String) (params : Array Json)
     (mapResult : String → Json → Json := fun _ value => value) : IO (Except Error Json) := do
   let body := Json.mkObj [("jsonrpc", .str "2.0"), ("id", .str "cyberkrill"),
     ("method", .str method), ("params", .arr params)]
   match ← HttpRust.request {
       method := .post, url := client.url, basicAuth := client.auth,
-      maxResponseBytes := client.maxResponseBytes,
+      maxResponseBytes := if growing.contains method then 16777216 else client.maxResponseBytes,
       connectTimeoutMs := client.connectTimeoutMs,
       totalTimeoutMs := client.totalTimeoutMs,
       headers := #[("Content-Type", "application/json")], body := some (wireJson body).compress.toUTF8 } with
-  | .error (.timeout ..) => return .error .timeout
-  | .error _ => return .error .transport
+  | .error e => return .error (callError e)
   | .ok response =>
     return (decodeResponse response).map (fun value =>
       mapResult ((String.fromUTF8? response.body).getD "") value)

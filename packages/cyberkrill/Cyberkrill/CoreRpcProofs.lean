@@ -451,6 +451,9 @@ example : positionNumber "12,".toList = some [','] ∧ positionNumber "-1}".toLi
 example : positionNumber "-0,".toList = none ∧ positionNumber "1.0,".toList = none ∧
     positionNumber "1e0,".toList = none ∧ positionNumber "1".toList = none := by decide
 
+-- A reply over the limit is named with the limit, not reported as a broken connection.
+example (limit : USize) : callError (.tooLarge limit) = .tooLarge limit.toNat := rfl
+
 -- An import counts only when every entry says so; otherwise there is a reason to report.
 example : (importRefusal (.ok #[Json.mkObj [("success", .bool true)]]) == none &&
     importRefusal (.ok #[Json.mkObj [("success", .bool true)], Json.mkObj [("success", .bool false),

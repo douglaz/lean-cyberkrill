@@ -160,7 +160,9 @@ are under [Time limits](cli-usage.md#time-limits). They include 2 seconds per in
 60 seconds per guardian request. A slow service that the Reference waited for can now time out
 (`rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or `timeout` in a transport error); raise
 `--timeout` if needed. A reply to an invoice, guardian, Bitcoin Core or price-history request may
-be at most 1 MiB, except that Core's `scantxoutset` answer may be 16 MiB.
+be at most 1 MiB, except that Core's answer to `listunspent`, `getrawtransaction` and `scantxoutset` may
+be 16 MiB. A larger answer from Core is refused with `rpcTooLarge`, which names the limit; up to `v1.5.1`
+that was `rpcTransport`, and only `scantxoutset` had the higher limit.
 
 ### HTTPS certificates and the static binary
 

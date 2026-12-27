@@ -698,6 +698,12 @@ def multisigDescriptors (ctx : Context) (node : Node) : IO Unit := do
   ctx.expect "1001 multisig coins are listed"
     ((← nat listed "total_count") == 1001 && (← nat listed "total_amount_sats") == 1001000) (toString coins.size)
 
+  -- Twice as many in one reply take more than the 1 MiB that bounds most of Core's answers.
+  let _ ← node.payTo (addresses.map (·, 1000))
+  node.mine
+  let together ← ctx.succeeds "list 1001 multisig addresses in one request"
+    (listing node "watch" #["--addresses", String.intercalate "," addresses.toList])
+  ctx.expect "a listunspent reply over 1 MiB is read" ((← nat together "total_count") == 2002) together.compress
   let before := (← node.served).size
   ctx.refuses "no unused change address" (fund both) "changeAddressUnavailable"
   ctx.expect "nothing is funded without a change address"

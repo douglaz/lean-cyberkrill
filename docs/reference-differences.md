@@ -209,7 +209,8 @@ The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-
 seconds on a price lookup of `onchain-dca-report`. The port's defaults and the flags that change
 them are under [Time limits](cli-usage.md#time-limits). A reply to an invoice request, a guardian request, a
 Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB, and Core's answer to
-`scantxoutset`, which holds all coins of a branch, at most 16 MiB.
+`listunspent`, `getrawtransaction` and `scantxoutset`, which grows with the coins or the transaction, at
+most 16 MiB. A larger answer from Core is refused with `rpcTooLarge`.
 
 - JSON replies to `ln-generate-invoice`, `fm-fetch-config`, Bitcoin Core calls and
   `onchain-dca-report` price history, its cache files, and the invoice, invite and wallet-export

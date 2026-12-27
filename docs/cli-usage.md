@@ -130,6 +130,10 @@ When Core refuses a call, the command fails with Core's error code and message, 
 escape sequences are removed, other control characters and runs of spaces become one space, and
 it is cut at 200 characters, with `...` marking the cut.
 
+An answer from Core may be at most 1 MiB, and for `listunspent`, `getrawtransaction` and `scantxoutset`,
+which grow with the coins or the transaction, at most 16 MiB. A larger one fails with `rpcTooLarge` and the
+limit; ask for fewer addresses or coins at a time.
+
 ## Descriptors
 
 `onchain-list-utxos --descriptor`, `onchain-dca-report --descriptor` and `--inputs` of the commands

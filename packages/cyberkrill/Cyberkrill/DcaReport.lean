@@ -427,10 +427,8 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
     let mut results := #[]
     for branch in scanBranches do
       let object : CoreRpc.ScanObject := ⟨branch, if branch.contains '*' then some Descriptor.window else none⟩
-      -- One reply holds every coin of the branch, up to a thousand bytes for each.
-      let scan ← match ← context.call { client with maxResponseBytes := 16777216 }
-          "scantxoutset" #[.str "start", .arr #[object.json]] with
-        | .error e => return .error (failure e.message) | .ok scan => pure scan
+      let scan ← match ← call "scantxoutset" #[.str "start", .arr #[object.json]] with
+        | .error e => return .error e | .ok scan => pure scan
       let parsed ← match scanResult scan with
         | .error e => return .error e | .ok parsed => pure parsed
       results := results.push parsed
