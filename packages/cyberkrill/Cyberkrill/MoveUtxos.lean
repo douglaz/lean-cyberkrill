@@ -145,6 +145,19 @@ def readPrevout (input : CoreRpc.Input) : PsbtCommands.InputReply → Except Err
       throw (.onchain CoreRpc.Error.invalidResult.message)
     return (Amount.ofSats output.amount.toNat, ⟨output.scriptPubKey, outputAddress raw input.vout⟩)
 
+/-- What the node says of the coin an input spends: the transaction that made it, whose value and script
+the txid vouches for, or else the unspent output, which a node without an index of transactions still
+knows. When it knows neither, the error is its refusal of the transaction. -/
+def previous (client : CoreRpc.Client) (input : CoreRpc.Input) :
+    IO (Except Error PsbtCommands.InputReply) := do
+  match ← client.call "getrawtransaction" #[.str input.txid, .bool true] with
+  | .ok raw => return .ok (.rawTx raw input.vout)
+  | .error refusal =>
+    if refusal.refusedByCore || refusal == .http 403 then
+      if let .ok unspent ← client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true] then
+        if (unspent.getObjVal? "value").isOk then return .ok (.txout unspent)
+    return .error (.onchain refusal.message)
+
 private def walletScript (client : CoreRpc.Client) (address : Option String) :
     ExceptT Error IO Json := do
   let some address := address | return .null
@@ -181,7 +194,7 @@ def fetch (client : CoreRpc.Client) (args : Args) (maximum : Option Amount) :
   let mut values := #[]
   let mut prevouts : Std.HashMap (String × Nat) Prevout := {}
   for input in inputs do
-    let (amount, prevout) ← readPrevout input (← ExceptT.mk (PsbtCommands.coin client input))
+    let (amount, prevout) ← readPrevout input (← ExceptT.mk (previous client input))
     values := values.push (input, amount)
     prevouts := prevouts.insert (input.txid, input.vout) prevout
   let selection ← choose values maximum

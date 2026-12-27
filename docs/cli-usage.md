@@ -564,12 +564,11 @@ What `fee_sats` reports (subject to the witness-only and node-value caveat below
   lacks a justified value on any input is refused.
 - `onchain-move-utxos`: the planned fee given by `--fee` or calculated from an explicit or Augur
   fee rate. The single output is the selected total less that fee, and any input values carried in the
-  PSBT must match that total. Since Core's `createpsbt` puts no values in a PSBT, **the command trusts the
-  node** for the value and script of an unspent coin: they are what `gettxout` answers, as with
-  `onchain-create-psbt`. For a spent coin they come from the previous transaction the node returns
-  (`getrawtransaction`, which needs `-txindex`), and that transaction must hash to the txid of the input.
-  Up to `v1.5.1` they always came from there. Use a node you trust, and have the signer check the input
-  values: a node that names too low a value turns the rest into fee.
+  PSBT must match that total. The value and script of each input come from the previous transaction the
+  node returns, which must hash to the txid of the input. A node without `-txindex` has no such transaction
+  for a confirmed coin. **The command then trusts the node**: it takes what `gettxout` answers, as
+  `onchain-create-psbt` does. Versions up to `v1.5.1` failed there. Use a node you trust, and have the signer
+  check the input values: a node that names too low a value turns the rest into fee.
 
 `onchain-decode-psbt` shows an input's value only when the PSBT justifies it: a previous
 transaction must hash to the identifier the input names, and a witness output given beside it must

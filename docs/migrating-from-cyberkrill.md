@@ -78,8 +78,8 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
   script. The port predicts the size from the selected coins and the destination script. If a
   coin's size is unknown, use `--fee` to give the total.
 - `onchain-move-utxos` works on a node without `txindex=1` as long as the coins are unspent. The Reference
-  needs the index for confirmed coins, and so do versions up to `v1.5.1`. Value and script of a coin are then
-  the node's word, as with `onchain-create-psbt`.
+  needs the index for confirmed coins, and so do versions up to `v1.5.1`. Without the index,
+  value and script of a confirmed coin are the node's word, as with `onchain-create-psbt`.
 
 ### `generate-mnemonic`
 

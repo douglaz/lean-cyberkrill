@@ -777,8 +777,8 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
     let calls := (← node.served).extract before
     let message := s!"unknownInputSize: Cannot predict the size of input {unknownCoin.outpoint}; give the total with --fee\n"
     ctx.expect s!"move-utxos {name}"
-      (calls.filter (· != "gettxout") == expected &&
-        calls.takeWhile (· == "gettxout") == calls.filter (· == "gettxout") &&
+      (calls.filter (· != "getrawtransaction") == expected &&
+        calls.takeWhile (· == "getrawtransaction") == calls.filter (· == "getrawtransaction") &&
         (if refused then r.exitCode == 1 && r.stdout.isEmpty && r.stderr == message else r.exitCode == 0))
       s!"{calls}\n{r.describe}"
   for (kind, inputs, target, legacySlack) in [
@@ -796,13 +796,6 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
   let sent ← moved "move-utxos --fee-rate" byRate byRate rates none
   ctx.expect "move-utxos --fee-rate predicted the fee for the size Core measured"
     (feeFits sent.fee 3 sent) s!"fee {sent.fee}, vsize {sent.vsize}"
-  -- These coins are now spent, so value and script come from the transactions that made them.
-  node.indexed
-  let before := (← node.served).size
-  let again ← ctx.succeeds "move-utxos of spent coins" (move byRate rates)
-  ctx.expect "move-utxos reads a spent coin from its transaction" ((← nat again "fee_sats") == sent.fee &&
-    (← node.served).extract before == (Array.replicate 3 #["gettxout", "getrawtransaction"]).flatten ++ #["createpsbt"])
-    again.compress
   let byFee := coins.extract 3 5
   let _ ← moved "move-utxos --fee" byFee byFee #["--fee", "1000sats"] (some 1000)
   -- Given smallest first, a threshold of 0.4 BTC takes the 0.3 and the 0.2 BTC coins, largest
@@ -842,7 +835,8 @@ def withoutIndex (ctx : Context) (node : Node) : IO Unit := do
   let (hex, verdict) ← node.sign "spend" (← str moved "psbt")
   let fee ← nat moved "fee_sats"
   ctx.expect "move-utxos without txindex moves unspent coins, with the fee Core sees"
-    (((← node.served).extract before).take 4 == #["gettxout", "gettxout", "gettxout", "createpsbt"] &&
+    (((← node.served).extract before).take 6 == #["getrawtransaction", "gettxout", "getrawtransaction", "gettxout",
+        "getrawtransaction", "createpsbt"] &&
       spent == coins.map (·.outpoint) && outputs == #[(destination, 15000000 - fee)] &&
       (← sats (← field (← field verdict "fees") "base")) == fee) s!"{moved.compress}\n{verdict.compress}"
 
@@ -855,8 +849,8 @@ def withoutIndex (ctx : Context) (node : Node) : IO Unit := do
   node.mine
   let before := (← node.served).size
   ctx.refuses "move-utxos of spent coins without txindex" move "rpcError"
-  ctx.expect "a spent coin is looked up in its transaction"
-    ((← node.served).extract before == #["gettxout", "getrawtransaction"])
+  ctx.expect "a spent coin is looked up in both places"
+    ((← node.served).extract before == #["getrawtransaction", "gettxout"])
 
 /-- `onchain-check-signed` on what Core's wallet returns for each kind of coin, as PSBT and as final
 hex: signatures of type ALL are accepted, any other type and any other transaction are refused. -/
