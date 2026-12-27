@@ -109,6 +109,7 @@ private files.
   - `psbtFeeMismatch`: the input values the PSBT carries do not give the fee reported, or a funded
     PSBT lacks an input value.
   - `duplicateInput`: an outpoint given twice, or once and again through a descriptor.
+  - `duplicateOutput`: a recipient given twice in `--outputs`. The Reference pays the last amount alone.
   - `insufficientFunds`, `wholeSatRequired`.
   - `feeTooHigh`: a fee above **10,000 sat/vB**, Bitcoin Core's own default ceiling, for the size
     predicted from the inputs and outputs. **`--allow-high-fee`** accepts it.

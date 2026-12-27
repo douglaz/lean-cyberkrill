@@ -88,6 +88,9 @@ reason is one of these.
 - An outpoint given twice, or once and again through a descriptor, is refused with
   `duplicateInput`. Without the refusal Core builds a PSBT that spends it twice, which no node
   accepts, and `onchain-move-utxos` would count its value twice.
+- A recipient given twice in `--outputs` is refused with `duplicateOutput`, before any request. Two
+  spellings of one address, such as bech32 in upper and in lower case, are one recipient. The Reference
+  keeps the last amount and leaves the others to the fee or to change.
 - A fee above 10,000 sat/vB is refused with `feeTooHigh` unless `--allow-high-fee` is given.
 - The Reference sizes every input in `onchain-move-utxos` as P2WPKH and every output script as
   22 bytes. The port uses the selected inputs' scripts and the destination's script length.

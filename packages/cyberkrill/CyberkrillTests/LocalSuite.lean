@@ -473,6 +473,11 @@ def createPsbt (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir fun 
     ((← IO.FS.readFile raw) == "old PSBT" && (← IO.FS.readFile json) == "old report")
   ctx.refuses "create-psbt with an input given twice"
     (create coins[0]! 159998000 #["--inputs", coins[0]!.outpoint]) "duplicateInput"
+  let before := (← node.served).size
+  ctx.refuses "create-psbt with a recipient given twice" (psbtCommand node "onchain-create-psbt"
+    #["--inputs", coins[0]!.outpoint, "--outputs",
+      s!"{destination}:0.01btc,{destination}:0.01btc"]) "duplicateOutput"
+  ctx.expect "a repeated recipient asks the node nothing" ((← node.served).size == before)
   ctx.refuses "create-psbt with outputs above the input" (create coins[0]! 60000001 #[])
     "insufficientFunds"
   -- One input and two outputs are predicted at 141 virtual bytes.

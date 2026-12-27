@@ -698,12 +698,14 @@ def convertAmounts (services : Services) (values : Array (Bitcoin.Amount ⊕ Fia
   return .ok amounts
 
 private def outputsWith (services : Services) (text : String) (timeouts : TimeoutConfig)
-    (checkNetwork : Option Bitcoin.Address.Network := none) :
+    (net : Bitcoin.Address.Network) (checkAddresses : Bool) :
     IO (Except Error (Array (String × Bitcoin.Amount))) := do
   let parsed ← match PsbtCommands.prepareOutputs text with
     | .error e => return .error e
     | .ok parsed => pure parsed
-  if let some net := checkNetwork then
+  unless PsbtCommands.distinctRecipients net (parsed.map (·.1)) do
+    return .error PsbtCommands.duplicateOutput
+  if checkAddresses then
     for (address, _) in parsed do
       unless (Bitcoin.Address.decodeScript net address).isOk do
         return .error (.onchain "invalidOutputs: Expected an address on the selected network")
@@ -712,7 +714,7 @@ private def outputsWith (services : Services) (text : String) (timeouts : Timeou
     | .ok amounts => pure amounts
   return do
     let amounts ← amounts.mapM exactWholeSat
-    return PsbtCommands.collapseOutputs ((parsed.map (·.1)).zip amounts)
+    return (parsed.map (·.1)).zip amounts
 
 private def maximumWith (services : Services) (text : String) (timeouts : TimeoutConfig) :
     IO (Except Error Bitcoin.Amount) := do
@@ -884,8 +886,8 @@ def execute (version : String) (services : Services)
     if args.funded && args.inputs.isEmpty then
       return .error (.onchain "missingInputs: Provide inputs for Core funded PSBT creation")
     if let .error error := PsbtCommands.validateDescriptors args.funded args.inputs then return .error error
-    let net := if args.augur.isSome then (PsbtCli.network args.network).toOption else none
-    let outputs ← match ← outputsWith services args.outputs args.timeouts net with
+    let .ok net := PsbtCli.network args.network | return .error .invalidArguments
+    let outputs ← match ← outputsWith services args.outputs args.timeouts net args.augur.isSome with
       | .error e => return .error e
       | .ok outputs => pure outputs
     let (client, quote) ← match ← prepareFeeClient services args.rpc args.timeouts

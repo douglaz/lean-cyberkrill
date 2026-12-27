@@ -142,10 +142,7 @@ is accepted, remains open here. The proofs also leave elliptic-curve group-law a
 the correspondence of the modular arithmetic with a prime field unproved.
 
 The PSBT commands check the transaction against the request and reject fractional-satoshi
-input replies. Each recipient appears once in the destination map (`collapseOutputs_nodup`).
-Looking up any recipient gives its last-occurring amount, or no entry if it was absent
-(`collapseOutputs_last`). When all recipients are distinct, the array preserves their exact order
-and amounts (`collapseOutputs_distinct_eq`). Funded creation
+input replies. A recipient given twice is refused, which is tested, not proved. Funded creation
 checks the change index and the reported fee against the inspected PSBT. Price aggregation
 requires three positive quotes, uses the exact median, and stays between the second-lowest and
 second-highest prices. When federation endpoints imply an ID, `FetchConfig.validate` requires

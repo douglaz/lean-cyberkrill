@@ -96,21 +96,16 @@ def prepareOutputs (s : String) : Except Error (Array (String × (Amount ⊕ Fia
     if let .inl value := value then let _ ← exactWholeSat value
   return parsed
 
-/-- Creation's destination map is last-value-wins, after every conversion. -/
-def collapseOutputs (parsed : Array (String × Amount)) : Array (String × Amount) := Id.run do
-  let mut outputs := #[]
-  for (address, value) in parsed do
-    outputs := (outputs.filter (fun (key, _) => key != address)).push (address, value)
-  return outputs
+def duplicateOutput : Error :=
+  .onchain "duplicateOutput: A recipient is given more than once; give each one its total amount"
 
-/-- Pure Bitcoin-only adapter for callers without a quote capability. -/
-def parseOutputs (s : String) : Except Error (Array (String × Amount)) := do
-  let mut outputs := #[]
-  for (address, value) in ← prepareOutputs s do
-    match value with
-    | .inl value => outputs := outputs.push (address, value)
-    | .inr _ => throw .fiatNotSupported
-  return collapseOutputs outputs
+/-- No recipient is named twice. Two spellings of one script on this network, such as bech32 in upper
+and in lower case, are one recipient. Text that is no address there is compared as written. -/
+def distinctRecipients (net : Address.Network) (outputs : Array String) : Bool :=
+  let recipient := fun address : String => match Address.decodeScript net address with
+    | .ok script => Sum.inl script
+    | .error _ => .inr address
+  decide (outputs.toList.map recipient).Nodup
 
 private def rpc {α : Type} (action : IO (Except CoreRpc.Error α)) : IO (Except Error α) := do
   return (← action).mapError (fun e => .onchain e.message)

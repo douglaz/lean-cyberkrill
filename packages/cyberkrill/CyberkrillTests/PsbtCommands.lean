@@ -53,12 +53,17 @@ def psbtBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
     check "PSBT u32 accepts" ((PsbtCommands.unsigned32 value).isSome)
   for value in ["", " ", " 1", "1 ", "1_0", "++1", "+-1", "-1", "4294967296", "١"] do
     check "PSBT u32 refuses" ((PsbtCommands.unsigned32 value).isNone)
-  let result := PsbtCommands.parseOutputs "destination:1msat,other:1USD"
-  check "PSBT precision before fiat" (result matches .error .wholeSatRequired)
-  check "PSBT parse entries before precision" (PsbtCommands.parseOutputs "destination:1msat,broken" matches .error (.onchain _))
-  check "PSBT duplicate output keeps last amount"
-    ((PsbtCommands.parseOutputs "destination:2sats,destination:1sat").toOption ==
-      some #[("destination", ⟨1000⟩)])
+  -- A repeated recipient is refused before a price, a client or a request. Bech32 is one address in
+  -- upper and in lower case.
+  let address ← getOk "an address" (Bitcoin.Address.encodeScript .regtest ⟨#[0, 20] ++ Array.replicate 20 5⟩)
+  for command in ["onchain-create-psbt", "onchain-create-funded-psbt"] do
+    for outputs in [s!"{address}:1sat,{address}:2sats", s!"{address}:1sat,other:1sat,{address.toUpper}:1USD",
+        "unknown:1sat,unknown:1sat"] do
+      events.set []
+      let (status, out, err) ← runCase base [command, "--network", "regtest", "--inputs", "synthetic:0",
+        "--outputs", outputs]
+      check s!"PSBT repeated recipient {outputs}: {err}" (status == 1 && out.isEmpty &&
+        err.startsWith "duplicateOutput:" && (← events.get).isEmpty)
   for outputs in ["destination:1,234USD", "destination:1,234USD\u00a0",
       "destination:1,234USD\u2003,other:1sat"] do
     check "PSBT scanner accepts grouped fiat and trailing whitespace" (PsbtCommands.prepareOutputs outputs).isOk
