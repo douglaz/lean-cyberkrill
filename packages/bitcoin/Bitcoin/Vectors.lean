@@ -14,6 +14,7 @@ import Bitcoin.Fee
 import Bitcoin.Hex
 import Bitcoin.Psbt.Proofs
 import Bitcoin.Psbt.InspectProofs
+import Bitcoin.Psbt.SignedProofs
 import Bitcoin.Slip132
 import Bitcoin.TransactionProofs
 
@@ -212,6 +213,31 @@ example : matchesRequest (.funded (some change) (some 0)) asked funded = false �
       false ∧
     matchesRequest (.funded none (some 1)) asked
       (answer [first, second] #[pay 5000 1, pay 42 9, pay 700 2, pay 1 8]) = false := by decide +kernel
+
+-- A signed transaction: accepted as built, refused for each changed field, for a signature that leaves
+-- something open, and when nothing is signed. The published signed vectors run in the app's `lake test`.
+private def built : Transaction := answer [first, second] #[pay 5000 1, pay 700 2]
+private def anyDer (_ : ByteArray) : Bool := true
+private def signedAs (tx : Transaction) (hashType : UInt8) : Filled :=
+  .ofRaw ⟨tx, [[], [⟨#[0x30, hashType]⟩]]⟩
+example : firstChange built built = none ∧ checkSigned anyDer ⟨built, []⟩ (signedAs built 1) =
+    .ok [⟨.unsigned, [], []⟩, ⟨.final, [], [.ecdsa ⟨#[0x30, 1]⟩]⟩] := by decide +kernel
+example : firstChange built { built with version := 1 } = some (.version 2 1) ∧
+    firstChange built { built with locktime := 1 } = some (.locktime 0 1) ∧
+    firstChange built (answer [first, first] built.outputs) = some (.outpoint 1 second first) ∧
+    firstChange built (answer [first] built.outputs) = some (.inputCount 2 1) ∧
+    firstChange built { built with inputs := built.inputs.map ({ · with sequence := 5 }) } =
+      some (.sequence 0 0xffffffff 5) ∧
+    firstChange built (answer [first, second] #[pay 5000 1, pay 701 2]) = some (.amount 1 700 701) ∧
+    firstChange built (answer [first, second] #[pay 5000 9, pay 700 2]) =
+      some (.script 0 ⟨#[0x00, 0x14, 1]⟩ change) ∧
+    firstChange built (answer [first, second] #[pay 5000 1]) = some (.outputCount 2 1) := by
+  decide +kernel
+example : checkSigned anyDer ⟨built, []⟩ (signedAs built 0x81) =
+      .error (.notForAll 1 (.ecdsa ⟨#[0x30, 0x81]⟩)) ∧
+    checkSigned anyDer ⟨built, []⟩ ⟨built, []⟩ = .error .notSigned ∧
+    checkSigned anyDer ⟨built, []⟩ (signedAs { built with locktime := 1 } 1) =
+      .error (.changed (.locktime 0 1)) := by decide +kernel
 
 end Inspect
 

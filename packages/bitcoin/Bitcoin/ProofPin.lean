@@ -12,6 +12,7 @@ import Bitcoin.ConvertBits
 import Bitcoin.Address
 import Bitcoin.Psbt.Proofs
 import Bitcoin.Psbt.InspectProofs
+import Bitcoin.Psbt.SignedProofs
 import Bitcoin.TransactionProofs
 import Bitcoin.Bip39
 import Bitcoin.Slip132
@@ -196,6 +197,37 @@ example : type_of% @Psbt.matchesRequest_spec = (∀ (mode : Psbt.Mode) (request 
           | some index => ∃ extra, (Psbt.payments tx)[index]? = some extra ∧
               ((Psbt.payments tx).eraseIdx index).Perm request.outputs ∧
               ∀ script, change = some script → extra.1 = script) := rfl
+
+/-! ## Signed transactions -/
+
+example : type_of% @Psbt.firstChange_eq_none = (∀ built signed : Transaction,
+    Psbt.firstChange built signed = none ↔
+      built.version = signed.version ∧ built.locktime = signed.locktime ∧
+      built.inputs.toList.map (fun input => (input.previousOutput, input.sequence)) =
+        signed.inputs.toList.map (fun input => (input.previousOutput, input.sequence)) ∧
+      built.outputs.toList.map (fun output => (output.scriptPubKey, output.amount)) =
+        signed.outputs.toList.map (fun output => (output.scriptPubKey, output.amount))) := rfl
+
+example : type_of% @Psbt.Signature.coversAll_iff = (∀ signature : Psbt.Signature,
+    signature.coversAll = true ↔ match signature with
+      | .ecdsa bytes => ∃ der : ByteArray, bytes = der.push 1
+      | .schnorr bytes => bytes.size = 64 ∨
+          bytes.size = 65 ∧ ∃ rest : ByteArray, bytes = rest.push 1) := rfl
+
+example : type_of% @Psbt.checkSigned_ok = (∀ (isDer : ByteArray → Bool)
+    (built signed : Psbt.Filled) (reports : List Psbt.InputReport),
+    Psbt.checkSigned isDer built signed = .ok reports ↔
+      Psbt.firstChange built.transaction signed.transaction = none ∧
+      (∀ entry ∈ built.inputs signed, ∀ a b, Psbt.inputValue? entry.1 entry.2.1 = some a →
+        Psbt.inputValue? entry.1 entry.2.2 = some b → a = b) ∧
+      reports = (built.inputs signed).map (fun (input, before, after) =>
+        Psbt.inputReport isDer input before after) ∧
+      (∃ report ∈ reports, report.progress ≠ .unsigned) ∧
+      ∀ report ∈ reports, ∀ signature ∈ report.records ++ report.final,
+        signature.coversAll = true) := rfl
+
+example : Psbt.InputReport.signatures = fun report =>
+    if report.progress = .final then report.final else report.records := rfl
 
 /-! ## BIP39 and SLIP-132 -/
 
