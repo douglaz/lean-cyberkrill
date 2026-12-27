@@ -349,7 +349,7 @@ chain Core reports.
 When you create a PSBT with a quote, the server decides the fee rate within the ceiling.
 Use a server you trust or run one yourself. Run
 [bitcoin-augur-rust](https://github.com/douglaz/bitcoin-augur-rust) `0.2.1` or later. Clients that
-never read their answers can block `0.2.0`. `0.1.0` does not name its network, so its quotes are refused, and it
+never read their answers can keep others from reaching `0.2.0`. `0.1.0` does not name its network, so its quotes are refused, and it
 can make its Bitcoin node run out of memory.
 If `rpcwhitelist` limits the server's user on the node, it must allow `getmempoolentry`.
 

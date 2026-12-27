@@ -182,8 +182,9 @@ destination_doc = "BOLT #11: ln-encode-invoice refuses a destination that is not
 refusals = {**dict.fromkeys(("L682", "L704", "L707", "L735"), ("invoiceFeatures:", features_doc)),
             "L762": ("destinationMismatch:", destination_doc)}
 for v in bolt11["valid"]:
-    lv, rv = row("ln-decode-invoice", v["name"], *both(["ln-decode-invoice", v["invoice"]]))
-    if lv[0] != "json" or rv[0] != "json":
+    lean_r, rust_r = both(["ln-decode-invoice", v["invoice"]])
+    lv, rv = row("ln-decode-invoice", v["name"], lean_r, rust_r)
+    if lean_r[0] != 0 or rust_r[0] != 0 or not (isinstance(lv[1], dict) and isinstance(rv[1], dict)):
         rows.append(("MISMATCH", "ln-decode-invoice", v["name"], "-", "-", "valid example refused"))
     else:
         # Both encoders sign the Reference's decoding of the same example with the example key.
@@ -192,7 +193,8 @@ for v in bolt11["valid"]:
         error, doc = refusals.get(v["name"], (None, None))
         named = error and lean_r[2].decode("utf-8", "replace").startswith(error)
         row("ln-encode-invoice", v["name"], lean_r, rust_r,
-            lambda lc, lv, rc, rv: doc if named and lc != 0 and rc == 0 else None, must_differ=bool(error))
+            lambda lc, lv, rc, rv: doc if named and lc != 0 and rc == 0 and rv[0] == "text"
+            and rv[1].startswith("ln") else None, must_differ=bool(error))
 for v in bolt11["invalid"]:
     row("ln-decode-invoice", f"invalid {v['name']}", *both(["ln-decode-invoice", v["invoice"]]))
 
