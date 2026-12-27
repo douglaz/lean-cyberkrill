@@ -12,7 +12,7 @@ inductive Error where
   | fiatNotSupported | lessThanOneSat | wholeSatRequired | feeUnitRequired
   | invalidArguments | invalidUnit | invalidWordCount
   | entropyFailure | shortEntropy | outputFailure | outputPathExists | outputIsInput
-  | inputFailure | invalidInvoiceJson | badPublicKey | badPrivateKey
+  | inputFailure | invalidInvoiceJson | badPublicKey | badPrivateKey | destinationMismatch
   | privateKeyConflict | stdinConflict | signedStdinConflict | keyReadFailure
   | ecashArguments | ecashName
   | ecash (reason : FedimintInvite.PartError)
@@ -45,6 +45,8 @@ def Error.message : Error → String
   | .invalidInvoiceJson => "invalidInvoiceJson: Invalid invoice description"
   | .badPublicKey => "badPublicKey: Invalid public key"
   | .badPrivateKey => "badPrivateKey: Invalid signing key"
+  | .destinationMismatch =>
+    "destinationMismatch: The destination is not the public key of the signing key"
   | .privateKeyConflict => "privateKeyConflict: Use either --private-key or --private-key-file"
   | .stdinConflict => "stdinConflict: The invoice JSON and the signing key cannot both come from stdin"
   | .signedStdinConflict =>

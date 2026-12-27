@@ -12,7 +12,7 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 
 | Command | Notes for migration |
 |---|---|
-| `version` | Prints `{"version":"1.5.0"}`, the port's own version. The Reference at that commit prints `0.2.0`. |
+| `version` | Prints `{"version":"1.5.1"}`, the port's own version. The Reference at that commit prints `0.2.0`. |
 | `convert-amount` | Exact amounts. Fiat goes through nine price feeds with a quorum of three, as in the Reference. Takes `--timeout` and `--connect-timeout`. |
 | `generate-mnemonic` | Same JSON (`mnemonic`, `words`, `entropy_bits`). `-o` creates a new owner-only file. |
 | `ln-decode-invoice` | Stricter BOLT #11 checks. |
@@ -109,6 +109,7 @@ private files.
   - `psbtFeeMismatch`: the input values the PSBT carries do not give the fee reported, or a funded
     PSBT lacks an input value.
   - `duplicateInput`: an outpoint given twice, or once and again through a descriptor.
+  - `duplicateOutput`: a recipient given twice in `--outputs`. The Reference pays the last amount alone.
   - `insufficientFunds`, `wholeSatRequired`.
   - `feeTooHigh`: a fee above **10,000 sat/vB**, Bitcoin Core's own default ceiling, for the size
     predicted from the inputs and outputs. **`--allow-high-fee`** accepts it.
@@ -141,6 +142,8 @@ private files.
   is trimmed. `-k` keeps working. Both together are refused (`privateKeyConflict`), as is reading
   the key and the invoice JSON both from stdin (`stdinConflict`); an unreadable key file fails with
   `keyReadFailure`. No error repeats the key.
+- `ln-encode-invoice` refuses a `destination` that is not the signing key's public key, with
+  `destinationMismatch`. The Reference signs such an invoice, which no payer accepts.
 
 ### Time limits
 
@@ -154,7 +157,7 @@ are under [Time limits](cli-usage.md#time-limits). They include 2 seconds per in
 60 seconds per guardian request. A slow service that the Reference waited for can now time out
 (`rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or `timeout` in a transport error); raise
 `--timeout` if needed. A reply to an invoice, guardian, Bitcoin Core or price-history request may
-be at most 1 MiB.
+be at most 1 MiB, except that Core's `scantxoutset` answer may be 16 MiB.
 
 ### HTTPS certificates and the static binary
 
@@ -174,7 +177,7 @@ be at most 1 MiB.
   `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. Core needs
   `txindex=1`.
 - Prices come from CoinGecko's history, one lookup per purchase day, 300 ms apart, with at most ten
-  redirects, sending `User-Agent: cyberkrill/1.5.0`. Today's price is required
+  redirects, sending `User-Agent: cyberkrill/1.5.1`. Today's price is required
   (`dcaCurrentPrice`). A day without a price leaves `price_at_purchase` and `cost_basis` `null`
   with a warning on stderr. The error and the warning name the HTTP status when it is not a success,
   which the Reference does not. Such a coin is left out of `unrealized_profit` and `profit_percentage`,

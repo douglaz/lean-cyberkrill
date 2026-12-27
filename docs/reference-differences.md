@@ -56,6 +56,8 @@ reason is one of these.
   so on an invoice whose amount has leading zeros the two recover different payee keys.
 - Non-canonical padding in a byte-valued field (`nonCanonicalPadding`) and leading zeros in `x`, `c` or
   `9` (`leadingZero`) are refused.
+- `ln-encode-invoice` refuses a `destination` that is not the signing key's public key, with
+  `destinationMismatch`. The Reference signs it, and its own decoder then refuses the invoice.
 
 **PSBT**
 - Version 2 PSBTs (BIP370) are decoded; the Reference fails on them.
@@ -88,6 +90,9 @@ reason is one of these.
 - An outpoint given twice, or once and again through a descriptor, is refused with
   `duplicateInput`. Without the refusal Core builds a PSBT that spends it twice, which no node
   accepts, and `onchain-move-utxos` would count its value twice.
+- A recipient given twice in `--outputs` is refused with `duplicateOutput`, before any request. Two
+  spellings of one address, such as bech32 in upper and in lower case, are one recipient. The Reference
+  pays only the last amount.
 - A fee above 10,000 sat/vB is refused with `feeTooHigh` unless `--allow-high-fee` is given.
 - The Reference sizes every input in `onchain-move-utxos` as P2WPKH and every output script as
   22 bytes. The port uses the selected inputs' scripts and the destination's script length.
@@ -96,6 +101,9 @@ reason is one of these.
 - `onchain-move-utxos` reads the value and script of each input from the raw previous transaction and
   refuses the node's answer when that transaction does not have the txid asked for. The Reference
   uses the value the node decoded.
+- When a descriptor in `--inputs` of `onchain-create-funded-psbt` is multipath, change goes to
+  [its second branch](cli-usage.md#where-change-goes) or the command is refused. The Reference leaves the
+  choice to Core's wallet when it finds no change address. Without a multipath descriptor, both do.
 
 **LNURL**
 - URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,
@@ -118,14 +126,18 @@ reason is one of these.
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
   that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason.
-- `version` prints the port's own version, `1.5.0`. The Reference at its pinned commit prints `0.2.0`.
+- `version` prints the port's own version, `1.5.1`. The Reference at its pinned commit prints `0.2.0`.
 
 **Services**
 - Before listing a descriptor's coins, both ask Bitcoin Core to import the descriptor and carry on if
   Core refuses. The Reference's request has a range and a label together, which Core 31.1 refuses for
   every descriptor, so it lists only coins the wallet already watched. The port sends the range with
-  a ranged descriptor and the label with a single one, and imports each branch of a `<0;1>`
+  a ranged descriptor and the label with a single one, and imports each branch of a multipath
   descriptor.
+- A [multipath descriptor](cli-usage.md#descriptors) is expanded as BIP 389 says: branch by branch, with
+  every selector replaced at once, whatever numbers it holds.
+- Listing, change selection, the DCA report and the import all cover indexes 0 to 1000 of a ranged
+  descriptor. The Reference has a different range for each, so one command can miss what another paid.
 - `fm-fetch-config` asks each guardian for `/config`, as the Reference does. The public fedimintd
   guardians the Live suite reaches have no such page: they answer `GET` with status 405 and `POST`
   as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
@@ -171,9 +183,9 @@ The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-
   leaves every other character as it is. Rust also escapes some non-ASCII characters, by a Unicode
   table the port does not carry, so a directory name with such a character prints differently.
   With `--rpc-user` and `--rpc-password` the field is `BitcoinCore { rpc_credentials }`.
-- When `<0;1>` is the only multipath selector, Core validates the original descriptor and its
-  checksum if present. The port omits that checksum when scanning each branch. The Reference
-  keeps it on both branches, where it no longer matches, so Core refuses the scan.
+- Core validates a multipath descriptor and its checksum if present. The port omits that checksum
+  when scanning each branch. The Reference keeps it on both branches, where it no longer matches,
+  so Core refuses the scan.
 - Prices and figures are exact decimals; a quotient that repeats is printed to 24 places. The
   Reference computes in binary64.
 - `unrealized_profit` and `profit_percentage` cover only coins whose purchase price is known. The
@@ -182,7 +194,7 @@ The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-
 - When the price history answers with an HTTP status that is not a success, the error for today's price
   (`dcaCurrentPrice`) and the warning for a coin's day name that status. The Reference reports only
   that there is no price.
-- A price lookup sends `User-Agent: cyberkrill/1.5.0`. CoinGecko answers a request without one
+- A price lookup sends `User-Agent: cyberkrill/1.5.1`. CoinGecko answers a request without one
   with status 403, which is read as a day without a price.
   It sends no `Referer` on a redirect.
 - `--currency` is one to sixteen ASCII letters or digits (`invalidCurrency` otherwise), since it
@@ -193,7 +205,8 @@ The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-
 **Network limits.** The Reference sets no time limits on invoice and guardian requests, and 30
 seconds on a price lookup of `onchain-dca-report`. The port's defaults and the flags that change
 them are under [Time limits](cli-usage.md#time-limits). A reply to an invoice request, a guardian request, a
-Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB.
+Bitcoin Core call or a price lookup of `onchain-dca-report` may be at most 1 MiB, and Core's answer to
+`scantxoutset`, which holds all coins of a branch, at most 16 MiB.
 
 - JSON replies to `ln-generate-invoice`, `fm-fetch-config`, Bitcoin Core calls and
   `onchain-dca-report` price history, its cache files, and the invoice, invite and wallet-export

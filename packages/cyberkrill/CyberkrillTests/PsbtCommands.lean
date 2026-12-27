@@ -16,7 +16,7 @@ def psbtBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
     readFile := fun _ => throw (IO.userError "unexpected read")
     psbt := fun _ _ _ => throw (IO.userError "unexpected RPC") }
   for command in ["onchain-create-psbt", "onchain-create-funded-psbt"] do
-    let common := [command, "--inputs", "synthetic:0", "--outputs", "destination:2sats,destination:1sat", "-o", "output"]
+    let common := [command, "--inputs", "synthetic:0", "--outputs", "destination:2sats,other:1sat", "-o", "output"]
     for (extra, error) in [(["--network", "bad"], "invalidNetwork"),
         (["--wallet-file", "unread"], "unsupportedWalletFile"),
         (["--descriptor", "ignored", "--bitcoin-dir", "unused"], "unsupportedBackend")] do
@@ -32,6 +32,7 @@ def psbtBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
         ("destination:1msat,other:123,45,678INR", "wholeSatRequired:"),
         ("destination:1msat,other:1e5USD", "wholeSatRequired:"),
         ("destination:1e5USD,broken", "invalidOutputs:"),
+        ("destination:1msat,broken", "invalidOutputs:"),
         ("destination:123,45,678INR,broken", "invalidOutputs:"),
         ("destination:1e500USD", "invalidFiat:"),
         ("destination:1eUSD", "invalidNumber:"),
@@ -53,17 +54,41 @@ def psbtBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
     check "PSBT u32 accepts" ((PsbtCommands.unsigned32 value).isSome)
   for value in ["", " ", " 1", "1 ", "1_0", "++1", "+-1", "-1", "4294967296", "١"] do
     check "PSBT u32 refuses" ((PsbtCommands.unsigned32 value).isNone)
-  let result := PsbtCommands.parseOutputs "destination:1msat,other:1USD"
-  check "PSBT precision before fiat" (result matches .error .wholeSatRequired)
-  check "PSBT parse entries before precision" (PsbtCommands.parseOutputs "destination:1msat,broken" matches .error (.onchain _))
-  check "PSBT duplicate output keeps last amount"
-    ((PsbtCommands.parseOutputs "destination:2sats,destination:1sat").toOption ==
-      some #[("destination", ⟨1000⟩)])
+  -- A repeated recipient is refused before a price, a client or a request. Bech32 is one address in
+  -- upper and in lower case.
+  let address ← getOk "an address" (Bitcoin.Address.encodeScript .regtest ⟨#[0, 20] ++ Array.replicate 20 5⟩)
+  for command in ["onchain-create-psbt", "onchain-create-funded-psbt"] do
+    for outputs in [s!"{address}:1sat,{address}:2sats", s!"{address}:1sat,other:1sat,{address.toUpper}:1USD",
+        "unknown:1sat,unknown:1sat"] do
+      events.set []
+      let (status, out, err) ← runCase base [command, "--network", "regtest", "--inputs", "synthetic:0",
+        "--outputs", outputs]
+      check s!"PSBT repeated recipient {outputs}: {err}" (status == 1 && out.isEmpty &&
+        err.startsWith "duplicateOutput:" && (← events.get).isEmpty)
   for outputs in ["destination:1,234USD", "destination:1,234USD\u00a0",
       "destination:1,234USD\u2003,other:1sat"] do
     check "PSBT scanner accepts grouped fiat and trailing whitespace" (PsbtCommands.prepareOutputs outputs).isOk
   for outputs in ["d:1,000\x0bUSD", "destination:1,234\u00a0USD"] do
     check "PSBT scanner refuses embedded whitespace" (!(PsbtCommands.prepareOutputs outputs).isOk)
+  -- Change selection ends in an address or an error, and asks about no address after either.
+  let asked ← IO.mkRef 0
+  let answers := fun (replies : List (String × Except CoreRpc.Error Bool)) => do
+    asked.set 0
+    PsbtCommands.firstUnused (fun address => do
+      asked.modify (· + 1)
+      return (replies.lookup address).getD (.error .invalidResult)) (replies.map (·.1))
+  let found ← answers [("a", .ok true), ("b", .ok false), ("c", .ok false)]
+  check "first unused change address" (found.toOption == some "b" && (← asked.get) == 2)
+  for (replies, error, count) in [([("a", .ok true), ("b", .ok true)], "changeAddressUnavailable:", 2),
+      ([("a", .error .timeout), ("b", .ok false)], "rpcTimeout:", 1), ([], "changeAddressUnavailable:", 0)] do
+    let refused := match ← answers replies with | .error e => e.message.startsWith error | .ok _ => false
+    check s!"no change address: {error}" (refused && (← asked.get) == count)
+  -- Three branches name no change branch. No client is made, no price asked for.
+  events.set []
+  let (status, out, err) ← runCase base ["onchain-create-funded-psbt", "--inputs", "wpkh(k/0/*)",
+    "--inputs", " wpkh(k/<0;1;2>/*)", "--outputs", "destination:1USD"]
+  check s!"no agreed change branch: {err}" (status == 1 && out.isEmpty && err.startsWith "noChangeBranch:" &&
+    (← events.get).isEmpty)
   IO.println "PSBT output scanner, argument and writer refusal checks passed"
 
 end CyberkrillTests

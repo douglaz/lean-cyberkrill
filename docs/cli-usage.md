@@ -130,6 +130,124 @@ When Core refuses a call, the command fails with Core's error code and message, 
 escape sequences are removed, other control characters and runs of spaces become one space, and
 it is cut at 200 characters, with `...` marking the cut.
 
+## Descriptors
+
+`onchain-list-utxos --descriptor`, `onchain-dca-report --descriptor` and `--inputs` of the commands
+that create a PSBT take an output descriptor.
+
+A multipath descriptor (BIP 389) stands for several: branch by branch, the elements at the same place
+in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
+`wsh(sortedmulti(2,A/<0;1>/*,B/<2;3>/*))` stands for `wsh(sortedmulti(2,A/0/*,B/2/*))` and
+`wsh(sortedmulti(2,A/1/*,B/3/*))`. Every command looks at all branches.
+
+- Of a descriptor with `*`, every command looks at the addresses with indexes 0 to 1000 of each branch,
+  1001 in all, and Core is asked to watch the same ones. A coin beyond them is not listed, not moved and
+  not in the report. To reach it, have Core watch more addresses: `bitcoin-cli importdescriptors`, for one
+  branch at a time with the checksum that `getdescriptorinfo` gives, a `timestamp` from before the coin and
+  a `range` such as `[0,2000]`. Core refuses a range that leaves out addresses it watches already. Then
+  list the coin with `onchain-list-utxos --addresses` and spend it as `--inputs txid:vout`.
+- `onchain-create-psbt` and `onchain-create-funded-psbt` spend **every** coin found at the addresses of a
+  descriptor in `--inputs`. `onchain-create-psbt` adds no change, so each further coin adds its whole value
+  to the fee. Up to `v1.5.0` fewer indexes were searched, so the same request can now take more coins. Name
+  the coins as `txid:vout` to choose them, and check `fee_sats` before you sign.
+- Core checks the descriptor as you gave it, with its checksum, before any branch is used. A version of
+  Core that does not know multipath descriptors refuses it with `rpcError`; give one branch at a time there.
+  With single branches the wallet loaded in Core chooses the [change address](#where-change-goes).
+- `--addresses` of `onchain-list-utxos` must name an address: an empty list, such as an unset variable in a
+  script leaves behind, is refused with `missingAddresses`. Core takes it to mean its whole wallet.
+- A selector that is not two or more path numbers is refused with `invalidSelector`, and selectors of
+  different lengths with `selectorLengths`, before Core is asked anything.
+
+### Where change goes
+
+`onchain-create-funded-psbt` sends change to the second branch of the first multipath descriptor in
+`--inputs`: to the first address there that has not received, or to its only address when the descriptor
+has no `*`. Core's wallet knows of older payments to an address it has just begun to watch only after a
+rescan. The command stops before it funds anything when it cannot tell the change address:
+
+- `noChangeBranch`: the descriptor has more than two branches, and none of them is agreed to be for change.
+- `changeAddressUnavailable`: every change address the command looks at has received before.
+- The node's own error, when Core does not answer or refuses to derive the addresses.
+
+When no input is a multipath descriptor, only outpoints or descriptors without a selector, the wallet
+loaded in Core chooses the change address. Check that it is the wallet you want the change in.
+
+The three commands that create PSBTs accept a `--descriptor` flag and ignore it, or refuse it together with
+`--bitcoin-dir`. It chooses neither coins nor the change address: name descriptors with `--inputs`.
+
+### Change made by `v1.0.0` to `v1.5.0`
+
+These versions, and the pre-release `v1.0.0-rc1`, sent change of `onchain-create-funded-psbt` to the wrong
+address when the descriptor in `--inputs` had more than one selector, as a multi-signature wallet has.
+**The coins are not lost**: the same keys sign for them. But the wallet does not show them, because no
+branch of its own descriptor holds their address.
+
+To find them, write the descriptor that the change went to, with the keys in the order you gave them then
+and without a checksum, which would not fit the new text:
+
+- The first `<0;1>` in the text becomes `1`.
+- Every other selector becomes its own first number: `0` for another `<0;1>`, `2` for `<2;3>`.
+- A key without a selector stays as it is.
+
+| Descriptor in `--inputs` | Change went to |
+|---|---|
+| `wsh(sortedmulti(2,A/<0;1>/*,B/<0;1>/*))` | `wsh(sortedmulti(2,A/1/*,B/0/*))` |
+| `wsh(sortedmulti(2,A/<0;1>/*,B/<0;1>/*,C/<0;1>/*))` | `wsh(sortedmulti(2,A/1/*,B/0/*,C/0/*))` |
+| `wsh(sortedmulti(2,A/<2;3>/*,B/<0;1>/*))` | `wsh(sortedmulti(2,A/2/*,B/1/*))` |
+
+When no selector was exactly `<0;1>`, or when no unused change address was found, the wallet loaded in Core
+chose the change address, so look in that wallet.
+
+Core watches a descriptor of public keys only in a wallet without private keys. The first command makes one;
+leave it out if you have such a wallet, and give its name instead of `watch`. `onchain-list-utxos` takes
+`--descriptor` only with a user and a password. If you have none, use the two parts of Core's `.cookie`
+file, before and after the colon.
+
+```bash
+bitcoin-cli -named createwallet wallet_name=watch disable_private_keys=true
+STRAY='wsh(sortedmulti(2,A/1/*,B/0/*))'
+WALLET_URL=http://127.0.0.1:8332/wallet/watch
+# Core now watches the descriptor:
+cyberkrill onchain-list-utxos --descriptor "$STRAY" --rpc-url "$WALLET_URL" \
+  --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
+# From a block before the first of these payments:
+bitcoin-cli -rpcwallet=watch rescanblockchain "$HEIGHT"
+# Older coins are listed too:
+cyberkrill onchain-list-utxos --descriptor "$STRAY" --rpc-url "$WALLET_URL" \
+  --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
+```
+
+Core only sees new coins of a descriptor it has just begun to watch, so older ones need the rescan; on a
+pruned node it reaches no further back than the blocks that are kept. Then spend the coins into the wallet,
+with `$HOME_ADDRESS` a fresh receiving address of it:
+
+```bash
+cyberkrill onchain-move-utxos --inputs "$STRAY" --destination "$HOME_ADDRESS" --fee-rate 2sats \
+  --rpc-url "$WALLET_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
+```
+
+This command needs a node with `txindex=1` when the coins are confirmed. Without it, use
+`onchain-create-psbt`, which leaves to the fee whatever you do not pay out. Name each listed coin with its
+own `--inputs`, not the descriptor, which would also take a coin that arrives in the meantime. Let `$SATS`
+be the sum of those coins less the fee you want to pay, and sign only if `fee_sats` is exactly that fee.
+
+```bash
+cyberkrill onchain-create-psbt --inputs "$TXID_1:$VOUT_1" --inputs "$TXID_2:$VOUT_2" \
+  --outputs "$HOME_ADDRESS:${SATS}sats" \
+  --rpc-url "$WALLET_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
+```
+
+Both assume mainnet; add `--network` for another network. Sign with the same keys. A signer that asks for
+the wallet's descriptor needs `$STRAY`, not the usual one.
+
+### A recipient given twice in `v1.0.0` to `v1.5.0`
+
+These versions, and `v1.0.0-rc1`, paid a recipient given twice in `--outputs` only the last of its amounts:
+if the transaction has one output to that address, with the last amount, the other payments were left out.
+The fee and any change were worked out without them. `onchain-create-psbt` adds no change, so everything
+the inputs held beyond the outputs made was the fee. A fee in a confirmed transaction cannot be taken back.
+Before you pay the recipient the rest, check in the transaction what it was paid.
+
 ## `onchain-dca-report`
 
 ```bash
@@ -137,11 +255,10 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
   --bitcoin-dir "$HOME/.bitcoin" --cache-dir "$HOME/.cache/cyberkrill-prices" -o report.json
 ```
 
-- Bitcoin Core finds the coins: `getblockchaininfo`, then `scantxoutset` (indexes 0 to 200 of a
-  descriptor with `*`), then `getrawtransaction` and `getblock` for each coin, which needs
-  `txindex=1`. When `<0;1>` is the descriptor's only multipath selector, Core validates the original
-  descriptor and each branch is scanned separately. The report retries the scans up to twice if
-  their chain tips differ. Descriptors with other multipath selectors are passed to Core intact.
+- Bitcoin Core finds the coins: `getblockchaininfo`, then `scantxoutset` ([indexes 0 to 1000](#descriptors)
+  of a descriptor with `*`), then `getrawtransaction` and `getblock` for each coin, which needs
+  `txindex=1`. Each branch of a [multipath descriptor](#descriptors) is scanned separately. The report
+  retries the scans up to twice if their chain tips differ.
 - With none of `--bitcoin-dir`, `--rpc-user` and `--rpc-password`, the cookie is read from
   `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. `--rpc-url` defaults
   to HTTP on the IPv4 loopback address at port 8332.
@@ -294,7 +411,9 @@ device or in the wallet that holds the keys. The only private key the program ev
 or from `--private-key-file <path>`, `-` for stdin, which keeps it out of the process arguments:
 surrounding whitespace is trimmed, `-k` and `--private-key-file` together are refused with
 `privateKeyConflict`, the key and the invoice JSON both from stdin with `stdinConflict`, and a file
-that cannot be read with `keyReadFailure`. No error message repeats the key.
+that cannot be read with `keyReadFailure`. No error message repeats the key. The `destination` in the
+JSON must be the public key of the signing key, or nothing is written and the error is `destinationMismatch`:
+a payer checks the signature against the destination.
 
 A hand-off to a signer goes like this:
 
@@ -375,6 +494,7 @@ sent back against what was asked.
 | `psbtRequestMismatch` | All three commands require locktime zero. `onchain-create-psbt` and `onchain-move-utxos` require the requested inputs in order with final sequences (`0xffffffff`) and the requested output scripts and amounts. `onchain-create-funded-psbt` requires distinct outpoints containing every requested input and allows the wallet to choose sequences. It requires the requested outputs and either an integer change position of `-1` for no change or an in-range index identifying the single additional output. When the command chose the change address, that output must pay it. Addresses must belong to the network given by `--network`. |
 | `psbtFeeMismatch` | The PSBT carries unjustified input UTXO records (a previous transaction whose hash does not match the outpoint, an out-of-range index, or disagreeing witness and non-witness outputs), carries UTXO records on only some inputs, lacks input values on `onchain-create-funded-psbt`, or has input values that disagree with the reported fee (Core's `fee` for `onchain-create-funded-psbt`, or the selected total for `onchain-move-utxos` when UTXO records are present). |
 | `duplicateInput` | An outpoint is given twice, or once and again through a descriptor in `--inputs`. |
+| `duplicateOutput` | A recipient is given twice in `--outputs`: the same address, or the same script in another spelling, such as bech32 in upper case. Give it once with the total amount. Nothing is asked of Core or of a price feed. |
 | `insufficientFunds` | The outputs are worth more than the inputs. |
 | `wholeSatRequired` | An input amount or a funded fee that Core reports, or an amount in `--outputs`, is not in whole satoshis. |
 | `feeTooHigh` | The fee is above 10,000 sat/vB at the predicted size. `onchain-move-utxos` uses script sizes and the two creation commands use input and output counts. `--allow-high-fee` accepts such a fee. |

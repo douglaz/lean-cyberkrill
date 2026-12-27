@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.Amount
+import Cyberkrill.Descriptor
 import HttpRust
 import Cyberkrill.JsonText
 import Cyberkrill.JsonBounds
@@ -24,6 +25,8 @@ inductive Error where
   | missingResult
   | invalidResult
   | invalidAmount
+  /-- A descriptor refused here, with nothing asked of Core. -/
+  | descriptor (reason : Descriptor.Error)
   deriving BEq, Repr
 
 /-- Where a scan of Core's message stands: in text, after an escape character, inside a control
@@ -101,6 +104,14 @@ def Error.message : Error → String
   | .missingResult => "rpcMissingResult: response has no result"
   | .invalidResult => "rpcInvalidResult: unexpected result shape"
   | .invalidAmount => "rpcInvalidAmount: expected nonnegative exact millisatoshis"
+  | .descriptor reason => reason.message
+
+/-- Whether Core itself refused the call. Before version 28 it answers a refusal with HTTP 500,
+or 404 for a method it does not have. -/
+def Error.refusedByCore : Error → Bool
+  | .rpc .. => true
+  | .http status => status == 500 || status == 404
+  | _ => false
 
 def pairAuth (user password : Option String) : Option (String × String) := do
   return (← user, ← password)
@@ -443,11 +454,11 @@ def Client.walletCreateFundedPsbtCommand (client : Client) (inputs : Array Input
   client.call "walletcreatefundedpsbt" params commandPosition
 
 /-- One `importdescriptors` entry. Core refuses a range on a descriptor that has none and a
-label on a descriptor that has a range, so each kind is sent only what Core takes: the first
-1001 addresses of a ranged descriptor, or the label of a single one. -/
+label on a descriptor that has a range, so each kind is sent only what Core takes: the addresses
+of `Descriptor.window` of a ranged descriptor, or the label of a single one. -/
 def importRequest (descriptor : String) (ranged : Bool) : Json := Json.mkObj <|
   [("desc", .str descriptor), ("timestamp", .str "now"), ("watchonly", .bool true)] ++
-    (if ranged then [("range", toJson #[0, 1000])] else [("label", .str "cyberkrill_import")])
+    (if ranged then [("range", toJson #[Descriptor.window.1, Descriptor.window.2])] else [("label", .str "cyberkrill_import")])
 
 /-- Each descriptor comes with whether it is ranged. Item-level import failures are returned
 intact, just as Core reports them. -/
@@ -497,35 +508,33 @@ def Client.getBlock (client : Client) (hash : String) (verbosity : Option Nat :=
 
 /-- Import without historical rescan; ignore import failure and continue listing.
 Older funds may be missed. Expansion and deduplication retain first-seen order. Each branch of
-a `<0;1>` descriptor is imported by itself: for the two together Core's `getdescriptorinfo`
+a multipath descriptor is imported by itself: for all of them together Core's `getdescriptorinfo`
 names only the first. -/
 def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO (Except Error (Array Utxo)) := do
-  let multipath := (descriptor.splitOn "<0;1>").length > 1
-  let body := (descriptor.splitOn "#").headD descriptor
-  -- The supplied checksum covers the original multipath descriptor. Check it before
-  -- expanding the branches, which each get their own checksum from Core.
-  if multipath && body != descriptor then
+  let descriptors ← match Descriptor.branches descriptor with
+    | .error e => return .error (.descriptor e)
+    | .ok descriptors => pure descriptors
+  -- Core checks the text as given, with its checksum: a branch can be valid where the whole is not.
+  if descriptors.size > 1 then
     if let .error e ← client.getDescriptorInfo descriptor then return .error e
-  let descriptors := if multipath then
-    #[body.replace "<0;1>" "0", body.replace "<0;1>" "1"] else #[descriptor]
   let mut result := #[]
   for desc in descriptors do
     let info ← match ← client.getDescriptorInfo desc with
       | .error e => return .error e
       | .ok info => pure info
     let _ ← client.importDescriptors #[(info.descriptor, info.isRange)]
-    let addresses ← match ← client.deriveAddresses info.descriptor (if info.isRange then some (0, 99) else none) with
+    let addresses ← match ← client.deriveAddresses info.descriptor (if info.isRange then some Descriptor.window else none) with
       | .error e => return .error e
       | .ok addresses => pure addresses
-    -- Core interprets an empty filter as all addresses in the wallet.
-    if addresses.isEmpty then continue
-    let utxos ← client.listUnspent 0 9999999 (some addresses)
-    match utxos with
-    | .error e => return .error e
-    | .ok values =>
-      for value in values do
-        unless result.any (fun u => u.txid == value.txid && u.vout == value.vout) do
-          result := result.push value
+    -- A hundred addresses at a time, because Core says over a thousand bytes about each multisig
+    -- coin. No request goes out without an address: Core reads an empty list as the whole wallet.
+    for start in [0:addresses.size:100] do
+      match ← client.listUnspent 0 9999999 (some (addresses.extract start (start + 100))) with
+      | .error e => return .error e
+      | .ok values =>
+        for value in values do
+          unless result.any (fun u => u.txid == value.txid && u.vout == value.vout) do
+            result := result.push value
   return .ok result
 
 end Cyberkrill.CoreRpc

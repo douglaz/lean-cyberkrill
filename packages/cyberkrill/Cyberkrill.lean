@@ -16,6 +16,7 @@ import Cyberkrill.FiatProofs
 import Cyberkrill.FrozenkrillProofs
 import Cyberkrill.InvoiceJsonProofs
 import Cyberkrill.CoreRpcProofs
+import Cyberkrill.DescriptorProofs
 import Cyberkrill.TimeoutProofs
 import Cyberkrill.DcaReportProofs
 import Cyberkrill.GenerateInvoiceProofs
@@ -27,6 +28,6 @@ Reusable app services and command execution. -/
 
 namespace Cyberkrill
 
-def version : String := "1.5.0"
+def version : String := "1.5.1"
 
 end Cyberkrill

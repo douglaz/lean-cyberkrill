@@ -129,8 +129,8 @@ recognized signature that does not cover all of it. It reads two texts offline a
   on a ranged descriptor, a range on a single one (`bitcoin_rpc.rs:756-762`). With the error ignored,
   a wallet that did not already watch the descriptor lists nothing. This is the Reference's bug, which
   Equivalent does not cover: the port sends the range only with a ranged descriptor and the label
-  only with a single one, and imports each branch of a `<0;1>` descriptor, since Core's
-  `getdescriptorinfo` names only the first of the two. See [Reference differences](docs/reference-differences.md#differences-from-the-reference).
+  only with a single one, and imports each branch of a multipath descriptor, since Core's
+  `getdescriptorinfo` names only the first of them. See [Reference differences](docs/reference-differences.md#differences-from-the-reference).
 - **Guardian API.** `fm-fetch-config` requests `/config` from each guardian, by GET and then by POST
   (`fedimint-lite/src/lib.rs:469-526`). The Live suite found that the public fedimintd guardians it
   reaches answer GET with 405 and POST as a JSON-RPC server, so the Reference's command fails on

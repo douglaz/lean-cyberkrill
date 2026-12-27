@@ -71,6 +71,7 @@ def listBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
       (["--network", "bad"], [], "invalidNetwork"),
       (["--wallet-file", "unused"], ["read"], "walletReadFailure"),
       ([], [], "missingSource"),
+      (["--addresses", ""], [], "missingAddresses"), (["--addresses", " ,"], [], "missingAddresses"),
       (["--descriptor", "unused", "--bitcoin-dir", "unused"], [], "unsupportedBackend")] do
     events.set []
     let (status, out, err) ← runCase services (["onchain-list-utxos", "-o", "unused"] ++ args)

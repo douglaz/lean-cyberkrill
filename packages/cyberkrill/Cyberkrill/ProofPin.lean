@@ -4,6 +4,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.CoreRpcProofs
 import Cyberkrill.DcaReportProofs
+import Cyberkrill.DescriptorProofs
 import Cyberkrill.FiatProofs
 import Cyberkrill.FrozenkrillProofs
 import Cyberkrill.Invite
@@ -246,6 +247,45 @@ example : type_of% @enumName_spec = (∀ (value : Json) (name : String),
         ∃ members, value = .obj members ∧ members.toList = [(name, .null)]) := rfl
 
 end InvoiceJson
+
+/-! ## The branches of a multipath descriptor -/
+
+namespace Descriptor
+
+example : @Plain = fun text => ∀ c ∈ text, c ≠ '<' ∧ c ≠ '>' := rfl
+
+example : @Parts.written = fun parts => parts.head ++ parts.selectors.flatMap fun (elements, text) =>
+    '<' :: [';'].intercalate elements ++ '>' :: text := rfl
+
+example : @Parts.branch = fun parts i => parts.head ++ parts.selectors.flatMap fun (elements, text) =>
+    elements.getD i [] ++ text := rfl
+
+example : @body = fun descriptor => descriptor.toList.takeWhile (· != '#') := rfl
+
+example (descriptor : String) (parts : Parts) (count : Nat) : Reads descriptor parts count ↔
+    parts.written = body descriptor ∧ parts.selectors ≠ [] ∧ 2 ≤ count ∧
+      (Plain parts.head ∧ ∀ selector ∈ parts.selectors, Plain selector.2) ∧
+      ∀ selector ∈ parts.selectors,
+        selector.1.length = count ∧ ∀ element ∈ selector.1, pathNumber element = true :=
+  ⟨fun ⟨a, b, c, d, e⟩ => ⟨a, b, c, d, e⟩, fun ⟨a, b, c, d, e⟩ => ⟨a, b, c, d, e⟩⟩
+
+example : type_of% @branches_spec = (∀ (descriptor : String) (result : Array String),
+    branches descriptor = .ok result ↔
+      (Plain (body descriptor) ∧ result = #[descriptor]) ∨
+      ∃ parts count, Reads descriptor parts count ∧
+        result = ((List.range count).map fun i => String.ofList (parts.branch i)).toArray) := rfl
+
+example : type_of% @branch_plain = (∀ {descriptor : String} {parts : Parts} {count i : Nat}
+    (_reads : Reads descriptor parts count) (_inRange : i < count), Plain (parts.branch i)) := rfl
+
+example : type_of% @changeBranch_spec = (∀ (descriptor change : String),
+    changeBranch descriptor = .ok (some change) ↔
+      ∃ parts, Reads descriptor parts 2 ∧ change = String.ofList (parts.branch 1)) := rfl
+
+example : type_of% @changeBranch_none = (∀ (descriptor : String),
+    changeBranch descriptor = .ok none ↔ Plain (body descriptor)) := rfl
+
+end Descriptor
 
 /-! ## Core's JSON-RPC: the cookie, the request body, the response and its amounts -/
 
@@ -634,16 +674,6 @@ example : type_of% @sumInputReplies_spec = (∀ (replies : List InputReply) (tot
       ∃ amounts : List Amount, replies.map inputReplyAmount = amounts.map Except.ok ∧
         (∀ amount ∈ amounts, amount.msat % 1000 = 0) ∧
         total = (amounts.map (fun amount => amount.msat / 1000)).sum) := rfl
-
-example : type_of% @collapseOutputs_nodup = (∀ (parsed : Array (String × Amount)),
-    ((collapseOutputs parsed).toList.map Prod.fst).Nodup) := rfl
-
-example : type_of% @collapseOutputs_last = (∀ (parsed : Array (String × Amount)) (address : String),
-    (collapseOutputs parsed).toList.find? (fun output => output.1 == address) =
-      parsed.toList.findRev? (fun output => output.1 == address)) := rfl
-
-example : type_of% @collapseOutputs_distinct_eq = (∀ (parsed : Array (String × Amount))
-    (_unique : (parsed.toList.map Prod.fst).Nodup), collapseOutputs parsed = parsed) := rfl
 
 end PsbtCommands
 

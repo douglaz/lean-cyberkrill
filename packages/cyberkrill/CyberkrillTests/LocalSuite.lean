@@ -140,12 +140,32 @@ def makeCold (node : Node) : IO Cold := do
   let _ ← node.call none "-named" #["createwallet", "wallet_name=watch", "disable_private_keys=true", "blank=true"]
   walletDescriptors node "cold"
 
-def firstAddress (node : Node) (descriptor : String) : IO String := do
+def addressAt (node : Node) (descriptor : String) (index : Nat) : IO String := do
   let info ← node.callJson none "getdescriptorinfo" #[descriptor]
-  let derived ← node.callJson none "deriveaddresses" #[← str info "descriptor", "[0,0]"]
+  let derived ← node.callJson none "deriveaddresses" #[← str info "descriptor", s!"[{index},{index}]"]
   match derived.getArr?.toOption.getD #[] with
   | #[.str address] => pure address
   | _ => fail "deriveaddresses" derived.compress
+
+/-- The private key behind a wallet's native-segwit descriptors, as a descriptor writes it. -/
+def signingKey (node : Node) (wallet : String) : IO String := do
+  let described ← node.callJson (some wallet) "listdescriptors" #["true"]
+  let some signing := (← (← items described "descriptors").mapM (str · "desc")).find? (·.startsWith "wpkh(")
+    | fail "signing descriptor" wallet
+  descriptorKey signing
+
+/-- Have a wallet watch a descriptor, and sign for it when it holds the private keys. -/
+def importInto (ctx : Context) (node : Node) (wallet descriptor : String)
+    (more : List (String × Json) := []) : IO String := do
+  let info ← node.callJson none "getdescriptorinfo" #[descriptor]
+  let checked := s!"{descriptor}#{← str info "checksum"}"
+  let request := Json.mkObj ([("desc", .str checked), ("timestamp", toJson 0)] ++ more)
+  let imported ← node.callJson (some wallet) "importdescriptors" #[(Json.arr #[request]).compress]
+  let .ok #[entry] := imported.getArr? | fail "importdescriptors" imported.compress
+  ctx.expect "Core imported the signing descriptor" (← bool entry "success") entry.compress
+  return checked
+
+def firstAddress (node : Node) (descriptor : String) : IO String := addressAt node descriptor 0
 
 /-- `onchain-list-utxos --wallet-file`: a single-signature and a multisignature export in the
 frozenkrill schema, written here from the node's own public keys and watched through a wallet
@@ -422,8 +442,8 @@ def augurFees (ctx : Context) : IO Unit := withNode .cookie fun node => do
 
 /-- Core mined the PSBT; it spent these inputs, paid these outputs and left this fee. -/
 def expectMined (ctx : Context) (node : Node) (name psbt : String) (inputs : Array String)
-    (outputs : Array (String × Nat)) (fee : Nat) : IO Sent := do
-  let sent ← node.signAndMine "spend" psbt
+    (outputs : Array (String × Nat)) (fee : Nat) (wallet : String := "spend") : IO Sent := do
+  let sent ← node.signAndMine wallet psbt
   ctx.expect s!"{name}: Core signed, accepted and mined it, fee {fee} sat"
     (sent.inputs == inputs && sent.outputs.map (fun coin => (coin.address, coin.sats)) == outputs &&
       sent.fee == fee)
@@ -453,6 +473,11 @@ def createPsbt (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir fun 
     ((← IO.FS.readFile raw) == "old PSBT" && (← IO.FS.readFile json) == "old report")
   ctx.refuses "create-psbt with an input given twice"
     (create coins[0]! 159998000 #["--inputs", coins[0]!.outpoint]) "duplicateInput"
+  let before := (← node.served).size
+  ctx.refuses "create-psbt with a recipient given twice" (psbtCommand node "onchain-create-psbt"
+    #["--inputs", coins[0]!.outpoint, "--outputs",
+      s!"{destination}:0.01btc,{destination}:0.01btc"]) "duplicateOutput"
+  ctx.expect "a repeated recipient asks the node nothing" ((← node.served).size == before)
   ctx.refuses "create-psbt with outputs above the input" (create coins[0]! 60000001 #[])
     "insufficientFunds"
   -- One input and two outputs are predicted at 141 virtual bytes.
@@ -573,6 +598,101 @@ def fundFromDescriptor (ctx : Context) (node : Node) : IO Unit := do
   let sent ← expectMined ctx node name psbt inputs outputs fee
   ctx.expect s!"{name}: the fee is 4 sat per virtual byte" (feeFits fee 4 sent)
     s!"fee {fee}, vsize {sent.vsize}"
+  -- Without `*` a branch is one address, and change goes there although it has received before.
+  let (receive, change) := (s!"wpkh({wallet.key}/0/7)", s!"wpkh({wallet.key}/1/7)")
+  let single := fun descriptor => do
+    let info ← node.callJson none "getdescriptorinfo" #[descriptor]
+    let derived ← node.callJson none "deriveaddresses" #[← str info "descriptor"]
+    IO.ofExcept (derived.getArrVal? 0 >>= Json.getStr?)
+  let _ ← node.payTo #[(← single receive, 3000000), (← single change, 3000000)]
+  node.mine
+  let result ← ctx.succeeds "create-funded-psbt from two single addresses"
+    (psbtCommand node "onchain-create-funded-psbt" #["--inputs", s!"wpkh({wallet.key}/<0;1>/7)",
+      "--outputs", s!"{destination}:1000000sats", "--fee-rate", "4sats"])
+  let (inputs, outputs) ← decoded ctx node "create-funded-psbt from two single addresses" (← str result "psbt")
+  ctx.expect "the change of a descriptor without a range goes to its one change address"
+    (inputs.size == 2 && (outputs[(← int result "change_position").toNat]?.map (·.1)) == some (← single change))
+    s!"{result.compress}\n{outputs}"
+
+/-- Multipath descriptors of a 2-of-2 multisig, watched through a wallet without private keys and
+signed by `shared`, which holds both. Change goes to the second path of every key, and every
+command looks at the same 1001 addresses of a branch. -/
+def multisigDescriptors (ctx : Context) (node : Node) : IO Unit := do
+  let _ ← node.call none "-named" #["createwallet", "wallet_name=shared", "blank=true"]
+  let sink ← node.call (some "miner") "getnewaddress"
+  let watched := ((← walletDescriptors node "spend").key, (← walletDescriptors node "cold").key)
+  let secret := (← signingKey node "spend", ← signingKey node "cold")
+  let multi := fun (keys : String × String) (first second : String) =>
+    s!"wsh(sortedmulti(2,{keys.1}/{first}/*,{keys.2}/{second}/*))"
+  let holds := fun (first second : String) =>
+    importInto ctx node "shared" (multi secret first second) [("range", toJson #[0, 200])]
+  let watch := fun (command : String) (more : Array String) =>
+    #[command] ++ connect node "watch" ++ #["--network", "regtest"] ++ more
+  let list := fun (descriptor : String) =>
+    ctx.succeeds s!"list {descriptor.length} characters of multisig" (listing node "watch" #["--descriptor", descriptor])
+  let fund := fun (descriptor : String) => watch "onchain-create-funded-psbt"
+    #["--inputs", descriptor, "--outputs", s!"{sink}:10000000sats", "--fee-rate", "4sats"]
+  let move := fun (name descriptor destination : String) (coins : Array Coin) => do
+    let result ← ctx.succeeds name
+      (watch "onchain-move-utxos" #["--inputs", descriptor, "--destination", destination, "--fee-rate", "3sats"])
+    let (psbt, fee) := (← str result "psbt", ← nat result "fee_sats")
+    let (inputs, outputs) ← decoded ctx node name psbt (bare := true)
+    ctx.expect s!"{name}: every coin moved" (inputs.size == coins.size &&
+      coins.all (inputs.contains ·.outpoint) && outputs.map (·.1) == #[destination]) s!"{inputs} {outputs}"
+    return (← expectMined ctx node name psbt inputs outputs fee "shared").outputs
+  for (second, receive, change) in [("<0;1>", "0", "1"), ("<2;3>", "2", "3")] do
+    let name := s!"2-of-2 with <0;1> and {second}"
+    let both := multi watched "<0;1>" second
+    let _ ← holds "0" receive
+    let _ ← holds "1" change
+    expectListing ctx s!"{name}: nothing paid yet" (← list both) #[]
+    let coins ← node.payTo #[(← firstAddress node (multi watched "0" receive), 30000000)]
+    node.mine
+    let result ← ctx.succeeds name (fund both)
+    let (psbt, fee) := (← str result "psbt", ← nat result "fee_sats")
+    let (inputs, outputs) ← decoded ctx node name psbt
+    ctx.expect s!"{name}: change goes to the second path of both keys"
+      (inputs == coins.map (·.outpoint) && (outputs[(← int result "change_position").toNat]?.map (·.1)) ==
+        some (← firstAddress node (multi watched "1" change))) s!"{result.compress}\n{outputs}"
+    let sent ← expectMined ctx node name psbt inputs outputs fee "shared"
+    let kept := sent.outputs.filter (·.address != sink)
+    expectListing ctx s!"{name}: its change is listed" (← list both) (kept.map (·, 1))
+    let far ← node.payTo #[(← addressAt node (multi watched "0" receive) 150, 5000000)]
+    node.mine
+    expectListing ctx s!"{name}: the coin at index 150 is listed" (← list both)
+      (far.map (·, 1) ++ kept.map (·, 2))
+    let _ ← move s!"{name}: move-utxos" both sink (far ++ kept)
+  let (both, stray) := (multi watched "<0;1>" "<0;1>", multi watched "1" "0")
+  -- Every change address has received: 1001 coins are listed, and no transaction is funded.
+  let last := multi watched "1" "1"
+  let info ← node.callJson none "getdescriptorinfo" #[last]
+  let derived ← node.callJson none "deriveaddresses" #[← str info "descriptor", "[0,1000]"]
+  let addresses ← IO.ofExcept (fromJson? derived : Except String (Array String))
+  let coins ← node.payTo (addresses.map (·, 1000))
+  node.mine
+  let listed ← list both
+  ctx.expect "1001 multisig coins are listed"
+    ((← nat listed "total_count") == 1001 && (← nat listed "total_amount_sats") == 1001000) (toString coins.size)
+  let before := (← node.served).size
+  ctx.refuses "no unused change address" (fund both) "changeAddressUnavailable"
+  ctx.expect "nothing is funded without a change address"
+    (!((← node.served).extract before).contains "walletcreatefundedpsbt")
+  -- `v1.0.0` to `v1.5.0` paid change to the second path of the first key and the first path of the
+  -- other. It is found and moved home as docs/cli-usage.md says. The node's clock moves on by a day,
+  -- because Core looks back two hours by itself when it imports a descriptor.
+  let lost ← node.payTo #[(← firstAddress node stray, 8000000)]
+  node.mine 1
+  node.setClock ((← nat (← node.callJson none "getblockchaininfo") "time") + 86400)
+  node.mine 11
+  expectListing ctx "older change of v1.5.0 is not listed before a rescan" (← list stray) #[]
+  let _ ← node.call (some "watch") "rescanblockchain"
+  expectListing ctx "change of v1.5.0 is listed after a rescan" (← list stray) (lost.map (·, 12))
+  let _ ← holds "1" "0"
+  let home ← firstAddress node (multi watched "0" "0")
+  let sent ← move "change of v1.5.0 moved home" stray home lost
+  let listed ← ctx.succeeds "list the wallet again" (listing node "watch" #["--descriptor", both])
+  ctx.expect "the change of v1.5.0 is back in the wallet"
+    ((← (← items listed "utxos").mapM (str · "txid")).contains sent[0]!.txid) listed.compress
 
 /-- `onchain-move-utxos`: distinct coins into one output, by rate and by absolute fee, and
 largest first under `--max-amount`. The output is always the whole selection less the fee. -/
@@ -581,17 +701,8 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
   let fresh := fun wallet kind => node.call (some wallet) "getnewaddress" #["", kind]
   let typed ← #["legacy", "p2sh-segwit", "bech32m", "legacy", "legacy", "bech32"].mapM (fresh "spend")
   let unknown ← fresh "miner" "p2sh-segwit"
-  let descriptors ← node.callJson (some "spend") "listdescriptors" #["true"]
-  let some signing := (← (← items descriptors "descriptors").mapM (str · "desc")).find?
-    (·.startsWith "wpkh(") | fail "move multisig" "missing signing descriptor"
-  let key ← descriptorKey signing
-  let multi := s!"wsh(sortedmulti(2,{key}/0/101,{key}/0/102,{key}/0/103))"
-  let info ← node.callJson none "getdescriptorinfo" #[multi]
-  let checked := s!"{multi}#{← str info "checksum"}"
-  let descriptor := Json.mkObj [("desc", .str checked), ("timestamp", .str "now")]
-  let imported ← node.callJson (some "spend") "importdescriptors" #[(Json.arr #[descriptor]).compress]
-  let .ok #[entry] := imported.getArr? | fail "move multisig" "expected one import result"
-  ctx.expect "Core imported the signing descriptor" (← bool entry "success") entry.compress
+  let key ← signingKey node "spend"
+  let checked ← importInto ctx node "spend" s!"wsh(sortedmulti(2,{key}/0/101,{key}/0/102,{key}/0/103))"
   let derived ← node.callJson none "deriveaddresses" #[checked]
   let .ok #[.str multisig] := derived.getArr? | fail "move multisig" "expected one derived address"
   let examples ← node.payTo ((typed ++ #[multisig, unknown]).map (·, 1000000))
@@ -754,7 +865,7 @@ def networkBeforeWalletFile (ctx : Context) : IO Unit := IO.FS.withTempDir fun d
     (r.exitCode == 1 && r.stdout.isEmpty && r.stderr.startsWith "invalidNetwork:") r.describe
 
 /-- Three blocks mined before any other, each at a time of its own, and what they pay: one
-address, and the first receiving and the first change address of a wallet's descriptor. -/
+address, and the first receiving and the last change address the commands look at. -/
 structure Bought where
   /-- `addr(…)` of the address the first block paid. -/
   single : String
@@ -774,12 +885,6 @@ def boughtDates : Array String := #["2024-03-15", "2024-06-20", "2024-09-05"]
 def boughtPrices : Array String := #["40000.5", "65000.25", "58000"]
 def todayPrice : String := "60000.25"
 
-def addressAt (node : Node) (descriptor : String) (index : Nat) : IO String := do
-  let derived ← node.callJson none "deriveaddresses" #[descriptor, s!"[{index},{index}]"]
-  match derived.getArr?.toOption.getD #[] with
-  | #[.str address] => pure address
-  | _ => fail "deriveaddresses" derived.compress
-
 /-- Mine the three blocks on a node that has only its genesis block, each 50 BTC subsidy to an
 address of a new `dca` wallet, then give the node its own clock back. -/
 def buy (node : Node) : IO Bought := do
@@ -790,7 +895,7 @@ def buy (node : Node) : IO Bought := do
   -- Addresses of other kinds, so that neither is on a branch of the descriptor.
   let single ← node.call (some "dca") "getnewaddress" #["", "bech32m"]
   let unpaid ← node.call (some "dca") "getnewaddress" #["", "legacy"]
-  let targets := #[single, ← addressAt node wallet.receiving 0, ← addressAt node wallet.change 0]
+  let targets := #[single, ← firstAddress node wallet.receiving, ← addressAt node wallet.change 1000]
   let mut txids := #[]
   for (time, address) in boughtTimes.zip targets do
     node.setClock time
@@ -915,8 +1020,9 @@ def dcaReport (ctx : Context) (node : Node) (bought : Bought) : IO Unit := IO.FS
   let report ← ctx.succeeds "report on a descriptor with mixed multipath selectors"
     (dcaCommand node mixed cached)
   let calls := (← node.served).extract before
-  ctx.expect "mixed multipath selectors go to Core in one scan"
-    (calls == #["getblockchaininfo", "scantxoutset"] && (← items report "utxos").isEmpty)
+  ctx.expect "mixed multipath selectors are checked, then each branch scanned"
+    (calls == #["getblockchaininfo", "getdescriptorinfo", "scantxoutset", "scantxoutset"] &&
+      (← items report "utxos").isEmpty)
     (toString calls)
   -- An address nothing was paid to: no coins, and no division by the nothing invested.
   let empty ← ctx.succeeds "report on an unpaid address" (dcaCommand node bought.unpaid cached)
@@ -1022,6 +1128,7 @@ def main : IO UInt32 := do
       authRefusals ctx node address
       listDescriptors ctx node
       fundFromDescriptor ctx node
+      multisigDescriptors ctx node
     IO.println s!"local suite: {← ctx.passed.get} checks passed"
     return 0
   catch e =>

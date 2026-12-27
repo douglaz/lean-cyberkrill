@@ -135,19 +135,12 @@ def readPrevout (raw : Json) (input : CoreRpc.Input) : Except Error (Amount × P
     throw (.onchain CoreRpc.Error.invalidResult.message)
   return (Amount.ofSats output.amount.toNat, ⟨output.scriptPubKey, outputAddress raw input.vout⟩)
 
-/-- Whether Core itself refused the call. Before version 28 it answers a refusal with HTTP 500,
-or 404 for a method it does not have. -/
-def refusedByCore : CoreRpc.Error → Bool
-  | .rpc .. => true
-  | .http status => status == 500 || status == 404
-  | _ => false
-
 private def walletScript (client : CoreRpc.Client) (address : Option String) :
     ExceptT Error IO Json := do
   let some address := address | return .null
   match ← client.call "getaddressinfo" #[.str address] with
   | .ok raw => return raw
-  | .error e => if refusedByCore e then return .null else throw (.onchain e.message)
+  | .error e => if e.refusedByCore then return .null else throw (.onchain e.message)
 
 /-- Whether an output script shows only the hash of the script that unlocks it. -/
 def hidesScript (script : ByteArray) : Bool :=

@@ -329,7 +329,7 @@ def historyResponse (context : Context) (timeouts : TimeoutConfig) (url : String
     if elapsed ≥ limit then return .error (transportError (.timeout 28 ""))
     let response ← match ← context.request {
         url, connectTimeoutMs := timeouts.connect 0, totalTimeoutMs := (limit - elapsed).toUInt32,
-        maxResponseBytes := 1048576, headers := #[("User-Agent", "cyberkrill/1.5.0")] } with
+        maxResponseBytes := 1048576, headers := #[("User-Agent", "cyberkrill/1.5.1")] } with
       | .error e => return .error (transportError e)
       | .ok response => pure response
     unless [301, 302, 303, 307, 308].contains response.status.toNat do return .ok response
@@ -384,22 +384,6 @@ private def unsigned (value : Json) (name : String) : Option Nat := do
   let n ← (value.getObjValAs? Nat name).toOption
   if n ≤ 18446744073709551615 then some n else none
 
-/-- Whether `<0;1>` is the descriptor's only multipath selector (before any `#checksum`).
-Descriptors with other selectors such as `<2;3>` are left intact for Core rather than
-partially expanded into extra cross-product branches. -/
-private def onlyZeroOne (descriptor : String) : Bool :=
-  let body := (descriptor.splitOn "#").headD descriptor
-  (body.splitOn "<0;1>").length > 1 && !(body.replace "<0;1>" "0").contains '<' &&
-    !(body.replace "<0;1>" "0").contains '>'
-
-/-- The descriptors to scan. Both branches of a `<0;1>`-only descriptor are scanned, each without
-the checksum, which covers only the two together. -/
-def branches (descriptor : String) : Array String :=
-  if onlyZeroOne descriptor then
-    let body := (descriptor.splitOn "#").headD descriptor
-    #[body.replace "<0;1>" "0", body.replace "<0;1>" "1"]
-  else #[descriptor]
-
 /-- Validate one `scantxoutset` reply: it must have completed (`success: true`) and provide a
 `bestblock` string and an `unspents` array. -/
 def scanResult (scan : Json) : Except Error (String × Array Json) :=
@@ -423,16 +407,17 @@ def mergeScans : List (String × Array Json) → Except Error (Array Json)
       .error (failure "dcaRpc: Chain tip changed during scan")
 
 /-- The coins of a descriptor with the block that confirmed each: `getblockchaininfo`, then
-`scantxoutset` for each branch (indexes 0 to 200 of a `*` descriptor), then
-`getrawtransaction` and `getblock` for each coin. -/
+`scantxoutset` for each branch of `Descriptor.branches` (the indexes of `Descriptor.window` when it
+has a `*`), then `getrawtransaction` and `getblock` for each coin. -/
 def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : String) :
     IO (Except Error (Array Utxo)) := do
+  let scanBranches ← match Descriptor.branches descriptor with
+    | .error e => return .error (failure e.message) | .ok found => pure found
   let call := fun method params => do
     return (← context.call client method params).mapError fun e => failure e.message
   let chain ← match ← call "getblockchaininfo" #[] with
     | .error e => return .error e | .ok chain => pure chain
   if (unsigned chain "blocks").isNone then return .error (failure "dcaRpc: Missing blocks")
-  let scanBranches := branches descriptor
   -- Validate the original before scanning. Substitution can hide an invalid selector, even
   -- without a checksum, for example by turning raw(<0;1>1) into two valid raw scripts.
   if scanBranches.size > 1 then
@@ -441,9 +426,11 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
   for attempt in [:3] do
     let mut results := #[]
     for branch in scanBranches do
-      let object : CoreRpc.ScanObject := ⟨branch, if branch.contains '*' then some (0, 200) else none⟩
-      let scan ← match ← call "scantxoutset" #[.str "start", .arr #[object.json]] with
-        | .error e => return .error e | .ok scan => pure scan
+      let object : CoreRpc.ScanObject := ⟨branch, if branch.contains '*' then some Descriptor.window else none⟩
+      -- One reply holds every coin of the branch, up to a thousand bytes for each.
+      let scan ← match ← context.call { client with maxResponseBytes := 16777216 }
+          "scantxoutset" #[.str "start", .arr #[object.json]] with
+        | .error e => return .error (failure e.message) | .ok scan => pure scan
       let parsed ← match scanResult scan with
         | .error e => return .error e | .ok parsed => pure parsed
       results := results.push parsed
@@ -453,9 +440,12 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
       break
     | .error e =>
       if attempt == 2 then return .error e
-  let mut result := #[]
+  let mut result : Array Utxo := #[]
   for item in scanned do
     let txid := (item.getObjValAs? String "txid").toOption.getD ""
+    let vout := (unsigned item "vout").getD 0 % 4294967296
+    -- Two branches can name the same address, such as those of `sortedmulti(1,A/<0;1>,A/<1;0>)`.
+    if result.any (fun coin => coin.txid == txid && coin.vout == vout) then continue
     let tx ← match ← call "getrawtransaction" #[.str txid, .bool true] with
       | .error e => return .error e | .ok tx => pure tx
     let some hash := (tx.getObjValAs? String "blockhash").toOption
@@ -466,7 +456,7 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
       | return .error (failure "dcaRpc: Missing block height")
     let time := unsigned block "time"
     result := result.push {
-      txid, vout := (unsigned item "vout").getD 0 % 4294967296,
+      txid, vout,
       amount := ((item.getObjVal? "amount").toOption.bind number?).getD 0,
       height := height % 4294967296, time, date := (time.map dateOfSeconds).getD "unknown" }
   return .ok result

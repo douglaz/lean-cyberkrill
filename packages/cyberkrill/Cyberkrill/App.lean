@@ -65,7 +65,7 @@ private def augurFlags : Array Cli.Flag := #[
 
 private def psbtFlags (funded : Bool) : Array Cli.Flag :=
   RpcFlags.flags ++ #[
-    ⟨none, "descriptor", "Accepted without a directory; requires BDK with bitcoin-dir", String⟩,
+    ⟨none, "descriptor", "Accepted and ignored: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
     ⟨none, "wallet-file", "Unsupported on PSBT commands", String⟩,
     ⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
     ⟨none, "inputs", "Repeatable txid:vout or output descriptor", String⟩,
@@ -89,7 +89,7 @@ private def parser : Cli.Cmd :=
     (subCmds := #[
       Cli.Cmd.mk "onchain-move-utxos" none "Consolidate selected UTXOs using Bitcoin Core RPC"
         (flags := RpcFlags.flags ++ #[
-          ⟨none, "descriptor", "Accepted without a directory; requires BDK with bitcoin-dir", String⟩,
+          ⟨none, "descriptor", "Accepted and ignored: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
           ⟨none, "wallet-file", "Unsupported on PSBT commands", String⟩,
           ⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
           ⟨none, "inputs", "Required repeatable txid:vout or output descriptor", String⟩,
@@ -698,12 +698,14 @@ def convertAmounts (services : Services) (values : Array (Bitcoin.Amount ⊕ Fia
   return .ok amounts
 
 private def outputsWith (services : Services) (text : String) (timeouts : TimeoutConfig)
-    (checkNetwork : Option Bitcoin.Address.Network := none) :
+    (net : Bitcoin.Address.Network) (checkAddresses : Bool) :
     IO (Except Error (Array (String × Bitcoin.Amount))) := do
   let parsed ← match PsbtCommands.prepareOutputs text with
     | .error e => return .error e
     | .ok parsed => pure parsed
-  if let some net := checkNetwork then
+  unless PsbtCommands.distinctRecipients net (parsed.map (·.1)) do
+    return .error PsbtCommands.duplicateOutput
+  if checkAddresses then
     for (address, _) in parsed do
       unless (Bitcoin.Address.decodeScript net address).isOk do
         return .error (.onchain "invalidOutputs: Expected an address on the selected network")
@@ -712,7 +714,7 @@ private def outputsWith (services : Services) (text : String) (timeouts : Timeou
     | .ok amounts => pure amounts
   return do
     let amounts ← amounts.mapM exactWholeSat
-    return PsbtCommands.collapseOutputs ((parsed.map (·.1)).zip amounts)
+    return (parsed.map (·.1)).zip amounts
 
 private def maximumWith (services : Services) (text : String) (timeouts : TimeoutConfig) :
     IO (Except Error Bitcoin.Amount) := do
@@ -845,6 +847,7 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedWalletFile: PSBT wallet-file routing requires BDK")
     if args.descriptor.isSome && args.rpc.bitcoinDir.isSome then
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
+    if let .error error := PsbtCommands.validateDescriptors false args.inputs then return .error error
     if args.augur.isSome then
       if let .error error := PsbtCommands.validateExplicitInputs args.inputs then return .error error
       let .ok net := PsbtCli.network args.network | return .error .invalidArguments
@@ -882,8 +885,9 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
     if args.funded && args.inputs.isEmpty then
       return .error (.onchain "missingInputs: Provide inputs for Core funded PSBT creation")
-    let net := if args.augur.isSome then (PsbtCli.network args.network).toOption else none
-    let outputs ← match ← outputsWith services args.outputs args.timeouts net with
+    if let .error error := PsbtCommands.validateDescriptors args.funded args.inputs then return .error error
+    let .ok net := PsbtCli.network args.network | return .error .invalidArguments
+    let outputs ← match ← outputsWith services args.outputs args.timeouts net args.augur.isSome with
       | .error e => return .error e
       | .ok outputs => pure outputs
     let (client, quote) ← match ← prepareFeeClient services args.rpc args.timeouts
@@ -902,6 +906,9 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
     if args.descriptor.isNone && args.addresses.isNone && args.walletFile.isNone then
       return .error (.onchain "missingSource: Provide descriptor, addresses or wallet-file")
+    -- Core takes an empty list of addresses to mean every address of its wallet.
+    if args.descriptor.isNone && args.addresses.any (ListUtxos.splitAddresses · |>.isEmpty) then
+      return .error (.onchain "missingAddresses: --addresses names no address")
     let wallet ← match args.walletFile with
       | none => pure none
       | some path =>
@@ -956,9 +963,13 @@ def execute (version : String) (services : Services)
       try return .ok (← if value == "-" then services.readStdin else textOrFile services value)
       catch _ => return .error (.onchain
         s!"{Error.inputFailure.message} ({name}); a binary PSBT must be turned into Base64 first")
-    let (original, signed) := (← read "the original" original, ← read "the signed transaction" signed)
+    -- An original that cannot be read is reported before anything is asked of standard input.
+    let original ← match ← read "the original" original with
+      | .ok original => pure original
+      | .error e => return .error e
+    let signed ← read "the signed transaction" signed
     return do
-      let report ← CheckSigned.check (← original) (← signed)
+      let report ← CheckSigned.check original (← signed)
       return ordinaryOutput (report ++ "\n") path false
   | .decodeInvoice input path => executeDecoder services input path LightningCli.decodeInvoice
   | .decodeOffer input path => executeDecoder services input path PaymentLinks.decodeOffer
