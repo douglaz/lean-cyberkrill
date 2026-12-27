@@ -697,6 +697,7 @@ def multisigDescriptors (ctx : Context) (node : Node) : IO Unit := do
   let listed ← list both
   ctx.expect "1001 multisig coins are listed"
     ((← nat listed "total_count") == 1001 && (← nat listed "total_amount_sats") == 1001000) (toString coins.size)
+
   let before := (← node.served).size
   ctx.refuses "no unused change address" (fund both) "changeAddressUnavailable"
   ctx.expect "nothing is funded without a change address"
@@ -769,8 +770,8 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
     let calls := (← node.served).extract before
     let message := s!"unknownInputSize: Cannot predict the size of input {unknownCoin.outpoint}; give the total with --fee\n"
     ctx.expect s!"move-utxos {name}"
-      (calls.filter (· != "getrawtransaction") == expected &&
-        calls.takeWhile (· == "getrawtransaction") == calls.filter (· == "getrawtransaction") &&
+      (calls.filter (· != "gettxout") == expected &&
+        calls.takeWhile (· == "gettxout") == calls.filter (· == "gettxout") &&
         (if refused then r.exitCode == 1 && r.stdout.isEmpty && r.stderr == message else r.exitCode == 0))
       s!"{calls}\n{r.describe}"
   for (kind, inputs, target, legacySlack) in [
@@ -788,6 +789,13 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
   let sent ← moved "move-utxos --fee-rate" byRate byRate rates none
   ctx.expect "move-utxos --fee-rate predicted the fee for the size Core measured"
     (feeFits sent.fee 3 sent) s!"fee {sent.fee}, vsize {sent.vsize}"
+  -- These coins are now spent, so value and script come from the transactions that made them.
+  node.indexed
+  let before := (← node.served).size
+  let again ← ctx.succeeds "move-utxos of spent coins" (move byRate rates)
+  ctx.expect "move-utxos reads a spent coin from its transaction" ((← nat again "fee_sats") == sent.fee &&
+    (← node.served).extract before == (Array.replicate 3 #["gettxout", "getrawtransaction"]).flatten ++ #["createpsbt"])
+    again.compress
   let byFee := coins.extract 3 5
   let _ ← moved "move-utxos --fee" byFee byFee #["--fee", "1000sats"] (some 1000)
   -- Given smallest first, a threshold of 0.4 BTC takes the 0.3 and the 0.2 BTC coins, largest
@@ -811,6 +819,32 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
   ctx.refuses "move-utxos for another network"
     (#["onchain-move-utxos"] ++ connect node "spend" ++ #["--inputs", small.outpoint,
       "--destination", destination, "--fee", "500sats"]) "psbtRequestMismatch"
+
+/-- A node without `txindex` answers for an unspent coin, confirmed or not, but not for a spent one. Coins
+can be moved all the same. -/
+def withoutIndex (ctx : Context) (node : Node) : IO Unit := do
+  let coins ← node.pay "spend" #[6000000, 5000000]
+  node.mine
+  let coins := coins.push (← node.pay "spend" #[4000000])[0]!
+  let destination ← node.call (some "miner") "getnewaddress"
+  let inputs := coins.flatMap fun coin => #["--inputs", coin.outpoint]
+  let move := psbtCommand node "onchain-move-utxos" (inputs ++ #["--destination", destination, "--fee-rate", "3sats"])
+  let before := (← node.served).size
+  let moved ← ctx.succeeds "move-utxos without txindex" move
+  let (spent, outputs) ← decoded ctx node "move-utxos without txindex" (← str moved "psbt") (bare := true)
+  let (hex, verdict) ← node.sign "spend" (← str moved "psbt")
+  let fee ← nat moved "fee_sats"
+  ctx.expect "move-utxos without txindex moves unspent coins, with the fee Core sees"
+    (((← node.served).extract before).take 4 == #["gettxout", "gettxout", "gettxout", "createpsbt"] &&
+      spent == coins.map (·.outpoint) && outputs == #[(destination, 15000000 - fee)] &&
+      (← sats (← field (← field verdict "fees") "base")) == fee) s!"{moved.compress}\n{verdict.compress}"
+
+  let _ ← node.call none "sendrawtransaction" #[hex]
+  node.mine
+  let before := (← node.served).size
+  ctx.refuses "move-utxos of spent coins without txindex" move "rpcError"
+  ctx.expect "a spent coin is looked up in its transaction"
+    ((← node.served).extract before == #["gettxout", "getrawtransaction"])
 
 /-- `onchain-check-signed` on what Core's wallet returns for each kind of coin, as PSBT and as final
 hex: signatures of type ALL are accepted, any other type and any other transaction are refused. -/
@@ -1154,6 +1188,9 @@ def main : IO UInt32 := do
       unwatchedDescriptors ctx node
       fundFromDescriptor ctx node
       multisigDescriptors ctx node
+    withNode (.password "local-suite" password) (txindex := false) fun node => do
+      node.prepare
+      withoutIndex ctx node
     IO.println s!"local suite: {← ctx.passed.get} checks passed"
     return 0
   catch e =>

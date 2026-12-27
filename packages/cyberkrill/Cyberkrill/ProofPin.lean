@@ -82,6 +82,15 @@ example : type_of% @MoveUtxos.spentOutput_spec = (∀ {bytes : ByteArray} {input
       Sha256.sha256d (serializeTransaction previous.transaction) = point.txid ∧
       previous.transaction.outputs[point.index.toNat]? = some output) := rfl
 
+example : type_of% @MoveUtxos.readPrevout_spec = (∀ (input : CoreRpc.Input)
+    (reply : PsbtCommands.InputReply) (amount : Amount) (script : ByteArray),
+    (∃ address, MoveUtxos.readPrevout input reply = .ok (amount, ⟨script, address⟩)) ↔ match reply with
+      | .txout unspent => PsbtCommands.inputReplyAmount reply = .ok amount ∧
+          MoveUtxos.hexField (MoveUtxos.scriptField unspent) = some script
+      | .rawTx raw _ => ∃ bytes output, MoveUtxos.hexField raw = some bytes ∧
+          MoveUtxos.spentOutput bytes input = some output ∧
+          amount = Amount.ofSats output.amount.toNat ∧ script = output.scriptPubKey) := rfl
+
 example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.Input × Amount)}
     {maximum feeRate fee : Option Amount} {selection : Array CoreRpc.Input × Amount}
     {weight : Nat} {p : MoveUtxos.Plan} {net : Option Address.Network}

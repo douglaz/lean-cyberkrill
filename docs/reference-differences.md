@@ -98,9 +98,10 @@ reason is one of these.
   22 bytes. The port uses the selected inputs' scripts and the destination's script length.
   With a rate, inputs it cannot size are refused with `unknownInputSize`. Use `--fee` to set the
   total fee for those inputs.
-- `onchain-move-utxos` reads the value and script of each input from the raw previous transaction and
-  refuses the node's answer when that transaction does not have the txid asked for. The Reference
-  uses the value the node decoded.
+- `onchain-move-utxos` reads the value and script of an unspent input from the node's `gettxout` answer, so
+  the node needs no `txindex`. For a spent one it reads them from the raw previous transaction and refuses
+  the node's answer when that transaction does not have the txid asked for. The Reference always asks for
+  the previous transaction and uses the value the node decoded.
 - When a descriptor in `--inputs` of `onchain-create-funded-psbt` is multipath, change goes to
   [its second branch](cli-usage.md#where-change-goes) or the command is refused. The Reference leaves the
   choice to Core's wallet when it finds no change address. Without a multipath descriptor, both do.

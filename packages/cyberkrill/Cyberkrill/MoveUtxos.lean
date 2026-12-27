@@ -113,7 +113,7 @@ structure Prevout where
   script : ByteArray
   address : Option String
 
-private def hexField (raw : Json) : Option ByteArray :=
+def hexField (raw : Json) : Option ByteArray :=
   (raw.getObjValAs? String "hex").toOption.bind Hex.decode
 
 /-- The output an input spends, from a serialized transaction that has the txid it names. -/
@@ -122,18 +122,28 @@ def spentOutput (bytes : ByteArray) (input : CoreRpc.Input) : Option TxOutput :=
   let point ← PsbtCommands.outpoint input
   Psbt.spentOutput? ⟨point, .empty, 0⟩ previous.transaction
 
-private def outputAddress (raw : Json) (index : Nat) : Option String := do
-  let output ← (← (raw.getObjValAs? (Array Json) "vout").toOption)[index]?
-  let script ← (output.getObjVal? "scriptPubKey").toOption
-  (script.getObjValAs? String "address").toOption
+/-- The `scriptPubKey` object of an output as Core shows it. -/
+def scriptField (output : Json) : Json := (output.getObjVal? "scriptPubKey").toOption.getD .null
 
-/-- What an input is worth and its script, from Core's `getrawtransaction` answer. Both come from the
-serialized transaction, never from the decoded fields beside it. The address only serves to ask
-the wallet for a script, which is checked in turn. -/
-def readPrevout (raw : Json) (input : CoreRpc.Input) : Except Error (Amount × Prevout) := do
-  let some output := (hexField raw).bind (spentOutput · input) |
-    throw (.onchain CoreRpc.Error.invalidResult.message)
-  return (Amount.ofSats output.amount.toNat, ⟨output.scriptPubKey, outputAddress raw input.vout⟩)
+private def scriptAddress (output : Json) : Option String :=
+  ((scriptField output).getObjValAs? String "address").toOption
+
+private def outputAddress (raw : Json) (index : Nat) : Option String := do
+  scriptAddress (← (← (raw.getObjValAs? (Array Json) "vout").toOption)[index]?)
+
+/-- What an input is worth and its script. A `gettxout` answer is taken at the node's word. From a
+`getrawtransaction` answer both come from the serialized transaction, never from the decoded fields
+beside it. The address only serves to ask the wallet for a script, which is checked in turn. -/
+def readPrevout (input : CoreRpc.Input) : PsbtCommands.InputReply → Except Error (Amount × Prevout)
+  | .txout unspent => do
+    let amount ← PsbtCommands.inputReplyAmount (.txout unspent)
+    let some script := hexField (scriptField unspent) |
+      throw (.onchain CoreRpc.Error.invalidResult.message)
+    return (amount, ⟨script, scriptAddress unspent⟩)
+  | .rawTx raw _ => do
+    let some output := (hexField raw).bind (spentOutput · input) |
+      throw (.onchain CoreRpc.Error.invalidResult.message)
+    return (Amount.ofSats output.amount.toNat, ⟨output.scriptPubKey, outputAddress raw input.vout⟩)
 
 private def walletScript (client : CoreRpc.Client) (address : Option String) :
     ExceptT Error IO Json := do
@@ -171,9 +181,7 @@ def fetch (client : CoreRpc.Client) (args : Args) (maximum : Option Amount) :
   let mut values := #[]
   let mut prevouts : Std.HashMap (String × Nat) Prevout := {}
   for input in inputs do
-    let raw ← ExceptT.mk <| (client.call "getrawtransaction" #[.str input.txid, .bool true]).map
-      (·.mapError (fun e => .onchain e.message))
-    let (amount, prevout) ← readPrevout raw input
+    let (amount, prevout) ← readPrevout input (← ExceptT.mk (PsbtCommands.coin client input))
     values := values.push (input, amount)
     prevouts := prevouts.insert (input.txid, input.vout) prevout
   let selection ← choose values maximum

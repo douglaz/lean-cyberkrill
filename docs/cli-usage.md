@@ -235,10 +235,11 @@ cyberkrill onchain-move-utxos --inputs "$STRAY" --destination "$HOME_ADDRESS" --
   --rpc-url "$WALLET_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
 ```
 
-This command needs a node with `txindex=1` when the coins are confirmed. Without it, use
-`onchain-create-psbt`, which leaves to the fee whatever you do not pay out. Name each listed coin with its
-own `--inputs`, not the descriptor, which would also take a coin that arrives in the meantime. Let `$SATS`
-be the sum of those coins less the fee you want to pay, and sign only if `fee_sats` is exactly that fee.
+Up to `v1.5.1` this command needs a node with `txindex=1` when the coins are confirmed. Later versions do not.
+With such an older version and a node without it, use `onchain-create-psbt`, which leaves to the fee whatever
+you do not pay out. Name each listed coin with its own `--inputs`, not the descriptor, which would also take a
+coin that arrives in the meantime. Let `$SATS` be the sum of those coins less the fee you want to pay, and sign
+only if `fee_sats` is exactly that fee.
 
 ```bash
 cyberkrill onchain-create-psbt --inputs "$TXID_1:$VOUT_1" --inputs "$TXID_2:$VOUT_2" \
@@ -522,8 +523,12 @@ What `fee_sats` reports (subject to the witness-only and node-value caveat below
   lacks a justified value on any input is refused.
 - `onchain-move-utxos`: the planned fee given by `--fee` or calculated from an explicit or Augur
   fee rate. The single output is the selected total less that fee, and any input values carried in the
-  PSBT must match that total. The value and script of each input come from the raw previous
-  transaction the node returns, which must hash to the txid of the input.
+  PSBT must match that total. Since Core's `createpsbt` puts no values in a PSBT, **the command trusts the
+  node** for the value and script of an unspent coin: they are what `gettxout` answers, as with
+  `onchain-create-psbt`. For a spent coin they come from the previous transaction the node returns
+  (`getrawtransaction`, which needs `-txindex`), and that transaction must hash to the txid of the input.
+  Up to `v1.5.1` they always came from there. Use a node you trust, and have the signer check the input
+  values: a node that names too low a value turns the rest into fee.
 
 `onchain-decode-psbt` shows an input's value only when the PSBT justifies it: a previous
 transaction must hash to the identifier the input names, and a witness output given beside it must
