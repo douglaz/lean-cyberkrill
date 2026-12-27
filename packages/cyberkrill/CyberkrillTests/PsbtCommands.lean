@@ -64,6 +64,25 @@ def psbtBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
     check "PSBT scanner accepts grouped fiat and trailing whitespace" (PsbtCommands.prepareOutputs outputs).isOk
   for outputs in ["d:1,000\x0bUSD", "destination:1,234\u00a0USD"] do
     check "PSBT scanner refuses embedded whitespace" (!(PsbtCommands.prepareOutputs outputs).isOk)
+  -- Change selection ends in an address or an error, and asks about no address after either.
+  let asked ← IO.mkRef 0
+  let answers := fun (replies : List (String × Except CoreRpc.Error Bool)) => do
+    asked.set 0
+    PsbtCommands.firstUnused (fun address => do
+      asked.modify (· + 1)
+      return (replies.lookup address).getD (.error .invalidResult)) (replies.map (·.1))
+  let found ← answers [("a", .ok true), ("b", .ok false), ("c", .ok false)]
+  check "first unused change address" (found.toOption == some "b" && (← asked.get) == 2)
+  for (replies, error, count) in [([("a", .ok true), ("b", .ok true)], "changeAddressUnavailable:", 2),
+      ([("a", .error .timeout), ("b", .ok false)], "rpcTimeout:", 1), ([], "changeAddressUnavailable:", 0)] do
+    let refused := match ← answers replies with | .error e => e.message.startsWith error | .ok _ => false
+    check s!"no change address: {error}" (refused && (← asked.get) == count)
+  -- Three branches name no change branch. No client is made, no price asked for.
+  events.set []
+  let (status, out, err) ← runCase base ["onchain-create-funded-psbt", "--inputs", "wpkh(k/0/*)",
+    "--inputs", " wpkh(k/<0;1;2>/*)", "--outputs", "destination:1USD"]
+  check s!"no agreed change branch: {err}" (status == 1 && out.isEmpty && err.startsWith "noChangeBranch:" &&
+    (← events.get).isEmpty)
   IO.println "PSBT output scanner, argument and writer refusal checks passed"
 
 end CyberkrillTests

@@ -139,37 +139,47 @@ def expand (client : CoreRpc.Client) (inputs : Array String) : IO (Except Error 
   if result.isEmpty then return .error (.onchain "emptyInputs: No valid inputs after expansion")
   return .ok result
 
-private def derive (client : CoreRpc.Client) (descriptor : String) : IO (Except CoreRpc.Error String) := do
-  let .ok info ← client.call "getdescriptorinfo" #[.str descriptor] | return .error .invalidResult
-  let .ok desc := info.getObjValAs? String "descriptor" | return .error .invalidResult
-  let .ok addresses ← client.call "deriveaddresses" #[.str desc] | return .error .invalidResult
-  let .ok addresses := addresses.getArr? | return .error .invalidResult
-  let some address := addresses[0]? | return .error .invalidResult
-  return address.getStr?.mapError (fun _ => .invalidResult)
-
+/-- Whether an address has received in the loaded wallet, or holds a coin when Core refuses to say.
+Any other failure is returned: an address nobody could ask about is not an unused one. -/
 private def used (client : CoreRpc.Client) (address : String) : IO (Except CoreRpc.Error Bool) := do
-  match ← client.call "getreceivedbyaddress" #[.str address, toJson (0 : Nat)] with
-  | .ok (.num n) => return (CoreRpc.amount (.num n)).map (fun a => a.msat > 0)
-  | .ok _ => return .ok false
-  | .error _ =>
-    return (← client.call "listunspent" #[toJson (0 : Nat), toJson (9999999 : Nat), toJson #[address]]).map
-      (fun raw => match raw.getArr? with | .ok values => !values.isEmpty | .error _ => false)
+  match ← client.getReceivedByAddress address with
+  | .ok received => return .ok (received.msat > 0)
+  | .error e =>
+    unless e.refusedByCore do return .error e
+    return (← client.listUnspent 0 9999999 (some #[address])).map (!·.isEmpty)
 
-def changeAddress (client : CoreRpc.Client) (inputs : Array String) : IO (Except CoreRpc.Error (Option String)) := do
+def changeAddressUnavailable : Error :=
+  .onchain "changeAddressUnavailable: Every change address of the descriptor has been used"
+
+/-- The first address that `used` denies, or why there is none. -/
+def firstUnused (used : String → IO (Except CoreRpc.Error Bool)) :
+    List String → IO (Except Error String)
+  | [] => return .error changeAddressUnavailable
+  | address :: rest => do
+    match ← used address with
+    | .error e => return .error (.onchain e.message)
+    | .ok false => return .ok address
+    | .ok true => firstUnused used rest
+
+/-- The change branch of the first multipath descriptor among the inputs. Without one, Core's wallet
+chooses the change address. -/
+def changeBranch (inputs : Array String) : Except Error (Option String) := do
   for input in inputs do
     let input := Amount.trimInput input
-    let branch ← match if descriptorLike input then Descriptor.changeBranch input else .ok none with
-      | .error e => return .error (.descriptor e)
-      | .ok branch => pure branch
-    if let some descriptor := branch then
-      for index in [:200] do
-        let indexed := ((descriptor.replace "*" (toString index)).splitOn "#").head!
-        if let .ok address ← derive client indexed then
-          match ← used client address with
-          | .error e => return .error e
-          | .ok false => return .ok (some address)
-          | .ok true => pure ()
-  return .ok none
+    if descriptorLike input then
+      if let some branch ← (Descriptor.changeBranch input).mapError (.onchain ·.message) then
+        return some branch
+  return none
+
+/-- An address of the change branch: the first unused one, or the only one when the descriptor has no
+`*`. There is always an address or an error, never a silent choice by Core. -/
+def changeAddress (client : CoreRpc.Client) (branch : String) : IO (Except Error String) := ExceptT.run do
+  let info ← ExceptT.mk (rpc (client.getDescriptorInfo branch))
+  let addresses ← ExceptT.mk (rpc (client.deriveAddresses info.descriptor
+    (if info.isRange then some (0, 199) else none)))
+  match info.isRange, addresses.toList with
+  | false, address :: _ => return address
+  | _, addresses => ExceptT.mk (firstUnused (used client) addresses)
 
 structure Result where
   psbt : String
@@ -196,6 +206,13 @@ def outpoint (input : CoreRpc.Input) : Option OutPoint :=
 /-- No outpoint is named twice. An input that names none is left for the node to refuse. -/
 def distinct (inputs : Array CoreRpc.Input) : Bool :=
   decide (inputs.toList.filterMap outpoint).Nodup
+
+/-- Local checks for the descriptors among the inputs, before any request. -/
+def validateDescriptors (funded : Bool) (inputs : Array String) : Except Error Unit := do
+  for input in inputs.map Amount.trimInput do
+    if descriptorLike input then
+      let _ ← (Descriptor.branches input).mapError (.onchain ·.message)
+  if funded then let _ ← changeBranch inputs
 
 /-- Local checks for inputs before requesting a quote. Descriptor expansion still needs Core. -/
 def validateExplicitInputs (inputs : Array String) : Except Error Unit := do
@@ -363,9 +380,12 @@ def fetch (client : CoreRpc.Client) (args : Args) (outputs : Array (String × Am
   -- The addresses are read for this network only once the node has answered.
   let net := (PsbtCli.network args.network).toOption
   if args.funded then
-    let change ← match ← rpc (changeAddress client args.inputs) with
+    let change ← match changeBranch args.inputs with
       | .error e => return .error e
-      | .ok change => pure change
+      | .ok none => pure none
+      | .ok (some branch) => match ← changeAddress client branch with
+        | .error e => return .error e
+        | .ok address => pure (some address)
     let options := (change.map (fun s => [("changeAddress", .str s)])).getD [] ++
       (args.confTarget.map (fun n => [("conf_target", toJson n)])).getD [] ++
       (args.estimateMode.map (fun s => [("estimate_mode", .str s)])).getD [] ++

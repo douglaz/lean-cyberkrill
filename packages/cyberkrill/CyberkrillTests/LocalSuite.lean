@@ -593,6 +593,21 @@ def fundFromDescriptor (ctx : Context) (node : Node) : IO Unit := do
   let sent ← expectMined ctx node name psbt inputs outputs fee
   ctx.expect s!"{name}: the fee is 4 sat per virtual byte" (feeFits fee 4 sent)
     s!"fee {fee}, vsize {sent.vsize}"
+  -- Without `*` a branch is one address, and change goes there although it has received before.
+  let (receive, change) := (s!"wpkh({wallet.key}/0/7)", s!"wpkh({wallet.key}/1/7)")
+  let single := fun descriptor => do
+    let info ← node.callJson none "getdescriptorinfo" #[descriptor]
+    let derived ← node.callJson none "deriveaddresses" #[← str info "descriptor"]
+    IO.ofExcept (derived.getArrVal? 0 >>= Json.getStr?)
+  let _ ← node.payTo #[(← single receive, 3000000), (← single change, 3000000)]
+  node.mine
+  let result ← ctx.succeeds "create-funded-psbt from two single addresses"
+    (psbtCommand node "onchain-create-funded-psbt" #["--inputs", s!"wpkh({wallet.key}/<0;1>/7)",
+      "--outputs", s!"{destination}:1000000sats", "--fee-rate", "4sats"])
+  let (inputs, outputs) ← decoded ctx node "create-funded-psbt from two single addresses" (← str result "psbt")
+  ctx.expect "the change of a descriptor without a range goes to its one change address"
+    (inputs.size == 2 && (outputs[(← int result "change_position").toNat]?.map (·.1)) == some (← single change))
+    s!"{result.compress}\n{outputs}"
 
 /-- Multipath descriptors of a 2-of-2 multisig, watched through a wallet without private keys and
 signed by `shared`, which holds both. Change goes to the second path of every key. -/

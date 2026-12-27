@@ -106,6 +106,13 @@ def Error.message : Error → String
   | .invalidAmount => "rpcInvalidAmount: expected nonnegative exact millisatoshis"
   | .descriptor reason => reason.message
 
+/-- Whether Core itself refused the call. Before version 28 it answers a refusal with HTTP 500,
+or 404 for a method it does not have. -/
+def Error.refusedByCore : Error → Bool
+  | .rpc .. => true
+  | .http status => status == 500 || status == 404
+  | _ => false
+
 def pairAuth (user password : Option String) : Option (String × String) := do
   return (← user, ← password)
 

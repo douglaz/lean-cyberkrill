@@ -145,6 +145,19 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
 - A selector that is not two or more path numbers is refused with `invalidSelector`, and selectors of
   different lengths with `selectorLengths`, before Core is asked anything.
 
+### Where change goes
+
+`onchain-create-funded-psbt` sends change to the second branch of the first multipath descriptor in
+`--inputs`: to the first address there that has not received, or to its only address when the descriptor
+has no `*`. The command stops before it funds anything when it cannot tell that address:
+
+- `noChangeBranch`: the descriptor has more than two branches, and none of them is agreed to be for change.
+- `changeAddressUnavailable`: every change address the command looks at has received before.
+- The node's own error, when Core does not answer or refuses to derive the addresses.
+
+When no input is a multipath descriptor, only outpoints or descriptors without a selector, the wallet
+loaded in Core chooses the change address. Check that it is the wallet you want the change in.
+
 ## `onchain-dca-report`
 
 ```bash

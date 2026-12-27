@@ -845,6 +845,7 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedWalletFile: PSBT wallet-file routing requires BDK")
     if args.descriptor.isSome && args.rpc.bitcoinDir.isSome then
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
+    if let .error error := PsbtCommands.validateDescriptors false args.inputs then return .error error
     if args.augur.isSome then
       if let .error error := PsbtCommands.validateExplicitInputs args.inputs then return .error error
       let .ok net := PsbtCli.network args.network | return .error .invalidArguments
@@ -882,6 +883,7 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
     if args.funded && args.inputs.isEmpty then
       return .error (.onchain "missingInputs: Provide inputs for Core funded PSBT creation")
+    if let .error error := PsbtCommands.validateDescriptors args.funded args.inputs then return .error error
     let net := if args.augur.isSome then (PsbtCli.network args.network).toOption else none
     let outputs ← match ← outputsWith services args.outputs args.timeouts net with
       | .error e => return .error e

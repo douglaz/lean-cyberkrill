@@ -97,6 +97,10 @@ reason is one of these.
   refuses the node's answer when that transaction does not have the txid asked for. The Reference
   uses the value the node decoded.
 
+- Change of `onchain-create-funded-psbt` goes to the
+  [second branch of a multipath descriptor](cli-usage.md#where-change-goes) or the command is refused.
+  The Reference leaves the choice to Core's wallet when it finds no change address.
+
 **LNURL**
 - URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,
   IPv6, other IPv4 spellings, non-ASCII hosts and `xn--` hosts are refused with `unsupportedUrlForm`,
