@@ -4,6 +4,7 @@
 use std::ffi::{CString, OsStr};
 use std::fs::{self, File, Metadata, OpenOptions, ReadDir};
 use std::io::{self, Write};
+use std::mem::ManuallyDrop;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, RawFd};
@@ -12,6 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const PROC_FDS: &str = "/proc/self/fd";
 const TEMP_ATTEMPTS: usize = 128;
+/// The error number, unused by the system, of an output that is a file the command read.
+const OUTPUT_IS_INPUT: i32 = -1;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 fn output() -> OpenOptions {
@@ -39,6 +42,23 @@ fn direct(mut file: File, content: &[u8], truncate: bool) -> io::Result<()> {
 
 fn same_file(a: &Metadata, b: &Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+/// Whether the regular file `old` is one of the command's `inputs`: paths separated by NUL bytes.
+/// Links are followed. `/dev/stdin` also stands for descriptor 0, since a container may lack that path
+/// or point it elsewhere. A path that leads nowhere now names no file that could be lost.
+fn is_input(old: &Metadata, inputs: &[u8]) -> bool {
+    let same = |input: io::Result<Metadata>| input.is_ok_and(|input| same_file(old, &input));
+    inputs.split(|byte| *byte == 0).any(|path| {
+        same(Path::new(OsStr::from_bytes(path)).metadata())
+            || path == b"/dev/stdin" && same(stdin_metadata())
+    })
+}
+
+fn stdin_metadata() -> io::Result<Metadata> {
+    // SAFETY: the descriptor is only borrowed; ManuallyDrop keeps it open.
+    let stdin = ManuallyDrop::new(unsafe { File::from_raw_fd(libc::STDIN_FILENO) });
+    stdin.metadata()
 }
 
 fn fd_path(fd: RawFd) -> PathBuf {
@@ -352,10 +372,13 @@ fn proc_fds() -> io::Result<Option<ReadDir>> {
     }
 }
 
-fn existing(path: &Path, file: File, content: &[u8]) -> io::Result<()> {
+fn existing(path: &Path, file: File, content: &[u8], inputs: &[u8]) -> io::Result<()> {
     let old = file.metadata()?;
     if !old.is_file() {
         return direct(file, content, false);
+    }
+    if is_input(&old, inputs) {
+        return Err(io::Error::from_raw_os_error(OUTPUT_IS_INPUT));
     }
     let Some(fds) = proc_fds()? else {
         return direct(file, content, true);
@@ -379,19 +402,24 @@ fn existing(path: &Path, file: File, content: &[u8]) -> io::Result<()> {
     }
 }
 
-pub fn write(path: &[u8], content: &[u8]) -> io::Result<()> {
+/// Writes `content` to `path`, unless that is a regular file among `inputs` (see `is_input`).
+pub fn write(path: &[u8], content: &[u8], inputs: &[u8]) -> io::Result<()> {
     if path.contains(&0) {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
     let path = Path::new(OsStr::from_bytes(path));
     match path.metadata() {
         // Only with O_CREAT does Linux refuse another user's file or pipe in a shared folder like /tmp.
-        Ok(_) => {
-            return existing(
-                path,
-                output().create(true).truncate(false).open(path)?,
-                content,
-            )
+        Ok(old) => {
+            let file = match output().create(true).truncate(false).open(path) {
+                Ok(file) => file,
+                // A read-only input, such as a signing key, deserves its own error too.
+                Err(_) if old.is_file() && is_input(&old, inputs) => {
+                    return Err(io::Error::from_raw_os_error(OUTPUT_IS_INPUT))
+                }
+                Err(error) => return Err(error),
+            };
+            return existing(path, file, content, inputs);
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
@@ -401,7 +429,7 @@ pub fn write(path: &[u8], content: &[u8]) -> io::Result<()> {
             let file = output().create(true).truncate(false).open(path)?;
             // Protect data if the target appeared after the first open.
             if file.metadata()?.len() != 0 {
-                return existing(path, file, content);
+                return existing(path, file, content, inputs);
             }
             return direct(file, content, false);
         }

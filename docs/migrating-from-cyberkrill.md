@@ -85,6 +85,7 @@ Missing output folders and output paths that name directories are still caught b
 by the commands that check their paths early. When a symbolic link is the final component and its
 target is inside a missing folder, the command fails when writing the result. With `-o link/report`,
 if `link` points to a missing folder, the command refuses the path before the request.
+An output file that the command also read is refused (`outputIsInput`); the Reference overwrites it.
 [Output files](cli-usage.md#output-files) covers the direct-write cases and private files.
 
 ### PSBTs
@@ -131,7 +132,8 @@ if `link` points to a missing folder, the command refuses the path before the re
   Lightning address turns into.
 - `ln-generate-invoice` verifies the service's invoice: its amount must be the one asked for and
   its description hash the SHA-256 of the service's metadata (LUD-06). Otherwise it fails with
-  `lnurlInvoiceMismatch`. The Reference does not check.
+  `lnurlInvoiceMismatch`. The Reference does not check. The service's limit on `--comment` is
+  counted in characters (LUD-12), where the Reference counts bytes.
 - `ln-encode-invoice` also reads the signing key from a file, `--private-key-file <path>`, or from
   stdin, `--private-key-file -`, so it stays out of the process arguments; surrounding whitespace
   is trimmed. `-k` keeps working. Both together are refused (`privateKeyConflict`), as is reading
@@ -172,7 +174,9 @@ be at most 1 MiB.
 - Prices come from CoinGecko's history, one lookup per purchase day, 300 ms apart, with at most ten
   redirects, sending `User-Agent: cyberkrill/1.4.0`. Today's price is required
   (`dcaCurrentPrice`). A day without a price leaves `price_at_purchase` and `cost_basis` `null`
-  with a warning on stderr, and unknown costs can overstate the gain.
+  with a warning on stderr. Such a coin is left out of `unrealized_profit` and `profit_percentage`,
+  where the Reference counts its whole value as profit. The `metrics` fields `unpriced_count` and
+  `unpriced_btc`, which the Reference does not have, say how much is left out.
 - CoinGecko's unauthenticated history can refuse days more than a year old. A cache entry for that
   day supplies the price. `--cache-dir` keeps one file per day,
   `btc_<currency>_<YYYY-MM-DD>.json`, of at most 1 MiB, holding `date`, `currency` and `price`; an

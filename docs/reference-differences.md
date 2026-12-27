@@ -102,11 +102,16 @@ reason is one of these.
 - `ln-generate-invoice` refuses an invoice that is not for the amount asked, or whose description
   hash is not the SHA-256 of the metadata the service sent, with `lnurlInvoiceMismatch` (LUD-06).
   The Reference does not make this check.
+- `ln-generate-invoice` compares the length of `--comment` with the service's `commentAllowed` in
+  characters (Unicode code points), as LUD-12 says. The Reference counts UTF-8 bytes, so it refuses
+  some comments that fit.
 
 **Files and flags**
 - Ordinary files are replaced once the result is ready and fully written. The Reference may empty an
   output file while checking its inputs or waiting for a reply. [Output files](cli-usage.md#output-files)
   lists the cases that write directly.
+- An output file that is also an input of the command is refused with `outputIsInput`, whatever name or
+  link leads to it. The Reference overwrites the input.
 - `generate-mnemonic -o FILE` creates a new file with mode `0600` and refuses an existing path with
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
@@ -169,6 +174,9 @@ The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-
   keeps it on both branches, where it no longer matches, so Core refuses the scan.
 - Prices and figures are exact decimals; a quotient that repeats is printed to 24 places. The
   Reference computes in binary64.
+- `unrealized_profit` and `profit_percentage` cover only coins whose purchase price is known. The
+  Reference counts the whole value of the others as profit. `unpriced_count` and `unpriced_btc` in
+  `metrics` are additions that say how many coins and how much bitcoin are left out.
 - A price lookup sends `User-Agent: cyberkrill/1.4.0`. CoinGecko answers a request without one
   with status 403, which is read as a day without a price.
   It sends no `Referer` on a redirect.

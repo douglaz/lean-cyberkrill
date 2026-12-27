@@ -12,7 +12,7 @@ def psbtBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
   let base := { productionServices with
     price := fun _ _ => throw (IO.userError "unexpected price request")
     coreClient := fun _ => do events.modify (· ++ ["client"]); throw (IO.userError "unexpected Core client")
-    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["json"])
+    writeOrdinaryFile := fun _ _ _ => events.modify (· ++ ["json"])
     readFile := fun _ => throw (IO.userError "unexpected read")
     psbt := fun _ _ _ => throw (IO.userError "unexpected RPC") }
   for command in ["onchain-create-psbt", "onchain-create-funded-psbt"] do

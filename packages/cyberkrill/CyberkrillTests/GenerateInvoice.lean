@@ -10,7 +10,7 @@ open Cyberkrill Lean
 def generateInvoiceOrdering : IO Unit := IO.FS.withTempDir fun dir => do
   let events ← IO.mkRef ([] : List String)
   let service := { productionServices with
-    writeOrdinaryFile := fun _ _ => events.modify (· ++ ["write"])
+    writeOrdinaryFile := fun _ _ _ => events.modify (· ++ ["write"])
     price := fun _ _ => do
       events.modify (· ++ ["price"])
       throw (IO.userError "unexpected price request")
@@ -56,5 +56,19 @@ def generateInvoiceVerified : IO Unit := do
   check "LNURL invoice without a description hash is refused"
     (mismatch (answer spelled 250000000 "1 cup coffee"))
   IO.println "LNURL invoice checked against the request: 4/4"
+
+/-- A comment is counted in characters: `é` is two bytes and `😀` four. The request only records that it
+was made. -/
+def generateInvoiceComment : IO Unit := do
+  let asked ← IO.mkRef 0
+  for (comment, sent, error) in [("é😀x", 1, "lnurlTransport"),
+      ("é😀xy", 0, "Comment length 4 exceeds maximum allowed length: 3")] do
+    asked.set 0
+    let result ← GenerateInvoice.fetchCallback "user@example.com" ⟨1⟩ (some comment)
+      { callback := "https://wallet.example/", minSendable := ⟨1⟩, maxSendable := ⟨1⟩, metadata := "",
+        tag := "payRequest", commentAllowed := some 3 }
+      (fun _ => do asked.modify (· + 1); return .error (.transport 7 "")) {}
+    check s!"LNURL comment of {comment.length} characters" ((← asked.get) == sent &&
+      match result with | .error e => (e.message.splitOn error).length == 2 | .ok _ => false)
 
 end CyberkrillTests

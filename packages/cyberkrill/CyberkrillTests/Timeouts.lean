@@ -150,7 +150,7 @@ def timeoutPropagation : IO Unit := do
   IO.println "limits reach a history lookup: 4/4"
   -- A bad limit is refused while the arguments are read: nothing is asked for or written.
   let wrote ← IO.mkRef false
-  let guarded := { services with writeOrdinaryFile := fun _ _ => do
+  let guarded := { services with writeOrdinaryFile := fun _ _ _ => do
     wrote.set true
     throw (IO.userError "unexpected output file") }
   let mut refusals := 0

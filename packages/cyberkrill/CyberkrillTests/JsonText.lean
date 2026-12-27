@@ -31,17 +31,19 @@ def jsonTextAgreement : IO Unit := do
       check s!"JSON string read alike: {text}" ((tokenString text.toList).map Json.str == parsed)
   counted "JSON text agreement" texts.length 44
 
+/-- An export written here, with the wallet name and the version given. -/
+def frozenkrillText (wallet version : String) : String :=
+  "{\"wallet\":\"" ++ wallet ++ "\",\"version\":" ++ version ++ ",\"sigtype\":\"2-of-3\"," ++
+  "\"script_type\":\"segwit-native\",\"network\":\"bitcoin\",\"receiving_addresses\":[]," ++
+  "\"change_addresses\":[],\"receiving_output_descriptor\":\"r\",\"change_output_descriptor\":\"c\"}"
+
 /-- The kernel cannot run `Lean.Json.parse`, so the whole export reader runs here: a written
 export is read, the same export under another wallet name is refused, and so is a version
 written as `1e0`, which `Lean.Json` reads as a whole number. -/
 def frozenkrillExport : IO Unit := do
-  let text (wallet version : String) :=
-    "{\"wallet\":\"" ++ wallet ++ "\",\"version\":" ++ version ++ ",\"sigtype\":\"2-of-3\"," ++
-    "\"script_type\":\"segwit-native\",\"network\":\"bitcoin\",\"receiving_addresses\":[]," ++
-    "\"change_addresses\":[],\"receiving_output_descriptor\":\"r\",\"change_output_descriptor\":\"c\"}"
-  check "frozenkrill export read" ((Frozenkrill.parse (text "frozenkrill" "0")).toOption ==
+  check "frozenkrill export read" ((Frozenkrill.parse (frozenkrillText "frozenkrill" "0")).toOption ==
     some { receiving := "r", change := "c" })
-  check "other wallet refused" (!(Frozenkrill.parse (text "other" "0")).isOk)
-  check "exponent version refused" (!(Frozenkrill.parse (text "frozenkrill" "1e0")).isOk)
+  check "other wallet refused" (!(Frozenkrill.parse (frozenkrillText "other" "0")).isOk)
+  check "exponent version refused" (!(Frozenkrill.parse (frozenkrillText "frozenkrill" "1e0")).isOk)
 
 end CyberkrillTests

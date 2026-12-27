@@ -154,8 +154,11 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
 - Today's price is required (`dcaCurrentPrice`). A coin whose day has no price keeps `null` for
   `price_at_purchase` and `cost_basis`, with a warning on stderr, and the report still succeeds.
   CoinGecko's unauthenticated history can refuse dates more than a year old. A matching cache
-  entry supplies the price for such a day. Coins with unknown costs still contribute their full
-  current value to unrealized profit, so missing prices can overstate the gain.
+  entry supplies the price for such a day.
+- `unrealized_profit` and `profit_percentage` cover only the coins with a known purchase price. The
+  others stay in `total_btc`, `current_value` and `purchases_count`. `unpriced_count` and
+  `unpriced_btc` say how many coins and how much bitcoin have no price, zero when all have one. When
+  any coin has none, a last line on stderr says it too. With no price for any coin the profit is 0.
 - `-o` writes the file only once the whole report exists; a failed report leaves none.
 
 ## Augur fee quotes
@@ -212,6 +215,14 @@ it was. The replacement keeps the file's owner, group and read, write and execut
 A symbolic link stays in place while its target is updated. With both flags, the raw PSBT is
 saved first. If its write fails, the report is left alone, unless both flags name the same file and
 it is written directly. An error writing the report can leave the new raw PSBT in place.
+
+The output file may not be a file the command read: its input file, a signing key, a wallet export, an
+invite's JSON, Bitcoin Core's cookie, or the file that standard input was redirected from. Nor may it
+be a price file that the report read or has just saved. Such an output is refused with `outputIsInput`
+and the file stays as it was. Another spelling of the path, a symbolic link and a hard link are
+recognized. A terminal, a pipe or another device may be both. The check is made when the output is
+written, so with `--psbt-output` the raw PSBT may already be saved. It cannot protect a file that is
+moved or linked elsewhere while the command runs.
 
 Some outputs cannot be replaced that way and are written directly, so a failed write can leave them
 incomplete:

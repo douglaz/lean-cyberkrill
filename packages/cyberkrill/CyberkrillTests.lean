@@ -42,6 +42,7 @@ def main (args : List String) : IO UInt32 := do
     | ["--ordinary-output-tests"] =>
       ordinaryOutputFiles
       outputRequestFailures
+      outputIsInput
       generateInvoiceOrdering
     | ["--timeout-transfers"] => timeoutTransfers
     | [] =>
@@ -53,6 +54,7 @@ def main (args : List String) : IO UInt32 := do
       outputBoundaries
       ordinaryOutputFiles
       outputRequestFailures
+      outputIsInput
       privateOutput
       offlineBoundaries
       jsonLimits
@@ -69,6 +71,7 @@ def main (args : List String) : IO UInt32 := do
       fiatBoundaries
       generateInvoiceOrdering
       generateInvoiceVerified
+      generateInvoiceComment
       fetchConfigOrdering
       fetchConfigFederationId
       fetchConfigSecret

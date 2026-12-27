@@ -116,8 +116,9 @@ def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option
     return .error (.lightning s!"Amount {amount.msat} msats is outside allowed range: {pay.minSendable.msat} - {pay.maxSendable.msat} msats")
   if let some text := comment then
     if let some limit := pay.commentAllowed then
-      if text.toUTF8.size > limit then
-        return .error (.lightning s!"Comment length {text.toUTF8.size} exceeds maximum allowed length: {limit}")
+      -- LUD-12 counts characters, not bytes.
+      if text.length > limit then
+        return .error (.lightning s!"Comment length {text.length} exceeds maximum allowed length: {limit}")
   let callback ← match Lightning.Lnurl.callbackUrl pay.callback amount.msat comment with
     | .error e => return .error (lnurlError e) | .ok url => pure url
   let response ← match ← getJson request timeouts callback with
