@@ -90,18 +90,21 @@ private def getJson (request : HttpRust.Request → IO (Except HttpRust.Error Ht
     (Json.parse text).mapError (fun _ => .lightning "malformedResponse: JSON")
 
 /-- LUD-06: the invoice a service returns is for exactly the amount asked, and its description
-hash is the SHA-256 of the metadata the service sent first. -/
-def verifyInvoice (amount : Bitcoin.Amount) (metadata : String) (parts : Lightning.Bolt11.Parts) : Bool :=
-  decide (parts.hrp.amount = some amount ∧
+hash is the SHA-256 of the metadata the service sent first. It is for mainnet and can still be paid
+`now`, in seconds since 1970. -/
+def verifyInvoice (now : Nat) (amount : Bitcoin.Amount) (metadata : String)
+    (parts : Lightning.Bolt11.Parts) : Bool :=
+  decide (parts.hrp.currency = .bc ∧ now < parts.timestamp + parts.expiry.toNat ∧
+    parts.hrp.amount = some amount ∧
     parts.description = some (.inr (Sha256.sha256String metadata).bytes))
 
 /-- The command's answer from the service's reply to the callback: its invoice, once the
 signature holds and the invoice is the one asked for. -/
-def accepted (address : String) (amount : Bitcoin.Amount) (comment : Option String)
+def accepted (now : Nat) (address : String) (amount : Bitcoin.Amount) (comment : Option String)
     (pay : Lightning.LnurlPayRequest) (response : Json) : Except Error Json := do
   let result ← (Lightning.LnurlPayCallback.fromJson response).mapError lnurlError
   let invoice ← LightningCli.parseInvoice result.pr
-  unless verifyInvoice amount pay.metadata invoice.toParts do throw (.lightning "lnurlInvoiceMismatch")
+  unless verifyInvoice now amount pay.metadata invoice.toParts do throw (.lightning "lnurlInvoiceMismatch")
   let decoded ← (Json.parse (LightningCli.invoiceJson invoice)).mapError
     (fun _ => .lightning "malformedResponse: decoded invoice")
   return Json.mkObj [("lightning_address", toJson address), ("amount_msats", toJson amount.msat),
@@ -123,7 +126,8 @@ def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option
     | .error e => return .error (lnurlError e) | .ok url => pure url
   let response ← match ← getJson request timeouts callback with
     | .error e => return .error e | .ok j => pure j
-  return accepted address amount comment pay response
+  let now := (← Std.Time.Timestamp.now).toSecondsSinceUnixEpoch.val.toNat
+  return accepted now address amount comment pay response
 
 /-- Where a Lightning address is looked up, which also says whether it is one. -/
 def addressUrl (address : String) : Except Error String :=

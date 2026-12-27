@@ -117,7 +117,8 @@ reason is one of these.
   IPv6, other IPv4 spellings, non-ASCII hosts and `xn--` hosts are refused with `unsupportedUrlForm`,
   and other schemes with `unsupportedScheme`.
 - `ln-generate-invoice` refuses an invoice that is not for the amount asked, or whose description
-  hash is not the SHA-256 of the metadata the service sent, with `lnurlInvoiceMismatch` (LUD-06).
+  hash is not the SHA-256 of the metadata the service sent, with `lnurlInvoiceMismatch` (LUD-06). So is
+  one for a test network or one that has expired.
   The Reference does not make this check.
 - `ln-generate-invoice` compares the length of `--comment` with the service's `commentAllowed` in
   characters (Unicode code points), as LUD-12 says. The Reference counts UTF-8 bytes, so it refuses

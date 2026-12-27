@@ -140,8 +140,9 @@ private files.
   User info, IPv6, other IPv4 spellings, non-ASCII and `xn--` hosts are refused with
   `unsupportedUrlForm`, other schemes with `unsupportedScheme`. The same applies to the URL a
   Lightning address turns into.
-- `ln-generate-invoice` verifies the service's invoice: its amount must be the one asked for and
-  its description hash the SHA-256 of the service's metadata (LUD-06). Otherwise it fails with
+- `ln-generate-invoice` verifies the service's invoice: its amount must be the one asked for,
+  its description hash the SHA-256 of the service's metadata (LUD-06), and it must be a mainnet invoice that
+  has not expired by this computer's clock. Otherwise it fails with
   `lnurlInvoiceMismatch`. The Reference does not check. The service's limit on `--comment` is
   counted in characters (LUD-12), where the Reference counts bytes.
 - `ln-encode-invoice` also reads the signing key from a file, `--private-key-file <path>`, or from

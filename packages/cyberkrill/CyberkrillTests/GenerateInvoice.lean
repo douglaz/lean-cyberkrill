@@ -42,7 +42,7 @@ def generateInvoiceVerified : IO Unit := do
     "one slice of salami, one lollypop, one piece of cherry pie, one sausage, one cupcake, " ++
     "and one slice of watermelon"
   let answer := fun (pr : String) (msat : Nat) (metadata : String) =>
-    GenerateInvoice.accepted "user@example.com" ⟨msat⟩ none
+    GenerateInvoice.accepted 1496314658 "user@example.com" ⟨msat⟩ none
       { callback := "", minSendable := ⟨1⟩, maxSendable := ⟨msat⟩, metadata, tag := "payRequest",
         commentAllowed := none } (Json.mkObj [("pr", .str pr)])
   let mismatch := fun (result : Except Error Json) => match result with
