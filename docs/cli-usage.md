@@ -329,7 +329,31 @@ Use `-o` to save it.
 `onchain-move-utxos` accepts the same Augur flags in place of `--fee-rate` or `--fee`.
 `onchain-create-funded-psbt` accepts them in place of `--fee-rate`, `--conf-target` or
 `--estimate-mode`. Both commands check the quote against the chain Bitcoin Core reports and
-include it as `augur_quote` in the JSON. The 10,000 sat/vB ceiling and `--allow-high-fee` apply.
+include it as `augur_quote` in the JSON.
+
+A faulty or hostile server could name any rate, so the two commands limit what they take from one:
+
+- A quote of at most 10 sat/vB is used.
+- A higher quote is used only when it is at most 5 times Bitcoin Core's own estimate for the same target
+  (`estimatesmartfee`, mode `conservative`). Otherwise the command is refused with `augurFeeLimit` before
+  a PSBT is made. The error names the quoted rate and Core's estimate, or why Core has none. When Core's
+  estimate is for another target than the one asked for, the error names that target too.
+- To go on after a refusal, give a rate with `--fee-rate`, or accept the quote with `--allow-high-fee`.
+- The 10,000 sat/vB ceiling (`feeTooHigh`) applies as well. `--allow-high-fee` skips both limits.
+
+**Scripts:** versions up to `v1.6.0` took any quote up to 10,000 sat/vB. A quote above 10 sat/vB can now be
+refused. A node that was started a short time ago, or that runs with `-blocksonly`, has no estimate.
+
+A quote below the lowest rate the node's mempool takes gives the warning `belowMempoolMinimum` on stderr,
+and the command goes on. The node would not pass such a transaction on.
+
+`onchain-estimate-fee` asks no node, so it has nothing to compare a quote with. It prints every quote, and
+above 200 sat/vB it adds the warning `augurHighFee` on stderr.
+
+If `rpcwhitelist` limits your own user on the node, a quote needs `getblockchaininfo`, `estimatesmartfee`
+and `getmempoolinfo` besides the calls the command makes with `--fee-rate`. Without `getblockchaininfo` the
+command fails. Without `estimatesmartfee` a quote above 10 sat/vB is refused. Without `getmempoolinfo` there
+is no `belowMempoolMinimum` warning.
 
 With either rate source, `onchain-move-utxos` multiplies the predicted virtual size by the
 rate and rounds half up to whole satoshis. The prediction uses the selected inputs' scripts and
@@ -346,7 +370,7 @@ Check `fee_sats`.
 On testnet4, give the PSBT commands `--network testnet`: the quote is still checked against the
 chain Core reports.
 
-When you create a PSBT with a quote, the server decides the fee rate within the ceiling.
+When you create a PSBT with a quote, the server decides the fee rate within these limits.
 Use a server you trust or run one yourself. Run
 [bitcoin-augur-rust](https://github.com/douglaz/bitcoin-augur-rust) `0.2.1` or later. Clients that
 never read their answers can keep others from reaching `0.2.0`. `0.1.0` does not name its network, so its quotes are refused, and it
@@ -554,6 +578,7 @@ sent back against what was asked.
 | `insufficientFunds` | The outputs are worth more than the inputs. |
 | `wholeSatRequired` | An input amount or a funded fee that Core reports, or an amount in `--outputs`, is not in whole satoshis. |
 | `feeTooHigh` | The fee is above 10,000 sat/vB at the predicted size. `onchain-move-utxos` uses script sizes and the two creation commands use input and output counts. `--allow-high-fee` accepts such a fee. |
+| `augurFeeLimit` | An Augur quote is above 10 sat/vB and above 5 times Bitcoin Core's estimate, or Core has no estimate. See [Augur fee quotes](#augur-fee-quotes). `--allow-high-fee` accepts such a quote. |
 | `unknownInputSize` | `onchain-move-utxos` cannot predict the named input's size for a fee rate. Give the total fee with `--fee`. |
 
 What `fee_sats` reports (subject to the witness-only and node-value caveat below):

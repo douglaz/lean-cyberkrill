@@ -184,7 +184,8 @@ reason is one of these.
 **Augur fee quotes**
 
 The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-utxos` and
-`onchain-create-funded-psbt`. The Reference has no Augur commands or flags.
+`onchain-create-funded-psbt`. The Reference has no Augur commands or flags. A quote above 10 sat/vB and
+above 5 times Bitcoin Core's estimate is refused with `augurFeeLimit` unless `--allow-high-fee` is given.
 
 **`onchain-dca-report`**
 - Only Bitcoin Core is read. `--electrum` and `--esplora` are refused with `unsupportedBackend`.
