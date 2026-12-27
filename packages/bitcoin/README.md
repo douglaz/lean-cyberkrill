@@ -25,6 +25,7 @@ require bitcoin from ".." / ".." / "packages" / "bitcoin"
 | `Bitcoin.Deserialization`, `Bitcoin.Transaction` | `parseTransaction`, `serializeTransaction`, `serializeWitnessTransaction` |
 | `Bitcoin.Psbt.Fields` | `Psbt.parse`, `Psbt.parseBase64` (versions 0 and 2) |
 | `Bitcoin.Psbt.Codec` | `Psbt.serialize` |
+| `Bitcoin.Psbt.Signed` | `Psbt.firstChange` (the first difference between a built and a signed transaction), `Psbt.finalSignatures`, `Psbt.checkSigned`. No signature is verified. |
 | `Bitcoin.Bip39` | `entropyToMnemonic`, `mnemonicToEntropy` (English) |
 | `Bitcoin.Slip132` | `Slip132.decode`, `Slip132.convert` between `xpub`, `ypub`, `zpub` and their testnet forms |
 | `Bitcoin.Ripemd160` | `ripemd160`, `hash160` |
@@ -35,7 +36,7 @@ require bitcoin from ".." / ".." / "packages" / "bitcoin"
 The PSBT parser checks public keys and signatures through a `Psbt.PubkeyCapability`, and
 hashes preimages through a `Psbt.PreimageHashes`, both structures of functions the caller
 supplies. The package itself does no curve arithmetic; the cyberkrill app fills the capability
-from [`secp256k1`](../secp256k1).
+from [`secp256k1`](../secp256k1). `Psbt.finalSignatures` and `Psbt.checkSigned` take its strict DER check.
 
 ## What is proved
 
@@ -52,6 +53,9 @@ from [`secp256k1`](../secp256k1).
 - transactions: `parseTransaction` of a serialized well-formed transaction gives it back;
 - PSBT: `parse (serialize p) = .ok p`, at most one value parses to given bytes, no trailing data
   is accepted, and the input values and fee a PSBT implies;
+- signed transactions: `firstChange` finds no difference exactly when version, lock time, inputs and
+  outputs are the same, and `checkSigned` accepts only when every signature it recognizes covers the
+  whole transaction;
 - fees: `estimateWeight`, `vbytes` and `estimateFee` equal their definitions as stated,
   rounding included.
 
@@ -75,4 +79,4 @@ the RIPEMD-160 authors' messages) in the kernel; the heavy ones run in `lake tes
 ## Stability
 
 `ProofPin` is the stability contract: a pinned statement does not change without a
-version bump. Everything else may change between versions. Current version: `1.4.1`.
+version bump. Everything else may change between versions. Current version: `1.5.0`.

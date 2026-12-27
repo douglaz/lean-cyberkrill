@@ -21,6 +21,8 @@ abbrev stdio : IO.Process.StdioConfig := { stdin := .piped, stdout := .null, std
 
 structure Node where
   dataDir : System.FilePath
+  /-- Whether memory was chosen for the data, from what was free before the node started. -/
+  inMemory : Bool
   port : Nat
   auth : Auth
   child : IO.Process.Child stdio
@@ -150,10 +152,11 @@ private def cleaning {α : Type} (cleanup : IO Unit) (action : IO α) : IO α :=
   cleanup
   return result
 
-/-- Run `action` with a fresh directory for nodes and a way to name the process of the next one. -/
-private def withDataDir {α : Type} (action : System.FilePath → (String → IO Unit) → IO α) : IO α := do
-  let parent ← if (← memoryFree) ≥ memoryNeeded then pure memory
-    else pure ((← IO.getEnv "TMPDIR").getD "/tmp")
+/-- Run `action` with a fresh directory for nodes, whether it is in memory, and a way to name the
+process of the next node. -/
+private def withDataDir {α : Type} (action : System.FilePath → Bool → (String → IO Unit) → IO α) : IO α := do
+  let inMemory := decide ((← memoryFree) ≥ memoryNeeded)
+  let parent ← if inMemory then pure memory else pure ((← IO.getEnv "TMPDIR").getD "/tmp")
   let child ← IO.Process.spawn {
     cmd := "sh", args := #["-c", keeper, "sh", parent]
     stdin := .piped, stdout := .piped, stderr := .inherit, setsid := true }
@@ -165,13 +168,13 @@ private def withDataDir {α : Type} (action : System.FilePath → (String → IO
     let dir := (← child.stdout.getLine).trimAscii.toString
     -- Also refuses a parent whose name holds a line break: only its first line would be read.
     unless dir.startsWith s!"{parent}/regtest." do fail "regtest node" s!"no directory in {parent}"
-    action dir tell
+    action dir inMemory tell
 
 /-- Run `action` against a fresh node, then stop the node and delete its directory, also when
 `action` fails. The end of the node's log is printed on failure. A node starts only once its process
 is named, so a suite killed in between leaves none behind. -/
 def withNode {α : Type} (auth : Auth) (action : Node → IO α) : IO α :=
-  withDataDir fun dataDir name => do
+  withDataDir fun dataDir inMemory name => do
     for attempt in [:5] do
       let dir := dataDir / s!"node{attempt}"
       IO.FS.createDirAll dir
@@ -181,7 +184,7 @@ def withNode {α : Type} (auth : Auth) (action : Node → IO α) : IO α :=
       let child ← IO.Process.spawn {
         toStdioConfig := stdio, cwd := dataDir, cmd := "sh"
         args := #["-c", "read -r _ && exec bitcoind \"$@\"", "sh"] ++ daemonArgs dir port auth }
-      let node : Node := { dataDir := dir, port, auth, child, reaped }
+      let node : Node := { dataDir := dir, inMemory, port, auth, child, reaped }
       let result ← cleaning (stop node) do
         name (toString child.pid)
         child.stdin.putStrLn "start"

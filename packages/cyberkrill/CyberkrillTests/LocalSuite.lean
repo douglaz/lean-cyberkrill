@@ -677,6 +677,53 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
     (#["onchain-move-utxos"] ++ connect node "spend" ++ #["--inputs", small.outpoint,
       "--destination", destination, "--fee", "500sats"]) "psbtRequestMismatch"
 
+/-- `onchain-check-signed` on what Core's wallet returns for each kind of coin, as PSBT and as final
+hex: signatures of type ALL are accepted, any other type and any other transaction are refused. -/
+def checkSigned (ctx : Context) (node : Node) : IO Unit := do
+  let kinds := #["bech32", "bech32m", "legacy", "p2sh-segwit"]
+  let addresses ← kinds.mapM fun kind => node.call (some "spend") "getnewaddress" #["", kind]
+  let coins ← node.payTo (addresses.map (·, 1000000))
+  node.mine
+  let destination ← node.call (some "miner") "getnewaddress"
+  let create := fun (coin : Coin) (amount : Nat) => do
+    let made ← ctx.succeeds "check-signed: create-psbt" (psbtCommand node "onchain-create-psbt"
+      #["--inputs", coin.outpoint, "--outputs", s!"{destination}:{amount}sats"])
+    str made "psbt"
+  let sign := fun (psbt hashType : String) (finalize : Bool) => do
+    let signed ← node.callJson (some "spend") "walletprocesspsbt"
+      #[psbt, "true", hashType, "true", toString finalize]
+    str signed "psbt"
+  let hex := fun (psbt : String) => do str (← node.callJson none "finalizepsbt" #[psbt]) "hex"
+  for (kind, coin) in kinds.zip coins do
+    let original ← create coin 999000
+    let final ← sign original "ALL" true
+    for (form, signed, status, fee) in [("partly signed PSBT", ← sign original "ALL" false, "partial", toJson 1000),
+        ("final PSBT", final, "final", toJson 1000), ("final hex", ← hex final, "final", Json.null)] do
+      let name := s!"check-signed: {kind}, {form}"
+      let report ← ctx.succeeds name #["onchain-check-signed", original, signed]
+      ctx.expect s!"{name}: one signature that covers all of it"
+        ((← field report "inputs") == Json.arr #[Json.mkObj [("index", toJson 0), ("txid", .str coin.txid),
+            ("vout", toJson coin.vout), ("status", .str status), ("signatures", toJson 1),
+            ("unrecognized_final_data", .bool false)]] &&
+          (← bool report "all_inputs_have_signatures") && !(← bool report "signatures_verified") &&
+          (← field report "fee") == fee) report.compress
+    for hashType in ["NONE", "SINGLE", "ALL|ANYONECANPAY"] do
+      let final ← sign original hashType true
+      for (form, signed) in [("partly signed PSBT", ← sign original hashType false), ("final PSBT", final),
+          ("final hex", ← hex final)] do
+        let r ← ctx.cyberkrill #["onchain-check-signed", original, signed]
+        ctx.expect s!"check-signed: {kind}, {form} of type {hashType} refused"
+          (r.exitCode == 1 && r.stdout.isEmpty && r.stderr.startsWith
+            s!"signatureNotForAll: Input 0 has a signature of hash type {hashType} (") r.describe
+    let other ← sign (← create coin 998000) "ALL" true
+    for (form, signed) in [("PSBT", other), ("hex", ← hex other)] do
+      let r ← ctx.cyberkrill #["onchain-check-signed", original, signed]
+      ctx.expect s!"check-signed: {kind}, another transaction as {form} refused"
+        (r.exitCode == 1 && r.stdout.isEmpty && r.stderr ==
+          "signedTransactionChanged: Output 0 pays 998000 sat instead of 999000 sat\n") r.describe
+    ctx.refuses s!"check-signed: {kind}, the original given twice"
+      #["onchain-check-signed", original, original] "notSigned"
+
 /-- What v1 does not route: `--wallet-file` on the PSBT commands, and `--descriptor` with
 `--bitcoin-dir` on every Core command. Each is refused by name before any request. -/
 def routeRefusals (ctx : Context) (node : Node) : IO Unit := do
@@ -945,7 +992,7 @@ def main : IO UInt32 := do
     augurFees ctx
     -- Cookie authentication through --bitcoin-dir.
     let dataDir ← withNode .cookie fun node => do
-      if (← memoryFree) ≥ memoryNeeded then
+      if node.inMemory then
         ctx.expect "the node's data is in memory when the host offers it"
           (node.dataDir.toString.startsWith s!"{← IO.FS.realPath memory}/") node.dataDir.toString
       let bought ← buy node
@@ -956,6 +1003,7 @@ def main : IO UInt32 := do
       createPsbt ctx node
       createFundedPsbt ctx node
       moveUtxos ctx node
+      checkSigned ctx node
       routeRefusals ctx node
       return node.dataDir
     ctx.expect "the node's data is removed with the node" (!(← dataDir.pathExists)) dataDir.toString

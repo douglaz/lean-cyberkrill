@@ -14,6 +14,7 @@ import CyberkrillTests.ListUtxos
 import CyberkrillTests.PsbtCommands
 import CyberkrillTests.MoveUtxos
 import CyberkrillTests.Signer
+import CyberkrillTests.CheckSigned
 import CyberkrillTests.PriceFeed
 import CyberkrillTests.GenerateInvoice
 import CyberkrillTests.FetchConfig
@@ -44,6 +45,11 @@ def main (args : List String) : IO UInt32 := do
       outputRequestFailures
       outputIsInput
       generateInvoiceOrdering
+    | ["--check-signed-tests"] =>
+      checkSignedPublished
+      checkSignedChanges
+      checkSignedTypes
+      checkSignedInputs
     | ["--timeout-transfers"] => timeoutTransfers
     | [] =>
       helpers
@@ -68,6 +74,10 @@ def main (args : List String) : IO UInt32 := do
       signerDecode
       signerNode
       signerMove
+      checkSignedPublished
+      checkSignedChanges
+      checkSignedTypes
+      checkSignedInputs
       fiatBoundaries
       generateInvoiceOrdering
       generateInvoiceVerified

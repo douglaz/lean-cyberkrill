@@ -13,7 +13,7 @@ inductive Error where
   | invalidArguments | invalidUnit | invalidWordCount
   | entropyFailure | shortEntropy | outputFailure | outputPathExists | outputIsInput
   | inputFailure | invalidInvoiceJson | badPublicKey | badPrivateKey
-  | privateKeyConflict | stdinConflict | keyReadFailure
+  | privateKeyConflict | stdinConflict | signedStdinConflict | keyReadFailure
   | ecashArguments | ecashName
   | ecash (reason : FedimintInvite.PartError)
   | invite (reason : FedimintInvite.Error)
@@ -47,6 +47,8 @@ def Error.message : Error → String
   | .badPrivateKey => "badPrivateKey: Invalid signing key"
   | .privateKeyConflict => "privateKeyConflict: Use either --private-key or --private-key-file"
   | .stdinConflict => "stdinConflict: The invoice JSON and the signing key cannot both come from stdin"
+  | .signedStdinConflict =>
+    "stdinConflict: The original and the signed transaction cannot both come from stdin"
   | .keyReadFailure => "keyReadFailure: Cannot read the signing key file"
   | .ecashArguments => "invalidArguments: fm-decode-ecash takes only --file PATH and -o FILE; it reads " ++
       "ecash from stdin or that file, never from an argument, which other users of this machine can see"
