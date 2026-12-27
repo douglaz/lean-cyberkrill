@@ -945,9 +945,9 @@ def main : IO UInt32 := do
     augurFees ctx
     -- Cookie authentication through --bitcoin-dir.
     let dataDir ← withNode .cookie fun node => do
-      ctx.expect "the node's data is in memory when the host offers it"
-        ((← memoryFree) < memoryNeeded || node.dataDir.toString.startsWith (memory ++ "/"))
-        node.dataDir.toString
+      if (← memoryFree) ≥ memoryNeeded then
+        ctx.expect "the node's data is in memory when the host offers it"
+          (node.dataDir.toString.startsWith s!"{← IO.FS.realPath memory}/") node.dataDir.toString
       let bought ← buy node
       dcaReport ctx node bought
       node.prepare

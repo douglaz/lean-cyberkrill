@@ -17,7 +17,7 @@ inductive Auth where
   | cookie
   | password (user password : String)
 
-abbrev stdio : IO.Process.StdioConfig := { stdin := .null, stdout := .null, stderr := .inherit }
+abbrev stdio : IO.Process.StdioConfig := { stdin := .piped, stdout := .null, stderr := .inherit }
 
 structure Node where
   dataDir : System.FilePath
@@ -126,20 +126,31 @@ def memoryFree : IO Nat := do
 
 /-- Makes the node's directory under `$1`, prints it, and removes it once this suite says `done` or
 is gone, killed or not. It runs in its own session and ignores the signals that end the suite. Each
-other line it reads is the process of the node then running, empty for none. -/
+other line it reads is the process of a node about to start. Only a process that still works in this
+directory is that node: its number may have gone to another one since. -/
 private def keeper : String := "trap '' HUP INT TERM PIPE
 dir=$(mktemp -d \"$1/regtest.XXXXXX\") || exit 1
 printf '%s\\n' \"$dir\"
 node=
 while read -r line && [ \"$line\" != done ]; do node=$line; done
-if [ -n \"$node\" ] && kill \"$node\"; then
+is_node() { [ -n \"$node\" ] && [ \"/proc/$node/cwd\" -ef \"$dir\" ]; }
+for signal in TERM KILL; do
+  if is_node; then kill -$signal \"$node\"; fi
   tenths=0
-  while [ $tenths -lt 300 ] && kill -0 \"$node\"; do sleep 0.1; tenths=$((tenths + 1)); done
-  kill -KILL \"$node\"
-fi 2>/dev/null
+  while [ $tenths -lt 300 ] && is_node; do sleep 0.1; tenths=$((tenths + 1)); done
+done
 rm -rf -- \"$dir\""
 
-/-- Run `action` with a fresh directory for nodes and a way to name the running node's process. -/
+/-- Run `action`, then `cleanup` whether or not it failed. When both fail, the error of `action` is
+the one thrown and that of `cleanup` is printed. -/
+private def cleaning {α : Type} (cleanup : IO Unit) (action : IO α) : IO α := do
+  let result ← try action catch e =>
+    try cleanup catch late => IO.eprintln late.toString
+    throw e
+  cleanup
+  return result
+
+/-- Run `action` with a fresh directory for nodes and a way to name the process of the next one. -/
 private def withDataDir {α : Type} (action : System.FilePath → (String → IO Unit) → IO α) : IO α := do
   let parent ← if (← memoryFree) ≥ memoryNeeded then pure memory
     else pure ((← IO.getEnv "TMPDIR").getD "/tmp")
@@ -147,37 +158,41 @@ private def withDataDir {α : Type} (action : System.FilePath → (String → IO
     cmd := "sh", args := #["-c", keeper, "sh", parent]
     stdin := .piped, stdout := .piped, stderr := .inherit, setsid := true }
   let tell := fun line => do child.stdin.putStrLn line; child.stdin.flush
-  try
+  let cleanup := do
+    try tell "done" catch _ => pure ()
+    unless (← child.wait) == 0 do fail "regtest node" s!"its directory in {parent} could not be made or removed"
+  cleaning cleanup do
     let dir := (← child.stdout.getLine).trimAscii.toString
     if dir.isEmpty then fail "regtest node" s!"no directory in {parent}"
     action dir tell
-  finally
-    try tell "done" catch _ => pure ()
-    unless (← child.wait) == 0 do fail "regtest node" s!"its directory in {parent} could not be made or removed"
 
 /-- Run `action` against a fresh node, then stop the node and delete its directory, also when
-`action` fails. The end of the node's log is printed on failure. -/
+`action` fails. The end of the node's log is printed on failure. A node starts only once its process
+is named, so a suite killed in between leaves none behind. -/
 def withNode {α : Type} (auth : Auth) (action : Node → IO α) : IO α :=
-  withDataDir fun dataDir running => do
+  withDataDir fun dataDir name => do
     for attempt in [:5] do
       let dir := dataDir / s!"node{attempt}"
       IO.FS.createDirAll dir
       let dir ← IO.FS.realPath dir
       let port ← choosePort
       let reaped ← IO.mkRef false
-      let child ← IO.Process.spawn
-        { toStdioConfig := stdio, cmd := "bitcoind", args := daemonArgs dir port auth }
-      running (toString child.pid)
+      let child ← IO.Process.spawn {
+        toStdioConfig := stdio, cwd := dataDir, cmd := "sh"
+        args := #["-c", "read -r _ && exec bitcoind \"$@\"", "sh"] ++ daemonArgs dir port auth }
       let node : Node := { dataDir := dir, port, auth, child, reaped }
-      try
-        if ← ready node then return ← action node
-        IO.eprintln s!"regtest node did not become ready:\n{← lastLines node.logPath 30}"
-      catch e =>
-        IO.eprintln s!"regtest node log, last lines:\n{← lastLines node.logPath 30}"
-        throw e
-      finally
-        stop node
-        running ""
+      let result ← cleaning (stop node) do
+        name (toString child.pid)
+        child.stdin.putStrLn "start"
+        child.stdin.flush
+        try
+          if ← ready node then return some (← action node)
+          IO.eprintln s!"regtest node did not become ready:\n{← lastLines node.logPath 30}"
+          return none
+        catch e =>
+          IO.eprintln s!"regtest node log, last lines:\n{← lastLines node.logPath 30}"
+          throw e
+      if let some result := result then return result
     fail "regtest node" "bitcoind did not answer RPC on five ports"
 
 /-- The RPC methods the node has served so far, in order, from its own log. -/
