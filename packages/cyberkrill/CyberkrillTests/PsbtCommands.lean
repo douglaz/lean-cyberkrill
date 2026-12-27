@@ -27,6 +27,16 @@ def psbtBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
       let (status, _, err) ← runCase base (common ++ extra ++ ["--psbt-output", dir.toString])
       check "PSBT early raw output refusal" (status == 1 && err == Error.outputFailure.message ++ "\n" &&
         (← events.get).isEmpty)
+    let link := (dir / "link").toString
+    unless ← System.FilePath.pathExists link do
+      let made ← IO.Process.output { cmd := "ln", args := #["-s", ".", link] }
+      check "PSBT output link fixture" (made.exitCode == 0)
+    let new := (dir / "new").toString
+    for (report, raw, error) in [(new, new, "outputConflict:"), (new, link ++ "/new", "outputConflict:"),
+        (new, new ++ "2", "invalidNetwork:"), ("/dev/null", "/dev/null", "invalidNetwork:")] do
+      let (status, _, err) ← runCase base [command, "--inputs", "synthetic:0", "--outputs", "destination:2sats",
+        "--network", "bad", "-o", report, "--psbt-output", raw]
+      check s!"PSBT outputs {report} and {raw}: {err}" (status == 1 && err.startsWith error)
     for (outputs, error) in [
         ("destination:1,234.5e2USD", "invalidOutputs:"),
         ("destination:1msat,other:123,45,678INR", "wholeSatRequired:"),

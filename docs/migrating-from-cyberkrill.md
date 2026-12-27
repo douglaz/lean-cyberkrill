@@ -57,6 +57,11 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
   `rpcError: Core rejected the request (code -5): Invalid address`. The message is put on one line,
   without escape sequences or other control characters, and cut at 200 characters.
 
+- `--rpc-user` without `--rpc-password` or the reverse (`rpcCredentials`), a `.cookie` file that cannot be read
+  (`rpcCookie`), and one file for both `-o` and `--psbt-output` (`outputConflict`) are refused before any
+  request. Up to `v1.5.1` the first two asked Core without credentials, and in the last the report replaced
+  the raw PSBT.
+
 ### Amounts and fees
 
 - **Fee units are required.** `--fee-rate` and `--fee` need a unit, for example `--fee-rate 15sats`
@@ -230,13 +235,13 @@ federation ID nobody wrote.
 - `fm-fetch-config` asks each guardian for `/config`, as the Reference does, and when a guardian
   answers with an error status or as a JSON-RPC server, asks for `client_config` by JSON-RPC. The
   Reference fails on such guardians.
+- `fm-fetch-config` asks the next guardian when it refuses a guardian's configuration, and then warns
+  (`fmGuardianSkipped`). The Reference and versions up to `v1.5.1` stop at the first.
 - `fm-fetch-config` recomputes the federation ID from the configuration's `api_endpoints`, as
   Fedimint derives it, and refuses a configuration whose ID is not the invite's
   (`fmFederationIdMismatch`) or whose endpoints are malformed (`fmInvalidApiEndpoints`,
   `fmInvalidPeerId`). This binds the returned `api_endpoints` to the invite's federation ID, so a
   guardian cannot substitute another federation's endpoint set (other fields in the reply, such as
-- `fm-fetch-config` asks the next guardian when it refuses a guardian's configuration, and then warns
-  (`fmGuardianSkipped`). The Reference and versions up to `v1.5.1` stop at the first.
   `modules`, are not covered by that hash).
   The Reference checks only a `federation_id` the reply states, and warns
   `Could not verify federation ID from config` when there is none; the port still does for a

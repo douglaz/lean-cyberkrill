@@ -25,8 +25,10 @@ private def listSplit : IO Unit := do
         check "list split refusal side effects" ((← events.get).isEmpty)
         check "list split value refusal" (status != 0 && out.isEmpty && err.startsWith "invalidArguments:")
         count := count + 1
+    let other := match flag with
+      | "--rpc-user" => ["--rpc-password=other"] | "--rpc-password" => ["--rpc-user=other"] | _ => []
     for value in ["-x", "--help", "--", "a=b=c", ""] do
-      match parseCommand ["onchain-list-utxos", flag ++ "=" ++ value] with
+      match parseCommand (["onchain-list-utxos", flag ++ "=" ++ value] ++ other) with
       | .ok (.listUtxos args) =>
         let actual := match flag with
           | "--descriptor" => args.descriptor
@@ -40,7 +42,7 @@ private def listSplit : IO Unit := do
       | _ => check "list attached value acceptance" false
       count := count + 1
     for value in ["-", ""] do
-      match parseCommand ["onchain-list-utxos", flag, value] with
+      match parseCommand (["onchain-list-utxos", flag, value] ++ other) with
       | .ok (.listUtxos _) => pure ()
       | _ => check "list split dash/empty acceptance" false
       count := count + 1

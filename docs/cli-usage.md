@@ -123,7 +123,8 @@ to look for:
 
 The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
 directory that holds Core's `.cookie` file (for regtest, the `regtest` directory inside the data
-directory), or `--rpc-user` with `--rpc-password`. To use one wallet of a node that has several
+directory), or `--rpc-user` with `--rpc-password`. A cookie file that cannot be read (`rpcCookie`) and one
+of the two flags without the other (`rpcCredentials`) are refused before any request. To use one wallet of a node that has several
 loaded, end the URL with `/wallet/<name>`. The Local suite runs these five against Bitcoin Core;
 the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice`, `fm-fetch-config`
 and `onchain-dca-report` against public services.
@@ -157,11 +158,11 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
   descriptor in `--inputs`. `onchain-create-psbt` adds no change, so each further coin adds its whole value
   to the fee. Up to `v1.5.0` fewer indexes were searched, so the same request can now take more coins. Name
   the coins as `txid:vout` to choose them, and check `fee_sats` before you sign.
-- Core checks the descriptor as you gave it, with its checksum, before any branch is used. A version of
 - The three commands that create a PSBT also take **unconfirmed** coins of a descriptor, among them coins
   that Core calls unsafe because a stranger sent them and can still replace the payment. A PSBT that spends
   one is worthless if that happens. `onchain-list-utxos` shows only confirmed coins unless you give
   `--min-conf 0`, and its `safe` field tells the two apart.
+- Core checks the descriptor as you gave it, with its checksum, before any branch is used. A version of
   Core that does not know multipath descriptors refuses it with `rpcError`; give one branch at a time there.
   With single branches the wallet loaded in Core chooses the [change address](#where-change-goes).
 - `--addresses` of `onchain-list-utxos` must name an address: an empty list, such as an unset variable in a
@@ -377,8 +378,9 @@ A new file gets the usual permissions of your shell, but one that `fm-decode-inv
 exists it keeps its mode, so a file that others may read stays that way. Up to `v1.5.1` such a new file
 had the usual permissions too: `chmod 600` the ones you have.
 A symbolic link stays in place while its target is updated. With both flags, the raw PSBT is
-saved first. If its write fails, the report is left alone, unless both flags name the same file and
-it is written directly. An error writing the report can leave the new raw PSBT in place.
+saved first. If its write fails, the report is left alone. An error writing the report can leave the new
+raw PSBT in place. Both flags with the same file are refused before any request (`outputConflict`); a
+device, a pipe, and a path under `/dev/` or `/proc/` can take both.
 
 The output file may not be a file the command read: its input file, a signing key, a wallet export, an
 invite's JSON, Bitcoin Core's cookie, or the file that standard input was redirected from. Nor may it

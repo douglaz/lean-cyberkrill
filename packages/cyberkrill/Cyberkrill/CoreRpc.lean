@@ -27,6 +27,8 @@ inductive Error where
   | missingResult
   | invalidResult
   | invalidAmount
+  /-- No user and password could be read from this file, and nothing is asked of Core. -/
+  | cookie (path : String)
   /-- A descriptor refused here, with nothing asked of Core. -/
   | descriptor (reason : Descriptor.Error)
   deriving BEq, Repr
@@ -107,6 +109,7 @@ def Error.message : Error → String
   | .missingResult => "rpcMissingResult: response has no result"
   | .invalidResult => "rpcInvalidResult: unexpected result shape"
   | .invalidAmount => "rpcInvalidAmount: expected nonnegative exact millisatoshis"
+  | .cookie path => s!"rpcCookie: Cannot read a user and a password from {sanitizeMessage path}"
   | .descriptor reason => reason.message
 
 /-- Core's own `error` object, from a reply or from one entry of a list. -/
@@ -144,18 +147,17 @@ def cookiePath (directory : String) : System.FilePath :=
   if directory.isEmpty then System.FilePath.mk ".cookie"
   else System.FilePath.mk directory / ".cookie"
 
-def resolveAuth (flags : RpcFlags) : IO (Option (String × String)) := do
-  if let some directory := flags.bitcoinDir then
-    try
-      if let some auth := parseCookie (← IO.FS.readFile (cookiePath directory)) then
-        return some auth
-    catch _ => pure ()
-  return pairAuth flags.user flags.password
+def resolveAuth (flags : RpcFlags) : IO (Except Error (Option (String × String))) := do
+  let some directory := flags.bitcoinDir | return .ok (pairAuth flags.user flags.password)
+  let cookie ← try pure (parseCookie (← IO.FS.readFile (cookiePath directory))) catch _ => pure none
+  return if cookie.isSome then .ok cookie else .error (.cookie (cookiePath directory).toString)
 
 /-- The URL is caller supplied; HttpRust owns URL validation, limits and deadlines. -/
 structure Client where
   url : String
   auth : Option (String × String) := none
+  /-- Why there are no credentials although some were named. Every call fails with it, before a request. -/
+  refusal : Option Error := none
   /-- Inclusive response-body byte limit, for the calls that `growing` does not name. -/
   maxResponseBytes : USize := 1048576
   /-- Deadline for connecting, in milliseconds: the HTTP client's own default. -/
@@ -172,7 +174,9 @@ def Client.withTimeouts (client : Client) (timeouts : TimeoutConfig) : Client :=
     totalTimeoutMs := timeouts.total client.totalTimeoutMs }
 
 def Client.ofFlags (flags : RpcFlags) : IO Client := do
-  return { url := flags.url, auth := ← resolveAuth flags }
+  return match ← resolveAuth flags with
+    | .ok auth => { url := flags.url, auth }
+    | .error e => { url := flags.url, refusal := some e }
 
 /-- The result in a parsed response: an object with no `error` other than null. -/
 def decodeValue (value : Json) : Except Error Json := do
@@ -221,6 +225,7 @@ def callError : HttpRust.Error → Error
 
 def Client.call (client : Client) (method : String) (params : Array Json)
     (mapResult : String → Json → Json := fun _ value => value) : IO (Except Error Json) := do
+  if let some e := client.refusal then return .error e
   let body := Json.mkObj [("jsonrpc", .str "2.0"), ("id", .str "cyberkrill"),
     ("method", .str method), ("params", .arr params)]
   match ← HttpRust.request {

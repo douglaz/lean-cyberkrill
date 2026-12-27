@@ -47,11 +47,11 @@ def authRefusals (ctx : Context) (node : Node) (address : String) : IO Unit := d
     (command #["--rpc-user", "nobody", "--rpc-password", "wrong"]) "rpcHttp"
   ctx.refuses "no credentials" (command #[]) "rpcHttp"
   IO.FS.withTempDir fun empty =>
-    ctx.refuses "directory without a cookie" (command #["--bitcoin-dir", empty.toString]) "rpcHttp"
+    ctx.refuses "directory without a cookie" (command #["--bitcoin-dir", empty.toString]) "rpcCookie"
   if let .password user _ := node.auth then
     ctx.refuses "right user, wrong password"
       (command #["--rpc-user", user, "--rpc-password", "wrong"]) "rpcHttp"
-    ctx.refuses "user without a password" (command #["--rpc-user", user]) "rpcHttp"
+    ctx.refuses "user without a password" (command #["--rpc-user", user]) "rpcCredentials"
   ctx.refuses "nothing listening on the port"
     (#["onchain-list-utxos", "--rpc-url", "http://127.0.0.1:1/wallet/spend"] ++
       (connect node "spend").extract 2 ++ source) "rpcTransport"

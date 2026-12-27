@@ -774,6 +774,24 @@ private def plausibleOutputPath (path : Option String) : IO Bool := do
     | .noFileOrDirectory .. | .inappropriateType .. => return false
     | _ => return true
 
+/-- Where a path leads, also when its last component does not exist yet. -/
+private def resolved (path : String) : IO System.FilePath := do
+  if ← System.FilePath.pathExists path then return ← IO.FS.realPath path
+  let file : System.FilePath := path
+  let parent := (file.parent.filter (!·.toString.isEmpty)).getD "."
+  return (← IO.FS.realPath parent) / file.fileName.getD ""
+
+/-- The checks of the two output paths before any request. The report is written second, so with one
+file for both it would replace the raw PSBT. A device, a pipe or a standard stream can take both. -/
+private def checkOutputs (report raw : Option String) : IO (Except Error Unit) := do
+  unless (← plausibleOutputPath report) && (← plausibleOutputPath raw) do return .error .outputFailure
+  let (some report, some raw) := (report, raw) | return .ok ()
+  if ["/dev/", "/proc/"].any fun stream => report.startsWith stream || raw.startsWith stream then return .ok ()
+  let same ← try pure ((← resolved report) == (← resolved raw)) catch _ => pure (report == raw)
+  let special ← try pure ((← System.FilePath.metadata report).type matches .other) catch _ => pure false
+  return if same && !special then .error (.onchain
+    "outputConflict: -o and --psbt-output name the same file; give each its own") else .ok ()
+
 /-- Whether an output file's name repeats a piece of one of these texts. A text that its reader refuses
 may be anything, damaged ecash included, so no file may be named after it. An accepted one is an
 invite, an invoice or the like, and a name may show it, unless it is an invite with an API secret. -/
@@ -848,8 +866,7 @@ def execute (version : String) (services : Services)
       | .error error => return .error error
     return .ok (ordinaryOutput quote.json.pretty path false)
   | .moveUtxos args => do
-    unless (← plausibleOutputPath args.output) && (← plausibleOutputPath args.psbtOutput) do
-      return .error .outputFailure
+    if let .error error := ← checkOutputs args.output args.psbtOutput then return .error error
     if args.feeRate.isNone && args.fee.isNone && args.augur.isNone then
       return .error (.onchain "missingFee: Specify either --fee-rate or --fee")
     if let .error error := Augur.checkFeeMethods args.feeRate.isSome args.fee.isSome args.augur.isSome then
@@ -884,8 +901,7 @@ def execute (version : String) (services : Services)
     | .error e => return .error e
     | .ok result => return .ok (psbtOutput result quote args.output args.psbtOutput)
   | .createPsbt args => do
-    unless (← plausibleOutputPath args.output) && (← plausibleOutputPath args.psbtOutput) do
-      return .error .outputFailure
+    if let .error error := ← checkOutputs args.output args.psbtOutput then return .error error
     if args.augur.isSome then
       unless args.funded do return .error .invalidArguments
       if let .error error := Augur.checkFeeMethods args.feeRate.isSome
