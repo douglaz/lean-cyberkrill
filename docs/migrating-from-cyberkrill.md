@@ -142,6 +142,8 @@ private files.
   is trimmed. `-k` keeps working. Both together are refused (`privateKeyConflict`), as is reading
   the key and the invoice JSON both from stdin (`stdinConflict`); an unreadable key file fails with
   `keyReadFailure`. No error repeats the key.
+- `ln-encode-invoice` refuses a `destination` that is not the signing key's public key, with
+  `destinationMismatch`. The Reference signs such an invoice, which no payer accepts.
 
 ### Time limits
 

@@ -127,8 +127,7 @@ without Nix or shared libraries.
 ## Verification and proofs
 
 Proofs cover the code the commands run. The six library `ProofPin` modules and the
-app's internal `ProofPin` pin their headline statements. At v1, the proof bar lists
-seven allow-listed constructs across 174 Lean files. Published vectors cover valid
+app's internal `ProofPin` pin their headline statements. Published vectors cover valid
 and invalid inputs. The kernel checks lightweight vectors as part of the build.
 
 | Check | Coverage |

@@ -144,9 +144,11 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
   1001 in all, and Core is asked to watch the same ones. A coin beyond them is not listed, not moved and
   not in the report. To reach it, have Core derive its address (`bitcoin-cli deriveaddresses
   "$DESCRIPTOR" "[1001,2000]"`) and watch it (`importdescriptors` with that `range`, for one branch at a
-  time), then list it with `onchain-list-utxos --addresses` and spend it as `--inputs txid:vout`.
+  time, and a `timestamp` from before the coin), then list it with `onchain-list-utxos --addresses` and spend it as `--inputs txid:vout`.
 - Core checks the descriptor as you gave it, with its checksum, before any branch is used. A version of
   Core that does not know multipath descriptors refuses it with `rpcError`; give one branch at a time there.
+- `--addresses` of `onchain-list-utxos` must name an address: an empty list, such as an unset variable in a
+  script leaves behind, is refused with `missingAddresses`. Core takes it to mean its whole wallet.
 - A selector that is not two or more path numbers is refused with `invalidSelector`, and selectors of
   different lengths with `selectorLengths`, before Core is asked anything.
 
@@ -326,7 +328,9 @@ device or in the wallet that holds the keys. The only private key the program ev
 or from `--private-key-file <path>`, `-` for stdin, which keeps it out of the process arguments:
 surrounding whitespace is trimmed, `-k` and `--private-key-file` together are refused with
 `privateKeyConflict`, the key and the invoice JSON both from stdin with `stdinConflict`, and a file
-that cannot be read with `keyReadFailure`. No error message repeats the key.
+that cannot be read with `keyReadFailure`. No error message repeats the key. The `destination` in the
+JSON must be the public key of the signing key, or nothing is written and the error is `destinationMismatch`:
+a payer checks the signature against the destination.
 
 A hand-off to a signer goes like this:
 

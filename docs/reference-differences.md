@@ -56,6 +56,8 @@ reason is one of these.
   so on an invoice whose amount has leading zeros the two recover different payee keys.
 - Non-canonical padding in a byte-valued field (`nonCanonicalPadding`) and leading zeros in `x`, `c` or
   `9` (`leadingZero`) are refused.
+- `ln-encode-invoice` refuses a `destination` that is not the signing key's public key, with
+  `destinationMismatch`. The Reference signs it, and its own decoder then refuses the invoice.
 
 **PSBT**
 - Version 2 PSBTs (BIP370) are decoded; the Reference fails on them.

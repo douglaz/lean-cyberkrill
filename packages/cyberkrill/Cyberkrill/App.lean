@@ -906,6 +906,9 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
     if args.descriptor.isNone && args.addresses.isNone && args.walletFile.isNone then
       return .error (.onchain "missingSource: Provide descriptor, addresses or wallet-file")
+    -- Core takes an empty list of addresses to mean every address of its wallet.
+    if args.descriptor.isNone && args.addresses.any (ListUtxos.splitAddresses · |>.isEmpty) then
+      return .error (.onchain "missingAddresses: --addresses names no address")
     let wallet ← match args.walletFile with
       | none => pure none
       | some path =>
@@ -960,9 +963,13 @@ def execute (version : String) (services : Services)
       try return .ok (← if value == "-" then services.readStdin else textOrFile services value)
       catch _ => return .error (.onchain
         s!"{Error.inputFailure.message} ({name}); a binary PSBT must be turned into Base64 first")
-    let (original, signed) := (← read "the original" original, ← read "the signed transaction" signed)
+    -- An original that cannot be read is reported before anything is asked of standard input.
+    let original ← match ← read "the original" original with
+      | .ok original => pure original
+      | .error e => return .error e
+    let signed ← read "the signed transaction" signed
     return do
-      let report ← CheckSigned.check (← original) (← signed)
+      let report ← CheckSigned.check original (← signed)
       return ordinaryOutput (report ++ "\n") path false
   | .decodeInvoice input path => executeDecoder services input path LightningCli.decodeInvoice
   | .decodeOffer input path => executeDecoder services input path PaymentLinks.decodeOffer

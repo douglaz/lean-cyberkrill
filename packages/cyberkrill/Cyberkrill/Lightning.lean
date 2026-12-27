@@ -174,6 +174,11 @@ def builderHrp (currency : Currency) (amount : Option Nat) : Except Error Hrp :=
   let (m, factor) := (choices.find? fun p => pico % p.2 == 0).getD (.pico, 1)
   return ⟨currency, some (UInt64.ofNat (pico / factor)), some m⟩
 
+/-- The public key of a signing key, recovered from a signature of `hash` that goes nowhere else. -/
+def signerKey (key hash : ByteArray) : Option ByteArray := do
+  let signature ← Secp256k1.sign hash key
+  Secp256k1.recover hash (signature.extract 0 64) (← signature.data[64]?)
+
 def encodeInvoice (input keyText : String) : Except Error String := do
   let j ← jsonResult (JsonBounds.parseText input)
   InvoiceJson.validateSyntax input
@@ -201,6 +206,8 @@ def encodeInvoice (input keyText : String) : Except Error String := do
   let routes ← list (← field j "routes") (fun j => list j routeHop)
   let some key := Bitcoin.Hex.decode keyText | throw .badPrivateKey
   if key.size != 32 || readBytes key == 0 || readBytes key ≥ curveOrder then throw .badPrivateKey
+  -- The invoice names `destination` as its payee, so a payer checks the signature against that key.
+  unless signerKey key paymentHash == some destination do throw .destinationMismatch
   let desc := match description, descriptionHash with
     | some d, _ => Field.description d | none, some h => .descriptionHash h
     | none, none => .description ""

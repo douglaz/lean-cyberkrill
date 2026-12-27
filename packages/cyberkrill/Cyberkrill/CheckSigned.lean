@@ -27,7 +27,7 @@ private def outpointText (point : OutPoint) : String :=
   s!"{Hex.encode ⟨point.txid.data.reverse⟩}:{point.index}"
 
 def changeText : Change → String
-  | .version built signed => s!"The version is {signed} instead of {built}"
+  | .version built signed => s!"The version is {signed.toInt32} instead of {built.toInt32}"
   | .inputCount built signed => s!"The number of inputs is {signed} instead of {built}"
   | .outputCount built signed => s!"The number of outputs is {signed} instead of {built}"
   | .outpoint index built signed =>

@@ -78,7 +78,7 @@ def checkSignedChanges : IO Unit := do
   let shown := fun (tag : UInt8) => Hex.encode (bytesOf 32 tag)
   let long := ⟨5000, bytesOf 65 0x6a⟩
   let changes : List (Transaction × String) := [
-    ({ built with version := 1 }, "The version is 1 instead of 2"),
+    ({ built with version := 0xffffffff }, "The version is -1 instead of 2"),
     ({ built with locktime := 9 }, "The lock time is 9 instead of 0"),
     ({ built with inputs := #[spend 3 0 0xfffffffd, spend 2 1 0xffffffff] },
       s!"Input 0 spends {shown 3}:0 instead of {shown 1}:0"),
@@ -189,6 +189,9 @@ def checkSignedInputs : IO Unit := IO.FS.withTempDir fun dir => do
     check s!"check-signed {args} gives {error} {err}" (status == 1 && out.isEmpty && err.startsWith error &&
       (← IO.FS.readFile output) == expected && (← IO.FS.readFile first) == original ++ "\n" &&
       (← IO.FS.readFile second) == signed ++ "\n")
-  counted "check-signed arguments" (cases.length + 4) 16
+  let services := { productionServices with readStdin := throw (IO.userError "standard input was read") }
+  let (_, _, err) ← runCase services ["onchain-check-signed", binary, "-"]
+  check s!"check-signed names the original first: {err}" (err.startsWith "inputFailure: Cannot read UTF-8 input (the original)")
+  counted "check-signed arguments" (cases.length + 5) 17
 
 end CyberkrillTests

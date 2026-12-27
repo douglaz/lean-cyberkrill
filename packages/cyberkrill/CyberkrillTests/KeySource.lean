@@ -69,6 +69,11 @@ def encodeInvoiceKeySources : IO Unit := IO.FS.withTempDir fun dir => do
     check s!"key source failure {error.message}" (code == 1 && out.isEmpty && err == error.message ++ "\n")
   let (code, out, err) ← run (orderHex ++ "\n") ["--private-key-file", "-", invoicePath]
   check "key source stdin refusal" (code == 1 && out.isEmpty && err == Error.badPrivateKey.message ++ "\n")
-  IO.println "ln-encode-invoice key sources: 18/18"
+  -- An invoice that names another payee than the signer: every payer would refuse it.
+  let other := "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+  let json := (← getOk "key source JSON" (Json.parse decoded)).setObjVal! "destination" (.str other)
+  let (code, out, err) ← run json.compress ["-k", key]
+  check "key source of another payee" (code == 1 && out.isEmpty && err == Error.destinationMismatch.message ++ "\n")
+  IO.println "ln-encode-invoice key sources: 19/19"
 
 end CyberkrillTests
