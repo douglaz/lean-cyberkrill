@@ -343,7 +343,8 @@ A faulty or hostile server could name any rate, so the two commands limit what t
   it can, that estimate is used, and a refusal names its target.
 - To go on after a refusal, use `--fee-rate` instead of the Augur flags, or accept the quote with
   `--allow-high-fee`.
-- The 10,000 sat/vB ceiling (`feeTooHigh`) applies as well. `--allow-high-fee` skips both limits.
+- The 10,000 sat/vB ceiling is checked first, and a quote above it is refused with `feeTooHigh`.
+  `--allow-high-fee` skips both limits.
 
 **Scripts:** versions up to `v1.6.0` took any quote up to 10,000 sat/vB. A quote above 10 sat/vB can now be
 refused. A node that was started a short time ago, or that runs with `-blocksonly`, has no estimate.
