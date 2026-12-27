@@ -81,6 +81,13 @@ def run(binary, args):
     return p.returncode, p.stdout
 
 
+def refusal(args):
+    """The port's error line for a refused command."""
+    p = subprocess.run([lean, *args], input=b"", capture_output=True, timeout=60,
+                       env={"HOME": os.environ["HOME"], "PATH": "/nonexistent"})
+    return p.stderr.decode("utf-8", "replace")
+
+
 def parse(out):
     """The JSON value printed, or the stripped text when it is not JSON."""
     text = out.decode("utf-8", "replace")
@@ -147,12 +154,12 @@ def diff_keys(lv, rv):
 
 
 # version ----------------------------------------------------------------------------------
-version_doc = ("Files and flags: version prints the port's own version, 1.5.1; the Reference at "
+version_doc = ("Files and flags: version prints the port's own version, 1.6.0; the Reference at "
                "this commit prints 0.2.0")
 row("version", "-", *both(["version"]),
     lambda lc, lv, rc, rv: version_doc if (
         lc == 0 and rc == 0 and diff_keys(lv, rv) == {"version"}
-        and "version" in lv[1] and lv[1]["version"] == "1.5.1"
+        and "version" in lv[1] and lv[1]["version"] == "1.6.0"
         and "version" in rv[1] and rv[1]["version"] == "0.2.0"
     ) else None,
     must_differ=True)
@@ -184,8 +191,10 @@ for v in bolt11["valid"]:
         path = write(f"invoice-{v['name']}.json", json.dumps(rv[1]))
         # These four carry feature bit 99 or payment metadata, which the JSON cannot say.
         unwritable = v["name"] in ("L682", "L704", "L707", "L735")
-        row("ln-encode-invoice", v["name"], *both(["ln-encode-invoice", "-k", bolt11_key, path]),
-            (lambda lc, lv, rc, rv: features_doc if lc != 0 and rc == 0 else None) if unwritable else None,
+        args = ["ln-encode-invoice", "-k", bolt11_key, path]
+        row("ln-encode-invoice", v["name"], *both(args),
+            (lambda lc, lv, rc, rv: features_doc if lc != 0 and rc == 0
+             and refusal(args).startswith("invoiceFeatures:") else None) if unwritable else None,
             must_differ=unwritable)
 for v in bolt11["invalid"]:
     row("ln-decode-invoice", f"invalid {v['name']}", *both(["ln-decode-invoice", v["invoice"]]))

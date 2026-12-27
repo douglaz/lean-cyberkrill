@@ -387,6 +387,8 @@ A symbolic link stays in place while its target is updated. With both flags, the
 saved first. If its write fails, the report is left alone. An error writing the report can leave the new
 raw PSBT in place. Both flags with the same file are refused before any request (`outputConflict`); a
 device, a pipe, and a path under `/dev/` or `/proc/` can take both.
+Two cases are not noticed: hard links to one file, and a symbolic link whose target does not exist yet. The
+report then ends up in place of the raw PSBT, or beside it under the other name; it holds the same PSBT as text.
 
 The output file may not be a file the command read: its input file, a signing key, a wallet export, an
 invite's JSON, Bitcoin Core's cookie, or the file that standard input was redirected from. Nor may it
