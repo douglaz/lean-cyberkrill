@@ -14,7 +14,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 # Serialize scheduled runs so two failures cannot both create the tracking issue.
 concurrency:
@@ -24,6 +23,7 @@ concurrency:
 jobs:
   live-suite:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,8 +36,17 @@ jobs:
       - name: Live suite
         run: nix run .#live-suite
 
+  # Alone in holding the right to write issues. A job that ran into its time limit counts as cancelled, not
+  # as failed, so the result is compared with success.
+  report:
+    needs: live-suite
+    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.live-suite.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
       - name: Report a scheduled failure
-        if: failure() && github.event_name == 'schedule'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
