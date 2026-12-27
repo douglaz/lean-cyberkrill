@@ -170,7 +170,6 @@ def changeNotWatched : Error :=
   .onchain ("changeNotWatched: The wallet loaded in Core does not watch the change address of the " ++
     "descriptor, so it would never show the change; use the wallet that watches the descriptor")
 
-
 /-- An address of the change branch: the first unused one, or the only one when the descriptor has no
 `*`. There is always an address that the wallet watches or an error, never a silent choice by Core. An
 address the wallet does not watch counts as unused, whatever it received. -/

@@ -542,9 +542,10 @@ def watched (info : Json) : Bool :=
   ["ismine", "iswatchonly"].any fun key => (info.getObjValAs? Bool key).toOption == some true
 
 /-- Whether the wallet watches the first and the last of a branch's addresses. A wallet watches the
-addresses of a descriptor without gaps, so it then watches those between them too. -/
+addresses of a descriptor without gaps, so it then watches those between them too. The last is the
+thousandth, index 999: a new wallet of Core watches no more, and looks further as soon as one receives. -/
 def Client.watchesEnds (client : Client) (addresses : Array String) : IO Bool := do
-  for address in addresses[0]?.toList ++ addresses.back?.toList do
+  for address in addresses[0]?.toList ++ (addresses.take 1000).back?.toList do
     match ← client.call "getaddressinfo" #[.str address] with
     | .ok info => unless watched info do return false
     | .error _ => return false
@@ -553,9 +554,9 @@ def Client.watchesEnds (client : Client) (addresses : Array String) : IO Bool :=
 /-- Import without historical rescan, so older coins are missing until the user runs one. A refused
 import is one warning for the descriptor and the listing continues, but there is none when the wallet
 watches the addresses already: once it has received there, it watches more of them than this asks for,
-and Core refuses to narrow the range. Expansion and deduplication retain first-seen order. Each branch
-of a multipath descriptor is imported by itself: for all of them together Core's `getdescriptorinfo`
-names only the first. -/
+and Core refuses to narrow the range. Nor is there one when the listing fails, which has its own error.
+Expansion and deduplication retain first-seen order. Each branch of a multipath descriptor is imported by
+itself: for all of them together Core's `getdescriptorinfo` names only the first. -/
 def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO (Except Error (Array Utxo)) := do
   let descriptors ← match Descriptor.branches descriptor with
     | .error e => return .error (.descriptor e)
@@ -573,11 +574,6 @@ def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO
     let addresses ← match ← client.deriveAddresses info.descriptor (if info.isRange then some Descriptor.window else none) with
       | .error e => return .error e
       | .ok addresses => pure addresses
-    if let some reason := refusal then
-      unless warned || (← client.watchesEnds addresses) do
-        client.warn <| "descriptorNotImported: The wallet loaded in Core does not watch every address of a " ++
-          s!"descriptor and did not import it, so coins of it can be missing. {reason.message}"
-        warned := true
     -- A hundred addresses at a time, because Core says over a thousand bytes about each multisig
     -- coin. No request goes out without an address: Core reads an empty list as the whole wallet.
     for start in [0:addresses.size:100] do
@@ -587,6 +583,11 @@ def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO
         for value in values do
           unless result.any (fun u => u.txid == value.txid && u.vout == value.vout) do
             result := result.push value
+    if let some reason := refusal then
+      unless warned || (← client.watchesEnds addresses) do
+        client.warn <| "descriptorNotImported: The wallet loaded in Core does not watch every address of a " ++
+          s!"descriptor and did not import it, so coins of it can be missing. {reason.message}"
+        warned := true
   return .ok result
 
 end Cyberkrill.CoreRpc

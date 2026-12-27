@@ -526,6 +526,12 @@ def generate (args : Args) (context : Context) (warn : String → IO Unit) :
     | .ok directory => pure directory
   let client ← try context.client { args.rpc with bitcoinDir := directory } catch _ =>
     return .error (failure "rpcTransport: Cannot initialize Core client")
+  -- Nobody named the default directory, and a proxy that adds the credentials needs none from here.
+  let client ← match args.rpc.bitcoinDir, client.refusal with
+    | none, some e => do
+      warn s!"warning: {e.message}; asking Core without them\n"
+      pure { client with refusal := none }
+    | _, _ => pure client
   match ← fetchUtxos context (client.withTimeouts args.timeouts) args.descriptor with
   | .error e => return .error e
   | .ok utxos => report args context warn (backend directory) utxos

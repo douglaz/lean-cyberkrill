@@ -129,7 +129,16 @@ def dcaFigures : IO Unit := do
     directory { bitcoinDir := some "given" } none == some (some "given") &&
     directory { user := some "u", password := some "p" } none == some none &&
     directory { user := some "u" } (some "/example/account") == some none)
-  IO.println "day, backend, address, currency and cookie rules: 5/5"
+  -- A cookie that cannot be read stops the report only when its directory was named.
+  IO.FS.withTempDir fun home => do
+    for (named, error, warning) in [(none, "rpcTransport:", "warning: rpcCookie: "), (some home.toString, "rpcCookie:", "")] do
+      let told ← IO.mkRef ""
+      let result ← generate { descriptor := "raw(51)", rpc := { bitcoinDir := named } } {
+        home := pure (some home.toString)
+        call := fun client _ _ => return .error (client.refusal.getD .transport) } (fun text => told.modify (· ++ text))
+      check s!"cookie directory {named}" (failedWith error result && (← told.get).startsWith warning &&
+        (← told.get).isEmpty == warning.isEmpty)
+  IO.println "day, backend, address, currency and cookie rules: 6/6"
   -- A history answer written here, and what is refused before or after it is parsed.
   let answer ← getOk "history answer" (JsonBounds.parse
     "{\"id\":\"bitcoin\",\"market_data\":{\"current_price\":{\"usd\":42000.5,\"eur\":\"x\",\"brl\":2e5}}}".toUTF8)

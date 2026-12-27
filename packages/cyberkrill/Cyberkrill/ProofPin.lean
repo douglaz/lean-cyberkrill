@@ -110,7 +110,7 @@ example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.I
 
 example : type_of% @GenerateInvoice.verifyInvoice_spec = (∀ (now : Nat) (amount : Amount) (metadata : String)
     (parts : Lightning.Bolt11.Parts), GenerateInvoice.verifyInvoice now amount metadata parts = true ↔
-      parts.hrp.currency = .bc ∧ now < parts.timestamp + parts.expiry.toNat ∧
+      now < parts.timestamp + parts.expiry.toNat + GenerateInvoice.clockSlack ∧
         parts.hrp.amount = some amount ∧
         parts.description = some (.inr (Sha256.sha256String metadata).bytes)) := rfl
 

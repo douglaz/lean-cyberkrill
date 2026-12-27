@@ -60,7 +60,8 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
 - `--rpc-user` without `--rpc-password` or the reverse (`rpcCredentials`), a `.cookie` file that cannot be read
   (`rpcCookie`), and one file for both `-o` and `--psbt-output` (`outputConflict`) are refused before any
   request. Up to `v1.5.1` the first two asked Core without credentials, and in the last the report replaced
-  the raw PSBT.
+  the raw PSBT. Only `onchain-dca-report` without any of these flags still asks without credentials when
+  `$HOME/.bitcoin` holds no cookie, now with a warning.
 
 ### Amounts and fees
 
@@ -146,10 +147,11 @@ private files.
   `unsupportedUrlForm`, other schemes with `unsupportedScheme`. The same applies to the URL a
   Lightning address turns into.
 - `ln-generate-invoice` verifies the service's invoice: its amount must be the one asked for,
-  its description hash the SHA-256 of the service's metadata (LUD-06), and it must be a mainnet invoice that
-  has not expired by this computer's clock. Otherwise it fails with
-  `lnurlInvoiceMismatch`. The Reference does not check. The service's limit on `--comment` is
-  counted in characters (LUD-12), where the Reference counts bytes.
+  its description hash the SHA-256 of the service's metadata (LUD-06), and it must not have expired more than
+  ten minutes ago by this computer's clock. Otherwise it fails with `lnurlInvoiceMismatch`. The Reference
+  does not check. An invoice for a test network is printed with a warning on stderr (`lnurlTestNetwork`),
+  since the address does not say which network it is for. The service's limit on `--comment` is counted in
+  characters (LUD-12), where the Reference counts bytes.
 - `ln-encode-invoice` also reads the signing key from a file, `--private-key-file <path>`, or from
   stdin, `--private-key-file -`, so it stays out of the process arguments; surrounding whitespace
   is trimmed. `-k` keeps working. Both together are refused (`privateKeyConflict`), as is reading

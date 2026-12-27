@@ -601,10 +601,11 @@ def fundFromDescriptor (ctx : Context) (node : Node) : IO Unit := do
   let wallet ← walletDescriptors node "spend"
   let destination ← node.call (some "miner") "getnewaddress"
   let name := "create-funded-psbt from a descriptor"
-  -- A wallet with private keys refuses its own public descriptor too, and here it does not watch index 1000.
+  -- A wallet with private keys refuses its own public descriptor too. It watches the addresses already, so
+  -- there is no warning, although a new wallet's change branch ends at index 999.
   let result ← ctx.succeeds name (psbtCommand node "onchain-create-funded-psbt"
     #["--inputs", s!"wpkh({wallet.key}/<0;1>/*)", "--outputs", s!"{destination}:10000000sats",
-      "--fee-rate", "4sats"]) (warning := "descriptorNotImported")
+      "--fee-rate", "4sats"])
   let psbt ← str result "psbt"
   let fee ← nat result "fee_sats"
   let position ← int result "change_position"

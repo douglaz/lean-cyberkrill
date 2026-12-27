@@ -857,7 +857,7 @@ def execute (version : String) (services : Services)
     let amounts ← match ← convertAmounts services #[parsed] .millisat timeouts with
       | .error e => return .error e | .ok amounts => pure amounts
     let some amount := amounts[0]? | return .error .invalidArguments
-    match ← GenerateInvoice.fetch address amount comment services.lnurlRequest timeouts with
+    match ← GenerateInvoice.fetch address amount comment services.lnurlRequest timeouts services.warn with
     | .error e => return .error e
     | .ok result => return .ok (ordinaryOutput result.pretty path false)
   | .estimateFee request chain path timeouts => do

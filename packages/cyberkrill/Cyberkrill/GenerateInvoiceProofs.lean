@@ -10,12 +10,12 @@ through `GenerateInvoice.accepted`, once the invoice's signature has been verifi
 namespace Cyberkrill.GenerateInvoice
 open Lightning.Bolt11
 
-/-- The check passes exactly for a mainnet invoice that has not expired, whose amount is the amount asked
-and whose description hash is the SHA-256 of the service's metadata. An invoice with no amount, with a
-plain description or with neither is refused. -/
+/-- The check passes exactly for an invoice that has not expired, give or take the `clockSlack`, whose amount
+is the amount asked and whose description hash is the SHA-256 of the service's metadata. An invoice with
+no amount, with a plain description or with neither is refused. -/
 theorem verifyInvoice_spec (now : Nat) (amount : Bitcoin.Amount) (metadata : String) (parts : Parts) :
     verifyInvoice now amount metadata parts = true ↔
-      parts.hrp.currency = .bc ∧ now < parts.timestamp + parts.expiry.toNat ∧
+      now < parts.timestamp + parts.expiry.toNat + clockSlack ∧
         parts.hrp.amount = some amount ∧
         parts.description = some (.inr (Sha256.sha256String metadata).bytes) := by
   simp [verifyInvoice]
@@ -40,11 +40,9 @@ private def hashed : Parts where
     0x39, 0x25, 0xb6, 0xf6, 0x7e, 0x2c, 0x34, 0x00, 0x36, 0xed, 0x12, 0x09, 0x3d, 0xd4, 0x4e, 0x03,
     0x68, 0xdf, 0x1b, 0x6e, 0xa2, 0x6c, 0x53, 0xdb, 0xe4, 0x81, 0x1f, 0x58, 0xfd, 0x5d, 0xb8, 0xc1]⟩]
 
--- The invoice names no expiry, which means an hour.
-example : verifyInvoice 1496318257 ⟨2000000000⟩ list hashed = true := by decide +kernel
-example : verifyInvoice 1496318258 ⟨2000000000⟩ list hashed = false ∧
-    verifyInvoice 0 ⟨2000000000⟩ list { hashed with hrp := { hashed.hrp with currency := .tb } } = false := by
-  decide +kernel
+-- The invoice names no expiry, which means an hour, and the clock here may be ten minutes ahead.
+example : verifyInvoice 1496318857 ⟨2000000000⟩ list hashed = true := by decide +kernel
+example : verifyInvoice 1496318858 ⟨2000000000⟩ list hashed = false := by decide +kernel
 example : verifyInvoice 0 ⟨1999999999⟩ list hashed = false ∧
     verifyInvoice 0 ⟨2000000001⟩ list hashed = false := by decide +kernel
 example : verifyInvoice 0 ⟨2000000000⟩ (list ++ ".") hashed = false := by decide +kernel

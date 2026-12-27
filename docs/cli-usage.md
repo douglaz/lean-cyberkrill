@@ -173,7 +173,9 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
 - `onchain-list-utxos` and the commands that create a PSBT first ask the wallet loaded in Core to watch the
   descriptor. When Core refuses and the wallet does not watch those addresses already, the command goes on
   with one warning on stderr, `descriptorNotImported`, and Core's reason: coins of the descriptor can then be
-  missing. A wallet with private keys refuses every descriptor of public keys, so use one without.
+  missing. A wallet with private keys refuses every descriptor of public keys. For its own descriptor that
+  does no harm and there is no warning; for any other, use a wallet without private keys. The command takes
+  the wallet to watch a branch when it watches indexes 0 and 999 of it, as a new wallet of Core does.
 - Coins from before a descriptor's first import are missing, **without a warning**, until you run
   `bitcoin-cli rescanblockchain` with a block height from before the first of them. Core's answer to the
   import does not say whether there are any. [An example is below](#change-made-by-v100-to-v150).
@@ -188,7 +190,8 @@ rescan. The command stops before it funds anything when it cannot tell the chang
 - `noChangeBranch`: the descriptor has more than two branches, and none of them is agreed to be for change.
 - `changeAddressUnavailable`: every change address the command looks at has received before.
 - `changeNotWatched`: the wallet loaded in Core does not watch the change address, so it would never show the
-  change. Load the wallet that watches the descriptor. Up to `v1.5.1` the command went on.
+  change. Load the wallet that watches the descriptor. Up to `v1.5.1` the command went on. If `rpcwhitelist`
+  limits your user on the node, it must allow `getaddressinfo` for this check.
 - The node's own error, when Core does not answer or refuses to derive the addresses.
 
 When no input is a multipath descriptor, only outpoints or descriptors without a selector, the wallet
@@ -284,8 +287,9 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
   `txindex=1`. Each branch of a [multipath descriptor](#descriptors) is scanned separately. The report
   retries the scans up to twice if their chain tips differ.
 - With none of `--bitcoin-dir`, `--rpc-user` and `--rpc-password`, the cookie is read from
-  `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. `--rpc-url` defaults
-  to HTTP on the IPv4 loopback address at port 8332.
+  `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. When there is no cookie to
+  read there, it warns (`rpcCookie`) and asks without credentials, for a proxy that adds them.
+  `--rpc-url` defaults to HTTP on the IPv4 loopback address at port 8332.
 - One price for each day comes from CoinGecko's history
   (`https://api.coingecko.com/api/v3/coins/bitcoin/history?date=DD-MM-YYYY`), in `--currency`
   (default `usd`). Lookups are 300 ms apart and follow at most ten redirects.
