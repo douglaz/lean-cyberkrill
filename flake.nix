@@ -12,7 +12,7 @@
   };
 
   inputs.augur-src = {
-    url = "github:douglaz/bitcoin-augur-rust/6d04495bf7d08a0f7493dfa2ca1e3971ac7df5c9";
+    url = "github:douglaz/bitcoin-augur-rust/5341a1dd11ce890890c4ce752be777144daf3865";
     flake = false;
   };
 

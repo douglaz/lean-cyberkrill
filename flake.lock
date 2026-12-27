@@ -3,17 +3,17 @@
     "augur-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1798306522,
-        "narHash": "sha256-e9kqArB+gIW7zIgLUpF042o6zIs9x9RNzj8fE0XtahU=",
+        "lastModified": 1798390945,
+        "narHash": "sha256-huSwC9iQ0DouMRdWGcui6STkOIj5KzgLkMnncPGP/tk=",
         "owner": "douglaz",
         "repo": "bitcoin-augur-rust",
-        "rev": "6d04495bf7d08a0f7493dfa2ca1e3971ac7df5c9",
+        "rev": "5341a1dd11ce890890c4ce752be777144daf3865",
         "type": "github"
       },
       "original": {
         "owner": "douglaz",
         "repo": "bitcoin-augur-rust",
-        "rev": "6d04495bf7d08a0f7493dfa2ca1e3971ac7df5c9",
+        "rev": "5341a1dd11ce890890c4ce752be777144daf3865",
         "type": "github"
       }
     },
