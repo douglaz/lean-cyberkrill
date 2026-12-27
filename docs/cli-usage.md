@@ -346,6 +346,10 @@ at these rates confirm within the requested target has yet to be measured.
 `-o` and `--psbt-output` wait for the command's result. An ordinary file is replaced in one
 step after the new content is fully written. An error before that step leaves the old file as
 it was. The replacement keeps the file's owner, group and read, write and execute permissions.
+A new file gets the usual permissions of your shell, but one that `fm-decode-invite -o` or
+`fm-encode-invite -o` creates for an invite with an API secret has mode `0600` from the start. If the file
+exists it keeps its mode, so a file that others may read stays that way. Up to `v1.5.1` such a new file
+had the usual permissions too: `chmod 600` the ones you have.
 A symbolic link stays in place while its target is updated. With both flags, the raw PSBT is
 saved first. If its write fails, the report is left alone, unless both flags name the same file and
 it is written directly. An error writing the report can leave the new raw PSBT in place.

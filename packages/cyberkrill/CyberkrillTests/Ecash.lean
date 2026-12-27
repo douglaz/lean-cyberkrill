@@ -110,6 +110,7 @@ private def Naming.new : IO Naming := do
   return { opened, services := { productionServices with
     writeFile := fun _ _ => opened.modify (· + 1)
     writeOrdinaryFile := fun _ _ _ => opened.modify (· + 1)
+    writeSecretFile := fun _ _ _ => opened.modify (· + 1)
     lnurlRequest := fun _ => pure (.error (.transport 7 ""))
     configRequest := fun _ => pure (.error (.transport 7 ""))
     dca := {

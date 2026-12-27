@@ -582,13 +582,16 @@ structure Output where
   stderr : String := ""
   file : Option (String × String) := none
   ordinaryFile : Option (String × String) := none
+  /-- Whether the ordinary file holds a secret. -/
+  secret : Bool := false
   rawPsbtFile : Option (String × String) := none
 
 /-- Write an ordinary output file. `inputs` holds the paths the command read, separated by NUL
 characters. An output that is one of those files is left as it is and fails with `alreadyExists`,
-which no other failure gives. -/
+which no other failure gives. A file created for a `secret` is its owner's alone from the start; one that
+exists keeps its mode. -/
 @[extern "lck_write_ordinary_file"]
-opaque writeOrdinaryFile (path content inputs : @& String) : IO Unit
+opaque writeOrdinaryFile (path content inputs : @& String) (secret : Bool) : IO Unit
 
 /-- Internal injection is intentionally absent from CLI flags and environment. -/
 structure Services where
@@ -605,7 +608,10 @@ structure Services where
   move : CoreRpc.Client → MoveUtxos.Args → Option Bitcoin.Amount → IO (Except Error PsbtCommands.Result) := MoveUtxos.fetch
   /-- The path, the content and the paths of the files that the command read. -/
   writeOrdinaryFile : String → String → List String → IO Unit := fun path content inputs =>
-    Cyberkrill.writeOrdinaryFile path content (String.intercalate "\x00" inputs)
+    Cyberkrill.writeOrdinaryFile path content (String.intercalate "\x00" inputs) false
+  /-- `writeOrdinaryFile` for content that holds a secret. -/
+  writeSecretFile : String → String → List String → IO Unit := fun path content inputs =>
+    Cyberkrill.writeOrdinaryFile path content (String.intercalate "\x00" inputs) true
   price : TimeoutConfig → String → IO PriceFeed.Result :=
     fun timeouts currency => PriceFeed.fetch currency (timeouts := timeouts)
   lnurlRequest : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response) := HttpRust.request
@@ -781,7 +787,7 @@ private def executeDecoder (services : Services) (input path : Option String)
   if nameRepeats path (if decoded.isOk then secrets text else [text]) then return .error .ecashName
   match decoded with
   | .error e => return .error e
-  | .ok report => return .ok (ordinaryOutput report path false)
+  | .ok report => return .ok { ordinaryOutput report path false with secret := !(secrets text).isEmpty }
 
 /-- An argument that is the text itself or names an existing file that holds it. -/
 private def textOrFile (services : Services) (value : String) : IO String := do
@@ -954,7 +960,7 @@ def execute (version : String) (services : Services)
     -- `--skip-api-secret` leaves the secret out of the invite, but it is still in the input. The invite with
     -- the secret is not compared then: it begins like the one without, which may be the name.
     if nameRepeats path (InviteCli.jsonSecret text ++ InviteCli.secrets invite) then return .error .ecashName
-    return .ok (ordinaryOutput (invite ++ "\n") path false)
+    return .ok { ordinaryOutput (invite ++ "\n") path false with secret := !(InviteCli.secrets invite).isEmpty }
   | .decodePsbt input net path => do
     let net ← match PsbtCli.network net with
       | .ok net => pure net
@@ -1040,8 +1046,9 @@ def runWith (version : String) (services : Services) (args : List String)
   | .ok out =>
     try
       if let some (path, text) := out.file then services.writeFile path text
+      let write := if out.secret then services.writeSecretFile else services.writeOrdinaryFile
       for (path, text) in out.rawPsbtFile.toList ++ out.ordinaryFile.toList do
-        services.writeOrdinaryFile path text (← inputs.get)
+        write path text (← inputs.get)
       if !out.stderr.isEmpty then services.stderr out.stderr
       if !out.stdout.isEmpty then services.stdout out.stdout
       return 0

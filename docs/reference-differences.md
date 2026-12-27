@@ -125,6 +125,8 @@ reason is one of these.
   lists the cases that write directly.
 - An output file that is also an input of the command is refused with `outputIsInput`, whatever name or
   link leads to it. The Reference overwrites the input.
+- `fm-decode-invite -o` and `fm-encode-invite -o` create a new file with mode `0600` when the invite holds
+  an API secret. The Reference uses the default permissions.
 - `generate-mnemonic -o FILE` creates a new file with mode `0600` and refuses an existing path with
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library

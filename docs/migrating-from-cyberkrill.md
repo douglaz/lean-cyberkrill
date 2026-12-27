@@ -92,6 +92,8 @@ target is inside a missing folder, the command fails when writing the result. Wi
 if `link` points to a missing folder, the command refuses the path before the request.
 An ordinary output file that is also an input of the command is refused (`outputIsInput`); the Reference
 overwrites it.
+A new file for an invite with an API secret has mode `0600`; the Reference and versions up to `v1.5.1` use
+the default permissions.
 [Output files](cli-usage.md#output-files) lists what counts as an input, the direct-write cases and
 private files.
 

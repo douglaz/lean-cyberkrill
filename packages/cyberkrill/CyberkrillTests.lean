@@ -41,8 +41,10 @@ def main (args : List String) : IO UInt32 := do
     match args with
     | ["--private-output", path] => return ← privateOutputChild path
     | ["--ordinary-output", path] => return ← ordinaryOutputChild path
+    | "--command" :: args => return ← Cyberkrill.runWith Cyberkrill.version Cyberkrill.productionServices args
     | ["--ordinary-output-tests"] =>
       ordinaryOutputFiles
+      secretOutputFiles
       outputRequestFailures
       outputIsInput
       generateInvoiceOrdering
@@ -60,6 +62,7 @@ def main (args : List String) : IO UInt32 := do
       wordCountRejections
       outputBoundaries
       ordinaryOutputFiles
+      secretOutputFiles
       outputRequestFailures
       outputIsInput
       privateOutput
