@@ -101,7 +101,6 @@ reason is one of these.
 - `onchain-move-utxos` reads the value and script of each input from the raw previous transaction and
   refuses the node's answer when that transaction does not have the txid asked for. The Reference
   uses the value the node decoded.
-
 - Change of `onchain-create-funded-psbt` goes to the
   [second branch of a multipath descriptor](cli-usage.md#where-change-goes) or the command is refused.
   The Reference leaves the choice to Core's wallet when it finds no change address.

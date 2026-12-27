@@ -662,7 +662,7 @@ def multisigDescriptors (ctx : Context) (node : Node) : IO Unit := do
     expectListing ctx s!"{name}: the coin at index 150 is listed" (← list both)
       (far.map (·, 1) ++ kept.map (·, 2))
     let _ ← move s!"{name}: move-utxos" both sink (far ++ kept)
-  let both := multi watched "<0;1>" "<0;1>"
+  let (both, stray) := (multi watched "<0;1>" "<0;1>", multi watched "1" "0")
   -- Every change address has received: 1001 coins are listed, and no transaction is funded.
   let last := multi watched "1" "1"
   let info ← node.callJson none "getdescriptorinfo" #[last]
@@ -677,6 +677,22 @@ def multisigDescriptors (ctx : Context) (node : Node) : IO Unit := do
   ctx.refuses "no unused change address" (fund both) "changeAddressUnavailable"
   ctx.expect "nothing is funded without a change address"
     (!((← node.served).extract before).contains "walletcreatefundedpsbt")
+  -- `v1.0.0` to `v1.5.0` paid change to the second path of the first key and the first path of the
+  -- other. It is found and moved home as docs/cli-usage.md says. The node's clock moves on by a day,
+  -- because Core looks back two hours by itself when it imports a descriptor.
+  let lost ← node.payTo #[(← firstAddress node stray, 8000000)]
+  node.mine 1
+  node.setClock ((← nat (← node.callJson none "getblockchaininfo") "time") + 86400)
+  node.mine 11
+  expectListing ctx "older change of v1.5.0 is not listed before a rescan" (← list stray) #[]
+  let _ ← node.call (some "watch") "rescanblockchain"
+  expectListing ctx "change of v1.5.0 is listed after a rescan" (← list stray) (lost.map (·, 12))
+  let _ ← holds "1" "0"
+  let home ← firstAddress node (multi watched "0" "0")
+  let sent ← move "change of v1.5.0 moved home" stray home lost
+  let listed ← ctx.succeeds "list the wallet again" (listing node "watch" #["--descriptor", both])
+  ctx.expect "the change of v1.5.0 is back in the wallet"
+    ((← (← items listed "utxos").mapM (str · "txid")).contains sent[0]!.txid) listed.compress
 
 /-- `onchain-move-utxos`: distinct coins into one output, by rate and by absolute fee, and
 largest first under `--max-amount`. The output is always the whole selection less the fee. -/

@@ -408,8 +408,7 @@ def mergeScans : List (String × Array Json) → Except Error (Array Json)
 
 /-- The coins of a descriptor with the block that confirmed each: `getblockchaininfo`, then
 `scantxoutset` for each branch of `Descriptor.branches` (the indexes of `Descriptor.window` when it
-has a `*`), then
-`getrawtransaction` and `getblock` for each coin. -/
+has a `*`), then `getrawtransaction` and `getblock` for each coin. -/
 def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : String) :
     IO (Except Error (Array Utxo)) := do
   let scanBranches ← match Descriptor.branches descriptor with

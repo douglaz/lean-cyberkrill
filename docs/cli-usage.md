@@ -165,6 +165,35 @@ has no `*`. The command stops before it funds anything when it cannot tell that 
 When no input is a multipath descriptor, only outpoints or descriptors without a selector, the wallet
 loaded in Core chooses the change address. Check that it is the wallet you want the change in.
 
+### Change made by `v1.0.0` to `v1.5.0`
+
+These versions sent change of `onchain-create-funded-psbt` to the wrong address when the descriptor in
+`--inputs` had more than one selector, as a multi-signature wallet has. The first key written with `<0;1>`
+used its second path and every other key its first. **The coins are not lost**: the same keys sign for them.
+But the wallet does not show them, because no branch of its own descriptor holds their address.
+
+To find them, write that descriptor out, with the keys in the order you gave them then. For
+`wsh(sortedmulti(2,A/<0;1>/*,B/<0;1>/*))` it is `wsh(sortedmulti(2,A/1/*,B/0/*))`; with a third key `C`,
+`C/0/*`. If the descriptor had a checksum, leave it out: it does not fit the new text.
+
+```bash
+STRAY='wsh(sortedmulti(2,A/1/*,B/0/*))'
+cyberkrill onchain-list-utxos --descriptor "$STRAY" --bitcoin-dir "$HOME/.bitcoin"  # Core now watches it
+bitcoin-cli rescanblockchain "$HEIGHT"   # a block from before the first of these payments
+cyberkrill onchain-list-utxos --descriptor "$STRAY" --bitcoin-dir "$HOME/.bitcoin"  # older coins too
+```
+
+Core only sees new coins of a descriptor it has just begun to watch, so older ones need the rescan; on a
+pruned node it reaches no further back than the blocks that are kept. Then spend the coins into the wallet,
+with `$HOME_ADDRESS` a fresh receiving address of it:
+
+```bash
+cyberkrill onchain-move-utxos --inputs "$STRAY" --destination "$HOME_ADDRESS" --fee-rate 2sats \
+  --bitcoin-dir "$HOME/.bitcoin"
+```
+
+Sign it with the same keys. A signer that asks for the wallet's descriptor needs `$STRAY`, not the usual one.
+
 ## `onchain-dca-report`
 
 ```bash

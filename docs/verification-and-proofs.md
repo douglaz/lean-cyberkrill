@@ -27,6 +27,9 @@ between. There are no stand-in servers, no captured outputs and no committed rec
   wallet export against coins the suite paid. The refusals are checked too: wrong credentials, a
   port with nothing behind it, `--wallet-file` on the PSBT commands, and `--descriptor` with
   `--bitcoin-dir`.
+  - A 2-of-2 multi-signature wallet with one multipath selector for each key pays, gets its change at the
+    second path of both keys, lists it and moves it. Change that earlier versions sent elsewhere is found
+    and moved home as [CLI usage](cli-usage.md#change-made-by-v100-to-v150) says.
   - `onchain-check-signed` reads what Core's wallet returns for P2WPKH, P2TR, P2PKH and P2SH-P2WPKH coins, as
     a partly signed PSBT, a final PSBT and final hex. Hash type ALL is accepted. `NONE`, `SINGLE` and
     `ALL|ANYONECANPAY`, another transaction and the unsigned original are refused. `lake test` changes each
