@@ -75,7 +75,7 @@ def fedimintConfig (ctx : Context) (invite : String) : IO Unit := IO.FS.withTemp
   ctx.expect "the invite names its guardians by wss:// URLs"
     (!urls.isEmpty && urls.all (·.startsWith "wss://")) offline.compress
   let path := dir / "config.json"
-  let r ← ctx.cyberkrill #["fm-fetch-config", invite, "-o", path.toString]
+  let r ← ctx.cyberkrill #["fm-fetch-config", invite, "--timeout", "30s", "-o", path.toString]
   ctx.expect "fm-fetch-config: exit 0, nothing on stdout, and the federation ID checked"
     (r.exitCode == 0 && r.stdout.isEmpty && r.stderr.isEmpty) r.describe
   let config ← json "fm-fetch-config output file" (← IO.FS.readFile path)
@@ -148,6 +148,7 @@ def main : IO UInt32 := do
       | some invite => [("CYBERKRILL_LIVE_FEDIMINT_INVITE", invite)]
       | none => defaultInvites
     -- Each group with its pause between attempts. The price history limits requests by the minute.
+    -- With every service silent until its time limit, all attempts together take under 20 minutes.
     let groups := [
         ("price feeds (convert-amount)", priceFeeds ctx, 10000),
         ("LNURL-pay (ln-generate-invoice, ln-decode-invoice)", lnurlPay ctx address, 10000)] ++
