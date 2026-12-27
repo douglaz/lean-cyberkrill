@@ -158,6 +158,10 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
   to the fee. Up to `v1.5.0` fewer indexes were searched, so the same request can now take more coins. Name
   the coins as `txid:vout` to choose them, and check `fee_sats` before you sign.
 - Core checks the descriptor as you gave it, with its checksum, before any branch is used. A version of
+- The three commands that create a PSBT also take **unconfirmed** coins of a descriptor, among them coins
+  that Core calls unsafe because a stranger sent them and can still replace the payment. A PSBT that spends
+  one is worthless if that happens. `onchain-list-utxos` shows only confirmed coins unless you give
+  `--min-conf 0`, and its `safe` field tells the two apart.
   Core that does not know multipath descriptors refuses it with `rpcError`; give one branch at a time there.
   With single branches the wallet loaded in Core chooses the [change address](#where-change-goes).
 - `--addresses` of `onchain-list-utxos` must name an address: an empty list, such as an unset variable in a
