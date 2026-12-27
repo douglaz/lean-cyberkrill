@@ -157,6 +157,13 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
   script leaves behind, is refused with `missingAddresses`. Core takes it to mean its whole wallet.
 - A selector that is not two or more path numbers is refused with `invalidSelector`, and selectors of
   different lengths with `selectorLengths`, before Core is asked anything.
+- `onchain-list-utxos` and the commands that create a PSBT first ask the wallet loaded in Core to watch the
+  descriptor. When Core refuses and the wallet does not watch those addresses already, the command goes on
+  with one warning on stderr, `descriptorNotImported`, and Core's reason: coins of the descriptor can then be
+  missing. A wallet with private keys refuses every descriptor of public keys, so use one without.
+- Coins from before a descriptor's first import are missing, **without a warning**, until you run
+  `bitcoin-cli rescanblockchain` with a block height from before the first of them. Core's answer to the
+  import does not say whether there are any. [An example is below](#change-made-by-v100-to-v150).
 
 ### Where change goes
 
@@ -167,6 +174,8 @@ rescan. The command stops before it funds anything when it cannot tell the chang
 
 - `noChangeBranch`: the descriptor has more than two branches, and none of them is agreed to be for change.
 - `changeAddressUnavailable`: every change address the command looks at has received before.
+- `changeNotWatched`: the wallet loaded in Core does not watch the change address, so it would never show the
+  change. Load the wallet that watches the descriptor. Up to `v1.5.1` the command went on.
 - The node's own error, when Core does not answer or refuses to derive the addresses.
 
 When no input is a multipath descriptor, only outpoints or descriptors without a selector, the wallet

@@ -106,6 +106,10 @@ def Error.message : Error → String
   | .invalidAmount => "rpcInvalidAmount: expected nonnegative exact millisatoshis"
   | .descriptor reason => reason.message
 
+/-- Core's own `error` object, from a reply or from one entry of a list. -/
+def coreError (error : Json) : Error :=
+  .rpc (error.getObjValAs? Int "code").toOption (error.getObjValAs? String "message").toOption
+
 /-- Whether Core itself refused the call. Before version 28 it answers a refusal with HTTP 500,
 or 404 for a method it does not have. -/
 def Error.refusedByCore : Error → Bool
@@ -155,6 +159,8 @@ structure Client where
   connectTimeoutMs : UInt32 := 5000
   /-- Whole-transfer deadline in milliseconds; zero follows HttpRust's unlimited setting. -/
   totalTimeoutMs : UInt32 := 30000
+  /-- Told, in one line, of what is left out although the command goes on. -/
+  warn : String → IO Unit := fun _ => pure ()
 
 /-- The client with the limits chosen on the command line; one left out keeps its default. -/
 def Client.withTimeouts (client : Client) (timeouts : TimeoutConfig) : Client :=
@@ -169,8 +175,7 @@ def Client.ofFlags (flags : RpcFlags) : IO Client := do
 def decodeValue (value : Json) : Except Error Json := do
   let _ ← value.getObj?.mapError (fun _ => Error.malformed)
   if let .ok error := value.getObjVal? "error" then
-    unless error.isNull do
-      throw (.rpc (error.getObjValAs? Int "code").toOption (error.getObjValAs? String "message").toOption)
+    unless error.isNull do throw (coreError error)
   value.getObjVal? "result" |>.mapError (fun _ => Error.missingResult)
 
 def decodeResponse (response : HttpRust.Response) : Except Error Json := do
@@ -506,9 +511,33 @@ def Client.getBlock (client : Client) (hash : String) (verbosity : Option Nat :=
       hash := ← string raw "hash", height := ← nat raw "height", time := ← nat raw "time",
       transactions := ← shape (raw.getObjValAs? (Array String) "tx"), raw }
 
-/-- Import without historical rescan; ignore import failure and continue listing.
-Older funds may be missed. Expansion and deduplication retain first-seen order. Each branch of
-a multipath descriptor is imported by itself: for all of them together Core's `getdescriptorinfo`
+/-- Why the answer to an import does not say that every descriptor was imported. -/
+def importRefusal : Except Error (Array Json) → Option Error
+  | .error e => some e
+  | .ok entries =>
+    let refused := entries.find? fun entry => (entry.getObjValAs? Bool "success").toOption != some true
+    match refused with
+    | some entry => some (((entry.getObjVal? "error").toOption.map coreError).getD .invalidResult)
+    | none => if entries.isEmpty then some .invalidResult else none
+
+/-- Whether Core's wallet watches an address, by its `getaddressinfo` answer. -/
+def watched (info : Json) : Bool :=
+  ["ismine", "iswatchonly"].any fun key => (info.getObjValAs? Bool key).toOption == some true
+
+/-- Whether the wallet watches the first and the last of a branch's addresses. A wallet watches the
+addresses of a descriptor without gaps, so it then watches those between them too. -/
+def Client.watchesEnds (client : Client) (addresses : Array String) : IO Bool := do
+  for address in addresses[0]?.toList ++ addresses.back?.toList do
+    match ← client.call "getaddressinfo" #[.str address] with
+    | .ok info => unless watched info do return false
+    | .error _ => return false
+  return !addresses.isEmpty
+
+/-- Import without historical rescan, so older coins are missing until the user runs one. A refused
+import is one warning for the descriptor and the listing continues, but there is none when the wallet
+watches the addresses already: once it has received there, it watches more of them than this asks for,
+and Core refuses to narrow the range. Expansion and deduplication retain first-seen order. Each branch
+of a multipath descriptor is imported by itself: for all of them together Core's `getdescriptorinfo`
 names only the first. -/
 def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO (Except Error (Array Utxo)) := do
   let descriptors ← match Descriptor.branches descriptor with
@@ -518,14 +547,20 @@ def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO
   if descriptors.size > 1 then
     if let .error e ← client.getDescriptorInfo descriptor then return .error e
   let mut result := #[]
+  let mut warned := false
   for desc in descriptors do
     let info ← match ← client.getDescriptorInfo desc with
       | .error e => return .error e
       | .ok info => pure info
-    let _ ← client.importDescriptors #[(info.descriptor, info.isRange)]
+    let refusal := importRefusal (← client.importDescriptors #[(info.descriptor, info.isRange)])
     let addresses ← match ← client.deriveAddresses info.descriptor (if info.isRange then some Descriptor.window else none) with
       | .error e => return .error e
       | .ok addresses => pure addresses
+    if let some reason := refusal then
+      unless warned || (← client.watchesEnds addresses) do
+        client.warn <| "descriptorNotImported: The wallet loaded in Core does not watch every address of a " ++
+          s!"descriptor and did not import it, so coins of it can be missing. {reason.message}"
+        warned := true
     -- A hundred addresses at a time, because Core says over a thousand bytes about each multisig
     -- coin. No request goes out without an address: Core reads an empty list as the whole wallet.
     for start in [0:addresses.size:100] do

@@ -207,7 +207,11 @@ federation ID nobody wrote.
 
 - Before listing a descriptor's coins, the port asks Core to import the descriptor with a request
   Core 31.1 accepts; the Reference's import is refused by Core 31.1, so it lists only coins the
-  wallet already watched.
+  wallet already watched. When Core refuses the port's request, a warning on stderr
+  (`descriptorNotImported`) says so and the command goes on; the Reference and versions up to `v1.5.1`
+  say nothing.
+- `onchain-create-funded-psbt` refuses to send change to an address of the descriptor that the loaded wallet
+  does not watch (`changeNotWatched`).
 - `fm-fetch-config` asks each guardian for `/config`, as the Reference does, and when a guardian
   answers with an error status or as a JSON-RPC server, asks for `client_config` by JSON-RPC. The
   Reference fails on such guardians.

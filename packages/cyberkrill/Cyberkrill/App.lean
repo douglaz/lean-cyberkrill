@@ -618,6 +618,10 @@ def productionServices : Services where
   stderr := fun s => do (← IO.getStderr).putStr s
   writeFile := writePrivateFile
 
+/-- A warning that cannot be written stops nothing. -/
+def Services.warn (services : Services) (text : String) : IO Unit := do
+  try services.stderr s!"warning: {text}\n" catch _ => pure ()
+
 def entropyBytes : Nat → Except Error Nat
   | 12 => .ok 16 | 15 => .ok 20 | 18 => .ok 24 | 21 => .ok 28 | 24 => .ok 32
   | _ => .error .invalidWordCount
@@ -789,7 +793,7 @@ private def prepareFeeClient (services : Services) (rpc : RpcFlags) (timeouts : 
     IO (Except Error (CoreRpc.Client × Option Augur.Quote)) := do
   let client ← try services.coreClient rpc catch _ =>
     return .error (.onchain "rpcTransport: Cannot initialize Core client")
-  let client := client.withTimeouts timeouts
+  let client := { client.withTimeouts timeouts with warn := services.warn }
   let some request := request | return .ok (client, none)
   let chain ← match ← client.getBlockchainInfo with
     | .ok chain => pure chain
@@ -919,7 +923,8 @@ def execute (version : String) (services : Services)
         | .ok wallet => pure (some wallet)
     let client ← try services.coreClient args.rpc catch _ =>
       return .error (.onchain "rpcTransport: Cannot initialize Core client")
-    match ← services.listUtxos (client.withTimeouts args.timeouts) args wallet with
+    let client := { client.withTimeouts args.timeouts with warn := services.warn }
+    match ← services.listUtxos client args wallet with
     | .error e => return .error (.onchain e.message)
     | .ok result => return .ok (ordinaryOutput result.pretty args.output false)
   | .version => pure (.ok { stdout := (Lean.Json.mkObj [("version", .str version)]).compress ++ "\n" })

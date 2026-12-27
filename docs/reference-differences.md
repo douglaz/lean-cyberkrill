@@ -104,6 +104,8 @@ reason is one of these.
 - When a descriptor in `--inputs` of `onchain-create-funded-psbt` is multipath, change goes to
   [its second branch](cli-usage.md#where-change-goes) or the command is refused. The Reference leaves the
   choice to Core's wallet when it finds no change address. Without a multipath descriptor, both do.
+  Change to an address the loaded wallet does not watch is refused with `changeNotWatched`; the Reference
+  does not ask.
 
 **LNURL**
 - URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,
@@ -133,7 +135,7 @@ reason is one of these.
   Core refuses. The Reference's request has a range and a label together, which Core 31.1 refuses for
   every descriptor, so it lists only coins the wallet already watched. The port sends the range with
   a ranged descriptor and the label with a single one, and imports each branch of a multipath
-  descriptor.
+  descriptor. When Core refuses, the port warns on stderr with Core's reason (`descriptorNotImported`).
 - A [multipath descriptor](cli-usage.md#descriptors) is expanded as BIP 389 says: branch by branch, with
   every selector replaced at once, whatever numbers it holds.
 - Listing, change selection, the DCA report and the import all cover indexes 0 to 1000 of a ranged

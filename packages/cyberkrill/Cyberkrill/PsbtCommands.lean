@@ -166,15 +166,23 @@ def changeBranch (inputs : Array String) : Except Error (Option String) := do
         return some branch
   return none
 
+def changeNotWatched : Error :=
+  .onchain ("changeNotWatched: The wallet loaded in Core does not watch the change address of the " ++
+    "descriptor, so it would never show the change; use the wallet that watches the descriptor")
+
+
 /-- An address of the change branch: the first unused one, or the only one when the descriptor has no
-`*`. There is always an address or an error, never a silent choice by Core. -/
+`*`. There is always an address that the wallet watches or an error, never a silent choice by Core. An
+address the wallet does not watch counts as unused, whatever it received. -/
 def changeAddress (client : CoreRpc.Client) (branch : String) : IO (Except Error String) := ExceptT.run do
   let info ← ExceptT.mk (rpc (client.getDescriptorInfo branch))
   let addresses ← ExceptT.mk (rpc (client.deriveAddresses info.descriptor
     (if info.isRange then some Descriptor.window else none)))
-  match info.isRange, addresses.toList with
-  | false, address :: _ => return address
-  | _, addresses => ExceptT.mk (firstUnused (used client) addresses)
+  let address ← match info.isRange, addresses.toList with
+    | false, address :: _ => pure address
+    | _, addresses => ExceptT.mk (firstUnused (used client) addresses)
+  unless CoreRpc.watched (← ExceptT.mk (rpc (client.call "getaddressinfo" #[.str address]))) do throw changeNotWatched
+  return address
 
 structure Result where
   psbt : String

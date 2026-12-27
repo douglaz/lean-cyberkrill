@@ -259,6 +259,29 @@ def listDescriptors (ctx : Context) (node : Node) : IO Unit := do
       (refused.stderr.splitOn "checksum").length > 1 &&
       refused.stderr.endsWith "\n" && (refused.stderr.splitOn "\n").length == 2) refused.describe
 
+/-- A wallet with private keys refuses to import the public descriptor of another one. The listing says
+so, and no change goes to an address the wallet would never show. -/
+def unwatchedDescriptors (ctx : Context) (node : Node) : IO Unit := do
+  let cold ← walletDescriptors node "cold"
+  let both := s!"wpkh({cold.key}/<0;1>/*)"
+  let _ ← node.payTo #[(← firstAddress node cold.receiving, 4000000)]
+  let own ← node.pay "spend" #[5000000]
+  node.mine
+  let args := listing node "spend" #["--descriptor", both]
+  expectListing ctx "coins of a descriptor the wallet did not import are missing"
+    (← ctx.succeeds "list a descriptor the wallet refuses" args (warning := "descriptorNotImported")) #[]
+  let r ← ctx.cyberkrill args
+  ctx.expect "the warning gives Core's reason" ((r.stderr.splitOn "(code -4): Cannot import").length == 2) r.stderr
+  let before := (← node.served).size
+  let r ← ctx.cyberkrill (#["onchain-create-funded-psbt"] ++ connect node "spend" ++ #["--network", "regtest",
+    "--inputs", own[0]!.outpoint, "--inputs", both, "--fee-rate", "4sats",
+    "--outputs", s!"{← node.call (some "miner") "getnewaddress"}:1000000sats"])
+  let lines := r.stderr.splitOn "\n"
+  ctx.expect "change to an address the wallet does not watch is refused before funding"
+    (r.exitCode == 1 && r.stdout.isEmpty && lines.length == 3 && warns (lines[0]! ++ "\n") "descriptorNotImported" &&
+      lines[1]!.startsWith "changeNotWatched: " &&
+      !((← node.served).extract before).contains "walletcreatefundedpsbt") r.describe
+
 /-- The binary's own decoder and Core's agree on what a PSBT spends and pays. Returns the
 inputs as outpoints and the outputs as address and satoshis, both in transaction order. -/
 def decoded (ctx : Context) (node : Node) (name psbt : String) (bare : Bool := false) :
@@ -578,9 +601,10 @@ def fundFromDescriptor (ctx : Context) (node : Node) : IO Unit := do
   let wallet ← walletDescriptors node "spend"
   let destination ← node.call (some "miner") "getnewaddress"
   let name := "create-funded-psbt from a descriptor"
+  -- A wallet with private keys refuses its own public descriptor too, and here it does not watch index 1000.
   let result ← ctx.succeeds name (psbtCommand node "onchain-create-funded-psbt"
     #["--inputs", s!"wpkh({wallet.key}/<0;1>/*)", "--outputs", s!"{destination}:10000000sats",
-      "--fee-rate", "4sats"])
+      "--fee-rate", "4sats"]) (warning := "descriptorNotImported")
   let psbt ← str result "psbt"
   let fee ← nat result "fee_sats"
   let position ← int result "change_position"
@@ -1127,6 +1151,7 @@ def main : IO UInt32 := do
       let address ← node.call (some "spend") "getnewaddress"
       authRefusals ctx node address
       listDescriptors ctx node
+      unwatchedDescriptors ctx node
       fundFromDescriptor ctx node
       multisigDescriptors ctx node
     IO.println s!"local suite: {← ctx.passed.get} checks passed"
