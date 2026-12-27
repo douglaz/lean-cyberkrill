@@ -4,6 +4,7 @@
 use std::ffi::{CString, OsStr};
 use std::fs::{self, File, Metadata, OpenOptions, ReadDir};
 use std::io::{self, Write};
+use std::mem::ManuallyDrop;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, RawFd};
@@ -44,14 +45,20 @@ fn same_file(a: &Metadata, b: &Metadata) -> bool {
 }
 
 /// Whether the regular file `old` is one of the command's `inputs`: paths separated by NUL bytes.
-/// Links are followed, `/dev/stdin` to the redirected file. A path that leads nowhere now names no
-/// file that could be lost.
+/// Links are followed. `/dev/stdin` also stands for descriptor 0, since a container may lack that path
+/// or point it elsewhere. A path that leads nowhere now names no file that could be lost.
 fn is_input(old: &Metadata, inputs: &[u8]) -> bool {
+    let same = |input: io::Result<Metadata>| input.is_ok_and(|input| same_file(old, &input));
     inputs.split(|byte| *byte == 0).any(|path| {
-        Path::new(OsStr::from_bytes(path))
-            .metadata()
-            .is_ok_and(|input| same_file(old, &input))
+        same(Path::new(OsStr::from_bytes(path)).metadata())
+            || path == b"/dev/stdin" && same(stdin_metadata())
     })
+}
+
+fn stdin_metadata() -> io::Result<Metadata> {
+    // SAFETY: the descriptor is only borrowed; ManuallyDrop keeps it open.
+    let stdin = ManuallyDrop::new(unsafe { File::from_raw_fd(libc::STDIN_FILENO) });
+    stdin.metadata()
 }
 
 fn fd_path(fd: RawFd) -> PathBuf {
