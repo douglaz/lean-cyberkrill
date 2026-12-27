@@ -235,6 +235,8 @@ federation ID nobody wrote.
   (`fmFederationIdMismatch`) or whose endpoints are malformed (`fmInvalidApiEndpoints`,
   `fmInvalidPeerId`). This binds the returned `api_endpoints` to the invite's federation ID, so a
   guardian cannot substitute another federation's endpoint set (other fields in the reply, such as
+- `fm-fetch-config` asks the next guardian when it refuses a guardian's configuration, and then warns
+  (`fmGuardianSkipped`). The Reference and versions up to `v1.5.1` stop at the first.
   `modules`, are not covered by that hash).
   The Reference checks only a `federation_id` the reply states, and warns
   `Could not verify federation ID from config` when there is none; the port still does for a

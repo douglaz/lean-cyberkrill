@@ -111,6 +111,9 @@ to look for:
   the invite does not hold, or not accept the one it holds. A proxy or firewall can also answer this way.
   It is reported when every guardian failed and any request was answered so. JSON at `/config` that is
   neither a configuration nor a JSON-RPC reply keeps its own error, such as `fmMissingApiEndpoints`.
+- `fmFederationIdMismatch`, `fmMissingApiEndpoints` and other errors about a configuration: a guardian's
+  answer was refused, and no other guardian gave a valid one. When another one did, the command succeeds and
+  names the refused answer in a warning (`fmGuardianSkipped`). Up to `v1.5.1` the first refused answer ended it.
 - `fmInvalidUrl`: a guardian's address cannot be used. With a secret in the invite this includes an address
   whose host is unclear, and nothing is sent to it.
 - `fmIrohOnly`: every guardian address in the invite starts with `iroh://`. This version cannot reach

@@ -168,6 +168,8 @@ reason is one of these.
   does, names another host. So `wss://guardian%2eexample/` is asked, as `guardian.example`. With or
   without a secret, an IPv6 address such as `wss://[::1]/` and a host with a character outside ASCII,
   such as `wss://münchen.example/`, are refused with `unsupportedUrlForm`.
+- `fm-fetch-config` goes on to the next guardian when it refuses a guardian's configuration, and names the
+  refusal in a warning (`fmGuardianSkipped`), or as its error when no guardian gave a valid one.
 - `fm-fetch-config` skips guardians whose address starts with `iroh://`, and reports `fmIrohOnly` when
   there is no other.
 - `fm-fetch-config` checks the configuration against the invite's federation ID. Fedimint derives
