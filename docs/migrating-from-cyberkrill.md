@@ -35,7 +35,9 @@ gives the reasons in full. [Equivalence](verification-and-proofs.md#equivalence)
   and `--descriptor` together with `--bitcoin-dir` on `onchain-list-utxos`,
   `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos`, are refused with
   `unsupportedBackend` (`onchain-dca-report` requires `--descriptor` and accepts `--bitcoin-dir`
-  for cookie authentication). The three commands that create PSBTs refuse `--wallet-file` with
+  for cookie authentication). Without `--bitcoin-dir` the three commands that create PSBTs ignore
+  `--descriptor`, as the Reference does, with a warning on stderr (`descriptorIgnored`): it chooses neither
+  coins nor change. They refuse `--wallet-file` with
   `unsupportedWalletFile`. The five on-chain commands that talk to a node (`onchain-list-utxos`,
   `onchain-create-psbt`, `onchain-create-funded-psbt`, `onchain-move-utxos`, and
   `onchain-dca-report`) use Bitcoin Core over RPC; `onchain-decode-psbt` runs offline.

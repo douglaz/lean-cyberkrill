@@ -185,8 +185,9 @@ rescan. The command stops before it funds anything when it cannot tell the chang
 When no input is a multipath descriptor, only outpoints or descriptors without a selector, the wallet
 loaded in Core chooses the change address. Check that it is the wallet you want the change in.
 
-The three commands that create PSBTs accept a `--descriptor` flag and ignore it, or refuse it together with
-`--bitcoin-dir`. It chooses neither coins nor the change address: name descriptors with `--inputs`.
+The three commands that create PSBTs accept a `--descriptor` flag and ignore it with a warning on stderr
+(`descriptorIgnored`), or refuse it together with `--bitcoin-dir`. It chooses neither coins nor the change
+address: name descriptors with `--inputs`. Up to `v1.5.1` there was no warning.
 
 ### Change made by `v1.0.0` to `v1.5.0`
 

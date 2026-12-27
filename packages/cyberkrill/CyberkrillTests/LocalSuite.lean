@@ -826,8 +826,8 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
     (#["onchain-move-utxos"] ++ connect node "spend" ++ #["--inputs", small.outpoint,
       "--destination", destination, "--fee", "500sats"]) "psbtRequestMismatch"
 
-/-- A node without `txindex` answers for an unspent coin, confirmed or not, but not for a spent one. Coins
-can be moved all the same. -/
+/-- A node without `txindex` answers for an unspent coin, confirmed or not, but not for a spent one. The
+three commands that create a PSBT then work, and say that `--descriptor` does nothing there. -/
 def withoutIndex (ctx : Context) (node : Node) : IO Unit := do
   let coins ← node.pay "spend" #[6000000, 5000000]
   node.mine
@@ -845,6 +845,11 @@ def withoutIndex (ctx : Context) (node : Node) : IO Unit := do
       spent == coins.map (·.outpoint) && outputs == #[(destination, 15000000 - fee)] &&
       (← sats (← field (← field verdict "fees") "base")) == fee) s!"{moved.compress}\n{verdict.compress}"
 
+  let pay := inputs ++ #["--outputs", s!"{destination}:14000000sats"]
+  for args in [move, psbtCommand node "onchain-create-psbt" pay,
+      psbtCommand node "onchain-create-funded-psbt" (pay ++ #["--fee-rate", "3sats"])] do
+    let _ ← ctx.succeeds s!"{args[0]!} --descriptor" (args ++ #["--descriptor", s!"addr({destination})"])
+      (warning := "descriptorIgnored")
   let _ ← node.call none "sendrawtransaction" #[hex]
   node.mine
   let before := (← node.served).size

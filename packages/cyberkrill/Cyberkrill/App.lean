@@ -65,7 +65,7 @@ private def augurFlags : Array Cli.Flag := #[
 
 private def psbtFlags (funded : Bool) : Array Cli.Flag :=
   RpcFlags.flags ++ #[
-    ⟨none, "descriptor", "Accepted and ignored: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
+    ⟨none, "descriptor", "Ignored with a warning: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
     ⟨none, "wallet-file", "Unsupported on PSBT commands", String⟩,
     ⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
     ⟨none, "inputs", "Repeatable txid:vout or output descriptor", String⟩,
@@ -89,7 +89,7 @@ private def parser : Cli.Cmd :=
     (subCmds := #[
       Cli.Cmd.mk "onchain-move-utxos" none "Consolidate selected UTXOs using Bitcoin Core RPC"
         (flags := RpcFlags.flags ++ #[
-          ⟨none, "descriptor", "Accepted and ignored: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
+          ⟨none, "descriptor", "Ignored with a warning: name descriptors with --inputs; refused with bitcoin-dir", String⟩,
           ⟨none, "wallet-file", "Unsupported on PSBT commands", String⟩,
           ⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
           ⟨none, "inputs", "Required repeatable txid:vout or output descriptor", String⟩,
@@ -805,6 +805,9 @@ private def prepareFeeClient (services : Services) (rpc : RpcFlags) (timeouts : 
     return .error PsbtCommands.feeTooHigh
   return .ok (client, some quote)
 
+def descriptorIgnored : String :=
+  "descriptorIgnored: --descriptor chooses neither coins nor change here; name descriptors with --inputs"
+
 def execute (version : String) (services : Services)
     (configLimits : FetchConfig.Limits := {}) : Command → IO (Except Error Output)
   | .dcaReport args => do
@@ -851,6 +854,7 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedWalletFile: PSBT wallet-file routing requires BDK")
     if args.descriptor.isSome && args.rpc.bitcoinDir.isSome then
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
+    if args.descriptor.isSome then services.warn descriptorIgnored
     if let .error error := PsbtCommands.validateDescriptors false args.inputs then return .error error
     if args.augur.isSome then
       if let .error error := PsbtCommands.validateExplicitInputs args.inputs then return .error error
@@ -887,6 +891,7 @@ def execute (version : String) (services : Services)
       return .error (.onchain "unsupportedWalletFile: PSBT wallet-file routing requires BDK")
     if args.descriptor.isSome && args.rpc.bitcoinDir.isSome then
       return .error (.onchain "unsupportedBackend: descriptor with bitcoin-dir requires BDK")
+    if args.descriptor.isSome then services.warn descriptorIgnored
     if args.funded && args.inputs.isEmpty then
       return .error (.onchain "missingInputs: Provide inputs for Core funded PSBT creation")
     if let .error error := PsbtCommands.validateDescriptors args.funded args.inputs then return .error error

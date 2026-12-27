@@ -128,7 +128,8 @@ reason is one of these.
 - `generate-mnemonic -o FILE` creates a new file with mode `0600` and refuses an existing path with
   `outputPathExists`. The Reference overwrites the file with default permissions.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
-  that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason.
+  that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason, and warn
+  when they ignore a `--descriptor` (`descriptorIgnored`); the Reference ignores it without a word.
 - `version` prints the port's own version, `1.5.1`. The Reference at its pinned commit prints `0.2.0`.
 
 **Services**
