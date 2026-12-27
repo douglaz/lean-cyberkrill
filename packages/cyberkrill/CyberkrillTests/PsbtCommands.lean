@@ -16,7 +16,7 @@ def psbtBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
     readFile := fun _ => throw (IO.userError "unexpected read")
     psbt := fun _ _ _ => throw (IO.userError "unexpected RPC") }
   for command in ["onchain-create-psbt", "onchain-create-funded-psbt"] do
-    let common := [command, "--inputs", "synthetic:0", "--outputs", "destination:2sats,destination:1sat", "-o", "output"]
+    let common := [command, "--inputs", "synthetic:0", "--outputs", "destination:2sats,other:1sat", "-o", "output"]
     for (extra, error) in [(["--network", "bad"], "invalidNetwork"),
         (["--wallet-file", "unread"], "unsupportedWalletFile"),
         (["--descriptor", "ignored", "--bitcoin-dir", "unused"], "unsupportedBackend")] do
@@ -32,6 +32,7 @@ def psbtBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
         ("destination:1msat,other:123,45,678INR", "wholeSatRequired:"),
         ("destination:1msat,other:1e5USD", "wholeSatRequired:"),
         ("destination:1e5USD,broken", "invalidOutputs:"),
+        ("destination:1msat,broken", "invalidOutputs:"),
         ("destination:123,45,678INR,broken", "invalidOutputs:"),
         ("destination:1e500USD", "invalidFiat:"),
         ("destination:1eUSD", "invalidNumber:"),

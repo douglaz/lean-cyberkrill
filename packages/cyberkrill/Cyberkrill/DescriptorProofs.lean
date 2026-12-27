@@ -316,6 +316,29 @@ theorem changeBranch_spec (descriptor change : String) :
     have expanded := (branches_spec _ _).mpr (.inr ⟨parts, 2, reads, rfl⟩)
     simp [changeBranch, expanded, List.range_succ, Except.bind]
 
+/-- The choice of the change address is left to Core exactly when the descriptor has no selector. -/
+theorem changeBranch_none (descriptor : String) :
+    changeBranch descriptor = .ok none ↔ Plain (body descriptor) := by
+  constructor
+  · intro ok
+    cases expanded : branches descriptor with
+    | error e => simp [changeBranch, expanded, Except.bind] at ok
+    | ok found =>
+      rcases (branches_spec _ _).mp expanded with ⟨plain, _⟩ | ⟨parts, count, reads, rfl⟩
+      · exact plain
+      · have many := reads.many
+        simp only [changeBranch, expanded, Except.bind, List.size_toArray, List.length_map,
+          List.length_range] at ok
+        split at ok
+        · omega
+        · split at ok
+          · rename_i two
+            subst two
+            simp [List.range_succ] at ok
+          · cases ok
+  · intro plain
+    simp [changeBranch, (branches_spec _ _).mpr (.inl ⟨plain, rfl⟩), Except.bind]
+
 example : (branches "wsh(sortedmulti(2,A/<0;1>/*,B/<2;3h>/*))#check").toOption =
     some #["wsh(sortedmulti(2,A/0/*,B/2/*))", "wsh(sortedmulti(2,A/1/*,B/3h/*))"] := by decide +kernel
 example : (branches "wpkh(A/0/*)#check").toOption = some #["wpkh(A/0/*)#check"] := by decide +kernel

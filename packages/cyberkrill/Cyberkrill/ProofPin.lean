@@ -282,6 +282,9 @@ example : type_of% @changeBranch_spec = (∀ (descriptor change : String),
     changeBranch descriptor = .ok (some change) ↔
       ∃ parts, Reads descriptor parts 2 ∧ change = String.ofList (parts.branch 1)) := rfl
 
+example : type_of% @changeBranch_none = (∀ (descriptor : String),
+    changeBranch descriptor = .ok none ↔ Plain (body descriptor)) := rfl
+
 end Descriptor
 
 /-! ## Core's JSON-RPC: the cookie, the request body, the response and its amounts -/
