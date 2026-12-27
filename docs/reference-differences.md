@@ -56,6 +56,10 @@ reason is one of these.
   so on an invoice whose amount has leading zeros the two recover different payee keys.
 - Non-canonical padding in a byte-valued field (`nonCanonicalPadding`) and leading zeros in `x`, `c` or
   `9` (`leadingZero`) are refused.
+- `ln-encode-invoice` writes the `features` of the JSON or refuses them (`invoiceFeatures`), where the
+  Reference checks their form and always writes the same two. It also refuses `description` beside
+  `description_hash` (`descriptionConflict`), of which the Reference writes the first, and a `timestamp` that
+  is not the time in `timestamp_millis` (`timestampMismatch`), of which the Reference uses the second.
 - `ln-encode-invoice` refuses a `destination` that is not the signing key's public key, with
   `destinationMismatch`. The Reference signs it, and its own decoder then refuses the invoice.
 

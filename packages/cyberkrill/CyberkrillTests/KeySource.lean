@@ -76,4 +76,49 @@ def encodeInvoiceKeySources : IO Unit := IO.FS.withTempDir fun dir => do
   check "key source of another payee" (code == 1 && out.isEmpty && err == Error.destinationMismatch.message ++ "\n")
   IO.println "ln-encode-invoice key sources: 19/19"
 
+/-- What `ln-decode-invoice` shows of a published invoice, `ln-encode-invoice` writes back or refuses by
+name; nothing is left out. The refused ones carry feature bit 99, payment metadata or another payee. -/
+def encodeInvoiceFields : IO Unit := do
+  let key := "e126f68f7eafcc8b74f54d269fe206be715000f94dac067d1c04a8ca3b2db734"
+  let rows ← getOk "BOLT 11 valid" ((← load "../lightning/test-data/bolt11.json").getObjValAs? (Array Json) "valid")
+  let decode := fun (name invoice : String) => do
+    let (code, out, _) ← runCase productionServices ["ln-decode-invoice", invoice]
+    check s!"{name} decodes" (code == 0)
+    getOk s!"{name} JSON" (Json.parse out)
+  let encode := fun (json : Json) => runCase { productionServices with readStdin := pure json.compress }
+    ["ln-encode-invoice", "-k", key]
+  let refused := fun (name error : String) (json : Json) => do
+    let (code, out, err) ← encode json
+    check s!"{name} is refused: {err}" (code == 1 && out.isEmpty && err.startsWith (error ++ ": "))
+  let returns := fun (name : String) (json : Json) => do
+    let (code, out, err) ← encode json
+    check s!"{name} encodes: {err}" (code == 0 && err.isEmpty)
+    check s!"{name} comes back with the same fields" ((← decode name out.trimAscii.toString) == json)
+  for row in rows do
+    let name ← text row "name"
+    let json ← decode name (← text row "invoice")
+    if ["L682", "L704", "L707", "L735"].contains name then refused name "invoiceFeatures" json
+    else if name == "L762" then refused name "destinationMismatch" json
+    else returns name json
+  let json ← decode "L382" (← text rows[0]! "invoice")
+  let feature := fun (name status : String) => Json.mkObj [(name, .str status)]
+  let needed := [feature "payment_secret" "required", feature "variable_length_onion" "required"]
+  let listed := fun (features : List Json) => json.setObjVal! "features" (toJson features)
+  returns "optional basic_mpp" (listed (feature "basic_mpp" "optional" :: needed ++ [.str "any_optional_bits"]))
+  for (name, features) in [("no features", []), ("no onion", needed.take 1), ("a repeated one", needed ++ needed),
+      ("no optional bit", needed ++ [.str "any_optional_bits"])] do
+    refused name "invoiceFeatures" (listed features)
+  refused "two descriptions" "descriptionConflict"
+    (json.setObjVal! "description_hash" (.str ("".pushn '0' 64)))
+  check "an offset over midnight, a cut fraction, a leap second and no such day"
+    (["1970-01-02T00:30:00.1239+01:00", "2016-12-31T23:59:60Z", "2017-02-29T00:00:00Z"].map
+      InvoiceJson.timestampMillis == [some 84600123, some 1483228800000, none])
+  -- 2017-06-01T10:57:38Z, in other spellings and one second off.
+  for (time, same) in [("2017-06-01T12:57:38.0+02:00", true), ("2017-06-01T10:57:39Z", false),
+      ("2017-06-01T10:57:38+00:01", false), ("2017-06-01T10:57:38.5Z", false)] do
+    let edited := json.setObjVal! "timestamp" (.str time)
+    if same then check s!"{time} is accepted" ((← encode edited).1 == 0)
+    else refused time "timestampMismatch" edited
+  IO.println s!"ln-encode-invoice writes or refuses every field: {rows.size} published invoices"
+
 end CyberkrillTests

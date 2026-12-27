@@ -13,6 +13,7 @@ inductive Error where
   | invalidArguments | invalidUnit | invalidWordCount
   | entropyFailure | shortEntropy | outputFailure | outputPathExists | outputIsInput
   | inputFailure | invalidInvoiceJson | badPublicKey | badPrivateKey | destinationMismatch
+  | invoiceFeatures | descriptionConflict | timestampMismatch
   | privateKeyConflict | stdinConflict | signedStdinConflict | keyReadFailure
   | ecashArguments | ecashName
   | ecash (reason : FedimintInvite.PartError)
@@ -47,6 +48,10 @@ def Error.message : Error → String
   | .badPrivateKey => "badPrivateKey: Invalid signing key"
   | .destinationMismatch =>
     "destinationMismatch: The destination is not the public key of the signing key"
+  | .invoiceFeatures => "invoiceFeatures: The features cannot be written as listed. An invoice needs " ++
+      "payment_secret and variable_length_onion, and payment_metadata and unknown_bits cannot be written"
+  | .descriptionConflict => "descriptionConflict: An invoice holds description or description_hash, not both"
+  | .timestampMismatch => "timestampMismatch: timestamp and timestamp_millis are not the same time"
   | .privateKeyConflict => "privateKeyConflict: Use either --private-key or --private-key-file"
   | .stdinConflict => "stdinConflict: The invoice JSON and the signing key cannot both come from stdin"
   | .signedStdinConflict =>

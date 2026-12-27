@@ -53,6 +53,9 @@ def main (args : List String) : IO UInt32 := do
       checkSignedChanges
       checkSignedTypes
       checkSignedInputs
+    | ["--encode-invoice-tests"] =>
+      encodeInvoiceKeySources
+      encodeInvoiceFields
     | ["--timeout-transfers"] => timeoutTransfers
     | [] =>
       helpers
@@ -91,6 +94,7 @@ def main (args : List String) : IO UInt32 := do
       fetchConfigFederationId
       fetchConfigSecret
       encodeInvoiceKeySources
+      encodeInvoiceFields
       offerReport
       paymentLinkReport
       paymentLinkNetworks

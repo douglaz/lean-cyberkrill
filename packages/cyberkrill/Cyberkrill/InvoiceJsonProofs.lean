@@ -11,6 +11,11 @@ and the two readers that turn Serde's struct and enum forms into fields. -/
 namespace Cyberkrill.InvoiceJson
 open Lean JsonText
 
+-- Leap days and a year before 1970.
+example : [daysSinceEpoch 1970 1 1, daysSinceEpoch 2000 2 29, daysSinceEpoch 2000 3 1, daysSinceEpoch 1900 3 1,
+    daysSinceEpoch 2017 6 1] = [0, 11016, 11017, -25508, 17318] := by decide +kernel
+
+
 /-- An unsigned integer is written with digits only: no sign, fraction or exponent. -/
 theorem digits_spec (literal : List Char) :
     digits literal = true ↔ literal ≠ [] ∧ ∀ c ∈ literal, '0' ≤ c ∧ c ≤ '9' := by

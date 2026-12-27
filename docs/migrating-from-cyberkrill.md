@@ -149,6 +149,11 @@ private files.
   is trimmed. `-k` keeps working. Both together are refused (`privateKeyConflict`), as is reading
   the key and the invoice JSON both from stdin (`stdinConflict`); an unreadable key file fails with
   `keyReadFailure`. No error repeats the key.
+- `ln-encode-invoice` writes the `features` listed, or refuses them with `invoiceFeatures`. It refuses
+  `description` together with `description_hash` (`descriptionConflict`), and a `timestamp` that is not the
+  time in `timestamp_millis` (`timestampMismatch`). The Reference and versions up to `v1.5.1` accept all three
+  and leave something out. A script that sends `"features": []` must now
+  [list the features](cli-usage.md#encoding-an-invoice).
 - `ln-encode-invoice` refuses a `destination` that is not the signing key's public key, with
   `destinationMismatch`. The Reference signs such an invoice, which no payer accepts.
 

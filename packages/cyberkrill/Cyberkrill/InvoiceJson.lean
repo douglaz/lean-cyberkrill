@@ -203,7 +203,17 @@ private def timeOffset (cs : List Char) : Option Int := do
     let offset : Int := .ofNat (hours * 3600 + minutes * 60)
     return if sign == '+' then offset else -offset
 
-private def parseTimestamp (input : String) : Option Unit := do
+/-- Days from 1970-01-01 to a date of the Gregorian calendar, counted in eras of 400 years from March. -/
+def daysSinceEpoch (year : Int) (month day : Nat) : Int :=
+  let y := if month ≤ 2 then year - 1 else year
+  let yearOfEra := y.emod 400
+  let dayOfYear := (153 * ((month + 9) % 12) + 2) / 5 + day - 1
+  y.ediv 400 * 146097 + yearOfEra * 365 + yearOfEra.ediv 4 - yearOfEra.ediv 100 + dayOfYear - 719468
+
+/-- Milliseconds since 1970 for a time in Chrono 0.4.42's relaxed FromStr grammar and local/UTC date
+ranges; what is below a millisecond is cut. See format/parse.rs and scan.rs at that version; this
+parser adds no date or JSON dependency. -/
+def timestampMillis (input : String) : Option Int := do
   let chars := timeTrim input.toList
   let signed := ['+', '-'].contains (chars.headD ' ')
   let negative := chars.head? == some '-'
@@ -229,10 +239,11 @@ private def parseTimestamp (input : String) : Option Unit := do
       else if [4, 6, 9, 11].contains month then 30 else 31
     unless 1 ≤ month && month ≤ 12 && 1 ≤ day && day ≤ days &&
         hour < 24 && minute < 60 && second ≤ 60 do none
-    let rest ← if rest.head? == some '.' then do
+    let (fraction, rest) ← if rest.head? == some '.' then do
       let ds := rest.tail.takeWhile fun c => '0' ≤ c && c ≤ '9'
-      if ds.isEmpty then none else some (rest.drop (ds.length + 1))
-      else some rest
+      if ds.isEmpty then none
+      else pure (← (String.ofList ((ds ++ ['0', '0']).take 3)).toNat?, rest.drop (ds.length + 1))
+      else some (0, rest)
     let offset ← timeOffset rest
     -- Leap seconds are represented by second 59 plus excess nanoseconds.
     -- Offsets are below one day, so only the two endpoint dates can cross
@@ -240,11 +251,6 @@ private def parseTimestamp (input : String) : Option Unit := do
     let utc : Int := .ofNat (hour * 3600 + minute * 60 + min second 59) - offset
     if year == -262143 && month == 1 && day == 1 && utc < 0 then none
     else if year == 262142 && month == 12 && day == 31 && utc ≥ 86400 then none
-    else some ()
-
-/-- Chrono 0.4.42's relaxed FromStr grammar and local/UTC date ranges.
-Signing still uses timestamp_millis. See format/parse.rs and scan.rs at that
-version; this parser adds no date or JSON dependency. -/
-def timestampValid (input : String) : Bool := (parseTimestamp input).isSome
+    else some ((daysSinceEpoch year month day * 86400 + utc) * 1000 + (if second == 60 then 1000 else 0) + fraction)
 
 end Cyberkrill.InvoiceJson

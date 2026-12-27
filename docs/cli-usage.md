@@ -341,6 +341,25 @@ If `rpcwhitelist` limits the server's user on the node, it must allow `getmempoo
 The server learns the requesting IP address, the target and the time. How often transactions
 at these rates confirm within the requested target has yet to be measured.
 
+## Encoding an invoice
+
+`ln-encode-invoice` writes every field of the invoice JSON or refuses it by name. What `ln-decode-invoice`
+prints can be encoded again, except as listed here:
+
+- `invoiceFeatures`: `features` must hold `payment_secret` and `variable_length_onion`, which every payable
+  invoice has, and can hold `basic_mpp` and `trampoline_routing`, each `required` or `optional` and once.
+  `payment_metadata` is refused because the JSON does not hold the metadata, and `unknown_bits` because it does
+  not say which bits.
+- `descriptionConflict`: an invoice holds `description` or `description_hash`, never both. With neither, the
+  description is empty.
+- `timestampMismatch`: `timestamp` and `timestamp_millis` must be the same time. An invoice holds whole seconds,
+  so a fraction of a second is cut.
+
+Up to `v1.5.1` the listed features were ignored and `payment_secret` and `variable_length_onion` always written,
+`description_hash` was dropped beside a `description`, and only `timestamp_millis` counted. An invoice written
+with those versions from such a JSON says less than, or something else than, the JSON did. The `htlc_minimum_msat`
+and `htlc_maximum_msat` of a route hop have no place in an invoice and are ignored.
+
 ## Output files
 
 `-o` and `--psbt-output` wait for the command's result. An ordinary file is replaced in one
