@@ -176,12 +176,17 @@ for amount in ["0.001", "100sats", "1msat"]:
 bolt11 = json.load(open(os.path.join(work, "bolt11.json")))
 # The specification's example private key (tests only), from the same document and commit.
 bolt11_key = "e126f68f7eafcc8b74f54d269fe206be715000f94dac067d1c04a8ca3b2db734"
+features_doc = "BOLT #11: ln-encode-invoice writes the features of the JSON or refuses them (invoiceFeatures)"
 for v in bolt11["valid"]:
     lv, rv = row("ln-decode-invoice", v["name"], *both(["ln-decode-invoice", v["invoice"]]))
     if rv[0] == "json":
         # Both encoders sign the Reference's decoding of the same example with the example key.
         path = write(f"invoice-{v['name']}.json", json.dumps(rv[1]))
-        row("ln-encode-invoice", v["name"], *both(["ln-encode-invoice", "-k", bolt11_key, path]))
+        # These four carry feature bit 99 or payment metadata, which the JSON cannot say.
+        unwritable = v["name"] in ("L682", "L704", "L707", "L735")
+        row("ln-encode-invoice", v["name"], *both(["ln-encode-invoice", "-k", bolt11_key, path]),
+            (lambda lc, lv, rc, rv: features_doc if lc != 0 and rc == 0 else None) if unwritable else None,
+            must_differ=unwritable)
 for v in bolt11["invalid"]:
     row("ln-decode-invoice", f"invalid {v['name']}", *both(["ln-decode-invoice", v["invoice"]]))
 

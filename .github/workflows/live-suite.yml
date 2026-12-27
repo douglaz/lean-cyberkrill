@@ -36,8 +36,8 @@ jobs:
       - name: Live suite
         run: nix run .#live-suite
 
-  # Alone in holding the right to write issues. A job that ran into its time limit counts as cancelled, not
-  # as failed, so the result is compared with success.
+  # Alone in holding the right to write issues. Every result but success is reported, so that a job stopped by
+  # its time limit is too, whatever the platform calls it.
   report:
     needs: live-suite
     if: ${{ !cancelled() && github.event_name == 'schedule' && needs.live-suite.result != 'success' }}

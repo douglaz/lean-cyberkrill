@@ -124,8 +124,9 @@ to look for:
 The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
 directory that holds Core's `.cookie` file (for regtest, the `regtest` directory inside the data
 directory), or `--rpc-user` with `--rpc-password`. A cookie file that cannot be read (`rpcCookie`) and one
-of the two flags without the other (`rpcCredentials`) are refused before any request. To use one wallet of a node that has several
-loaded, end the URL with `/wallet/<name>`. The Local suite runs these five against Bitcoin Core;
+of the two flags without the other (`rpcCredentials`) are refused before any request. To use one wallet of
+a node that has several loaded, end the URL with `/wallet/<name>`. The Local suite runs these five against
+Bitcoin Core;
 the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice`, `fm-fetch-config`
 and `onchain-dca-report` against public services.
 
@@ -351,8 +352,8 @@ at these rates confirm within the requested target has yet to be measured.
 
 ## Encoding an invoice
 
-`ln-encode-invoice` writes every field of the invoice JSON or refuses it by name. What `ln-decode-invoice`
-prints can be encoded again, except as listed here:
+What `ln-decode-invoice` prints can be encoded again with `ln-encode-invoice`. A field that cannot be written
+is refused by name:
 
 - `invoiceFeatures`: `features` must hold `payment_secret` and `variable_length_onion`, which every payable
   invoice has, and can hold `basic_mpp` and `trampoline_routing`, each `required` or `optional` and once.
