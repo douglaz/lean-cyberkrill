@@ -123,11 +123,10 @@ to look for:
 
 The five `onchain-` commands that use Bitcoin Core take `--rpc-url`, and either `--bitcoin-dir`, the
 directory that holds Core's `.cookie` file (for regtest, the `regtest` directory inside the data
-directory), or `--rpc-user` with `--rpc-password`. A cookie file that cannot be read (`rpcCookie`) and one
-of the two flags without the other (`rpcCredentials`) are refused before any request. To use one wallet of
-a node that has several loaded, end the URL with `/wallet/<name>`. The Local suite runs these five against
-Bitcoin Core;
-the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice`, `fm-fetch-config`
+directory), or `--rpc-user` with `--rpc-password`. A directory whose cookie cannot be read (`rpcCookie`) and
+one of the two flags without the other (`rpcCredentials`) are refused before any request. To use one wallet
+of a node that has several loaded, end the URL with `/wallet/<name>`. The Local suite runs these five against
+Bitcoin Core; the Live suite runs `convert-amount` with a fiat amount, `ln-generate-invoice`, `fm-fetch-config`
 and `onchain-dca-report` against public services.
 
 When Core refuses a call, the command fails with Core's error code and message, for example
