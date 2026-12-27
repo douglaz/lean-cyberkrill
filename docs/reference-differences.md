@@ -102,6 +102,9 @@ reason is one of these.
 - `ln-generate-invoice` refuses an invoice that is not for the amount asked, or whose description
   hash is not the SHA-256 of the metadata the service sent, with `lnurlInvoiceMismatch` (LUD-06).
   The Reference does not make this check.
+- `ln-generate-invoice` compares the length of `--comment` with the service's `commentAllowed` in
+  characters (Unicode code points), as LUD-12 says. The Reference counts UTF-8 bytes, so it refuses
+  some comments that fit.
 
 **Files and flags**
 - Ordinary files are replaced once the result is ready and fully written. The Reference may empty an

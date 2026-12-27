@@ -132,7 +132,8 @@ An output file that the command also read is refused (`outputIsInput`); the Refe
   Lightning address turns into.
 - `ln-generate-invoice` verifies the service's invoice: its amount must be the one asked for and
   its description hash the SHA-256 of the service's metadata (LUD-06). Otherwise it fails with
-  `lnurlInvoiceMismatch`. The Reference does not check.
+  `lnurlInvoiceMismatch`. The Reference does not check. The service's limit on `--comment` is
+  counted in characters (LUD-12), where the Reference counts bytes.
 - `ln-encode-invoice` also reads the signing key from a file, `--private-key-file <path>`, or from
   stdin, `--private-key-file -`, so it stays out of the process arguments; surrounding whitespace
   is trimmed. `-k` keeps working. Both together are refused (`privateKeyConflict`), as is reading

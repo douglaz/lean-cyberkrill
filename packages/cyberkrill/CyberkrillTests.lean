@@ -71,6 +71,7 @@ def main (args : List String) : IO UInt32 := do
       fiatBoundaries
       generateInvoiceOrdering
       generateInvoiceVerified
+      generateInvoiceComment
       fetchConfigOrdering
       fetchConfigFederationId
       fetchConfigSecret
