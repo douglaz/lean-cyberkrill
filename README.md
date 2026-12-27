@@ -88,6 +88,7 @@ section maps the dependencies and explains how the app links a single Rust archi
 | Command | What it does |
 |---|---|
 | `onchain-decode-psbt` | Decode a PSBT offline |
+| `onchain-check-signed` | Compare a [signed transaction](docs/cli-usage.md#signing) with the PSBT that was built, and refuse signatures that leave part of it open. Offline; it does not verify signatures. |
 | `onchain-list-utxos` | List unspent outputs through Bitcoin Core |
 | `onchain-create-psbt`, `onchain-create-funded-psbt` | Create an unsigned PSBT through Bitcoin Core |
 | `onchain-move-utxos` | Consolidate unspent outputs through Bitcoin Core |

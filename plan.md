@@ -57,6 +57,8 @@ Words such as Reference, Equivalent, Proof, Published vector, Local suite and Li
   - The node creates every wallet and key during the run, and the frozenkrill exports are written from its
     public keys. Nothing is committed.
   - Core signs, finalizes, accepts and mines every PSBT the binary builds.
+  - `onchain-check-signed` judges what Core's wallet returns for four kinds of coin, signed with hash type ALL
+    and with the types that leave part of the transaction open.
   - `onchain-dca-report` runs against coins mined on known days, with every price it needs already in
     `--cache-dir`, so that it reaches nothing but the node. A day without a price cannot be shown without a
     service, so that warning is checked in `lake test` against the localhost endpoint's 429.
@@ -110,6 +112,10 @@ v1 commands (from the `Commands` enum in `cyberkrill/src/main.rs`): `ln-decode-i
 `fm-fetch-config`, `onchain-list-utxos`, `onchain-create-psbt`, `onchain-create-funded-psbt`,
 `onchain-move-utxos`, `onchain-decode-psbt`, `onchain-dca-report`, `convert-amount`, `version`,
 `generate-mnemonic`. Not ported: every `hw-*` command, `mcp-server`, `--electrum`, `--esplora`.
+
+Added after v1, with no counterpart in the Reference: `onchain-check-signed` (owner decision, 2026-12-27).
+It compares what a signer returned with the PSBT that was built and refuses any change to the transaction and any
+recognized signature that does not cover all of it. It reads two texts offline and verifies no signature.
 
 ## 3. Outstanding facts each phase must honour
 

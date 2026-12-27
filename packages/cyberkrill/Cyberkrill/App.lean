@@ -11,6 +11,7 @@ import Cyberkrill.PaymentLinks
 import Cyberkrill.Ecash
 import Cyberkrill.Invite
 import Cyberkrill.Psbt
+import Cyberkrill.CheckSigned
 import Cyberkrill.ListUtxos
 import Cyberkrill.PsbtCommands
 import Cyberkrill.MoveUtxos
@@ -46,6 +47,7 @@ inductive Command where
   | decodeEcash (file output : Option String)
   | encodeInvite (input : String) (skipSecret : Bool) (output : Option String)
   | decodePsbt (input : Option String) (network : String) (output : Option String)
+  | checkSigned (original signed : String) (output : Option String)
   | listUtxos (args : ListUtxos.Args)
   | createPsbt (args : PsbtCommands.Args)
   | moveUtxos (args : MoveUtxos.Args)
@@ -192,6 +194,13 @@ private def parser : Cli.Cmd :=
         (flags := #[⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
                     ⟨some "o", "output", "Write JSON and newline to a file", String⟩])
         (variableArg? := some ⟨"input", "Optional Base64 or existing UTF-8 filename", String⟩)
+        (run := fun _ => pure 0),
+      Cli.Cmd.mk "onchain-check-signed" none
+          "Compare a signed transaction with the PSBT that was built, offline; signatures are not verified"
+        (flags := #[⟨some "o", "output", "Write JSON and newline to a file", String⟩])
+        (positionalArgs := #[
+          ⟨"original", "The PSBT that was built: Base64, an existing UTF-8 file or '-' for stdin", String⟩,
+          ⟨"signed", "What the signer returned: a PSBT or a raw transaction in hex, given the same way", String⟩])
         (run := fun _ => pure 0)])
 
 -- Match the reference u32 argument grammar before semantic count validation.
@@ -437,6 +446,7 @@ def parseCommand (args : List String) : Except Error Command := do
     "ln-decode-lnurl", "ln-encode-invoice",
     "ln-generate-invoice",
     "fm-decode-ecash", "fm-decode-invite", "fm-encode-invite", "fm-fetch-config", "onchain-decode-psbt",
+    "onchain-check-signed",
     "onchain-list-utxos",
     "onchain-create-psbt", "onchain-create-funded-psbt", "onchain-move-utxos",
     "onchain-dca-report", "onchain-estimate-fee"].contains
@@ -537,6 +547,11 @@ def parseCommand (args : List String) : Except Error Command := do
   | "fm-encode-invite" =>
     let some input := p.positionalArg? "input" | throw .invalidArguments
     return .encodeInvite input.value (p.hasFlag "skip-api-secret") (flag "output")
+  | "onchain-check-signed" =>
+    let some original := p.positionalArg? "original" | throw .invalidArguments
+    let some signed := p.positionalArg? "signed" | throw .invalidArguments
+    if original.value == "-" && signed.value == "-" then throw .signedStdinConflict
+    return .checkSigned original.value signed.value (flag "output")
   | "fm-fetch-config" =>
     let some invite := p.positionalArg? "invite_code" | throw .invalidArguments
     return .fetchConfig invite.value (flag "output") timeouts
@@ -762,6 +777,10 @@ private def executeDecoder (services : Services) (input path : Option String)
   | .error e => return .error e
   | .ok report => return .ok (ordinaryOutput report path false)
 
+/-- An argument that is the text itself or names an existing file that holds it. -/
+private def textOrFile (services : Services) (value : String) : IO String := do
+  if ← services.pathExists value then services.readFile value else pure value
+
 /-- The Core client, with an accepted quote for the chain that Core reports when one was asked for. -/
 private def prepareFeeClient (services : Services) (rpc : RpcFlags) (timeouts : TimeoutConfig)
     (request : Option Augur.Request) (allowHighFee : Bool) :
@@ -926,13 +945,18 @@ def execute (version : String) (services : Services)
     let text ← try
       match input with
       | none => pure (← services.readStdin)
-      | some value =>
-        if ← services.pathExists value then services.readFile value else pure value
+      | some value => textOrFile services value
       catch _ => return .error .inputFailure
     let text ← match PsbtCli.decode text net with
       | .ok text => pure text
       | .error e => return .error e
     return .ok (ordinaryOutput (text ++ "\n") path false)
+  | .checkSigned original signed path => do
+    let read := fun value => if value == "-" then services.readStdin else textOrFile services value
+    let (original, signed) ← try pure (← read original, ← read signed)
+      catch _ => return .error .inputFailure
+    return (CheckSigned.check original signed).map fun report =>
+      ordinaryOutput (report ++ "\n") path false
   | .decodeInvoice input path => executeDecoder services input path LightningCli.decodeInvoice
   | .decodeOffer input path => executeDecoder services input path PaymentLinks.decodeOffer
   | .decodeUri input path => executeDecoder services input path PaymentLinks.decodeUri

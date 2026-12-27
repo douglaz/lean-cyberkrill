@@ -69,6 +69,8 @@ reason is one of these.
   outputs; the Reference prints 0 when the outputs exceed the inputs. Among the published BIP174,
   BIP370 and BIP371 valid vectors this changes one output: the fee of "PSBT with 0 inputs" is `null`.
 
+- `onchain-check-signed` is an addition to the Lean CLI. The Reference has no such command.
+
 **Creating PSBTs** (see [Signing](cli-usage.md#signing))
 - `onchain-create-psbt`, `onchain-create-funded-psbt` and `onchain-move-utxos` refuse a PSBT from
   Bitcoin Core that is not the transaction requested (`psbtRequestMismatch`) or whose own input
