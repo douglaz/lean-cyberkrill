@@ -145,17 +145,28 @@ def readPrevout (input : CoreRpc.Input) : PsbtCommands.InputReply → Except Err
       throw (.onchain CoreRpc.Error.invalidResult.message)
     return (Amount.ofSats output.amount.toNat, ⟨output.scriptPubKey, outputAddress raw input.vout⟩)
 
+/-- What the unspent output says once the node has refused the transaction that made the coin. When
+the node has no such output, or refuses this question too, the error is its first refusal, which also
+names `gettxout` when the node's list of allowed calls leaves it out. Any other failure, such as the time
+limit, is named itself. -/
+def orUnspent (refusal : CoreRpc.Error) :
+    Except CoreRpc.Error Json → Except Error PsbtCommands.InputReply
+  | .ok unspent =>
+    if (unspent.getObjVal? "value").isOk then .ok (.txout unspent) else .error (.onchain refusal.message)
+  | .error failure =>
+    .error (.onchain (if failure == .http 403 then s!"{refusal.message}; gettxout: {failure.message}"
+      else if failure.refusedByCore then refusal.message else failure.message))
+
 /-- What the node says of the coin an input spends: the transaction that made it, whose value and script
 the txid vouches for, or else the unspent output, which a node without an index of transactions still
-knows. When it knows neither, the error is its refusal of the transaction. -/
+knows. -/
 def previous (client : CoreRpc.Client) (input : CoreRpc.Input) :
     IO (Except Error PsbtCommands.InputReply) := do
   match ← client.call "getrawtransaction" #[.str input.txid, .bool true] with
   | .ok raw => return .ok (.rawTx raw input.vout)
   | .error refusal =>
     if refusal.refusedByCore || refusal == .http 403 then
-      if let .ok unspent ← client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true] then
-        if (unspent.getObjVal? "value").isOk then return .ok (.txout unspent)
+      return orUnspent refusal (← client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true])
     return .error (.onchain refusal.message)
 
 private def walletScript (client : CoreRpc.Client) (address : Option String) :

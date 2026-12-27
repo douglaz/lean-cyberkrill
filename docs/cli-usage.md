@@ -348,8 +348,9 @@ chain Core reports.
 
 When you create a PSBT with a quote, the server decides the fee rate within the ceiling.
 Use a server you trust or run one yourself. Run
-[bitcoin-augur-rust](https://github.com/douglaz/bitcoin-augur-rust) `0.2.0` or later: `0.1.0` does not
-name its network, so its quotes are refused, and it can make its Bitcoin node run out of memory.
+[bitcoin-augur-rust](https://github.com/douglaz/bitcoin-augur-rust) `0.2.1` or later. Clients that
+never read their answers can keep others from reaching `0.2.0`. `0.1.0` does not name its network, so its quotes are refused, and it
+can make its Bitcoin node run out of memory.
 If `rpcwhitelist` limits the server's user on the node, it must allow `getmempoolentry`.
 
 The server learns the requesting IP address, the target and the time. How often transactions
@@ -387,6 +388,8 @@ A symbolic link stays in place while its target is updated. With both flags, the
 saved first. If its write fails, the report is left alone. An error writing the report can leave the new
 raw PSBT in place. Both flags with the same file are refused before any request (`outputConflict`); a
 device, a pipe, and a path under `/dev/` or `/proc/` can take both.
+Two cases are not noticed: hard links to one file, and a symbolic link whose target does not exist yet. The
+report then ends up in place of the raw PSBT, or beside it under the other name; it holds the same PSBT as text.
 
 The output file may not be a file the command read: its input file, a signing key, a wallet export, an
 invite's JSON, Bitcoin Core's cookie, or the file that standard input was redirected from. Nor may it

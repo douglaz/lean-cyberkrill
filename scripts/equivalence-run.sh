@@ -78,7 +78,7 @@ os.makedirs(os.path.join(work, "files"), exist_ok=True)
 def run(binary, args):
     p = subprocess.run([binary, *args], input=b"", capture_output=True, timeout=60,
                        env={"HOME": os.environ["HOME"], "PATH": "/nonexistent"})
-    return p.returncode, p.stdout
+    return p.returncode, p.stdout, p.stderr
 
 
 def parse(out):
@@ -118,7 +118,7 @@ def val_equal(lv, rv):
 def row(command, case, lean_r, rust_r, documented=None, must_differ=False):
     """documented(lean_exit, lean_value, ref_exit, ref_value) names the README difference a
     mismatch is, or returns None."""
-    (lc, lo), (rc, ro) = lean_r, rust_r
+    (lc, lo, _), (rc, ro, _) = lean_r, rust_r
     lv, rv = parse(lo), parse(ro)
     if lc < 0 or rc < 0:
         rows.append(("MISMATCH", command, case, lc, rc, "process killed by signal"))
@@ -147,12 +147,12 @@ def diff_keys(lv, rv):
 
 
 # version ----------------------------------------------------------------------------------
-version_doc = ("Files and flags: version prints the port's own version, 1.5.1; the Reference at "
+version_doc = ("Files and flags: version prints the port's own version, 1.6.0; the Reference at "
                "this commit prints 0.2.0")
 row("version", "-", *both(["version"]),
     lambda lc, lv, rc, rv: version_doc if (
         lc == 0 and rc == 0 and diff_keys(lv, rv) == {"version"}
-        and "version" in lv[1] and lv[1]["version"] == "1.5.1"
+        and "version" in lv[1] and lv[1]["version"] == "1.6.0"
         and "version" in rv[1] and rv[1]["version"] == "0.2.0"
     ) else None,
     must_differ=True)
@@ -177,16 +177,24 @@ bolt11 = json.load(open(os.path.join(work, "bolt11.json")))
 # The specification's example private key (tests only), from the same document and commit.
 bolt11_key = "e126f68f7eafcc8b74f54d269fe206be715000f94dac067d1c04a8ca3b2db734"
 features_doc = "BOLT #11: ln-encode-invoice writes the features of the JSON or refuses them (invoiceFeatures)"
+destination_doc = "BOLT #11: ln-encode-invoice refuses a destination that is not the signing key's (destinationMismatch)"
+# Four examples carry feature bit 99 or payment metadata, which the JSON cannot say. L762 has another signer.
+refusals = {**dict.fromkeys(("L682", "L704", "L707", "L735"), ("invoiceFeatures:", features_doc)),
+            "L762": ("destinationMismatch:", destination_doc)}
 for v in bolt11["valid"]:
-    lv, rv = row("ln-decode-invoice", v["name"], *both(["ln-decode-invoice", v["invoice"]]))
-    if rv[0] == "json":
+    lean_r, rust_r = both(["ln-decode-invoice", v["invoice"]])
+    lv, rv = row("ln-decode-invoice", v["name"], lean_r, rust_r)
+    if lean_r[0] != 0 or rust_r[0] != 0 or not (isinstance(lv[1], dict) and isinstance(rv[1], dict)):
+        rows.append(("MISMATCH", "ln-decode-invoice", v["name"], "-", "-", "valid example refused"))
+    else:
         # Both encoders sign the Reference's decoding of the same example with the example key.
         path = write(f"invoice-{v['name']}.json", json.dumps(rv[1]))
-        # These four carry feature bit 99 or payment metadata, which the JSON cannot say.
-        unwritable = v["name"] in ("L682", "L704", "L707", "L735")
-        row("ln-encode-invoice", v["name"], *both(["ln-encode-invoice", "-k", bolt11_key, path]),
-            (lambda lc, lv, rc, rv: features_doc if lc != 0 and rc == 0 else None) if unwritable else None,
-            must_differ=unwritable)
+        lean_r, rust_r = both(["ln-encode-invoice", "-k", bolt11_key, path])
+        error, doc = refusals.get(v["name"], (None, None))
+        named = error and lean_r[2].decode("utf-8", "replace").startswith(error)
+        row("ln-encode-invoice", v["name"], lean_r, rust_r,
+            lambda lc, lv, rc, rv: doc if named and lc != 0 and rc == 0 and rv[0] == "text"
+            and rv[1].startswith("ln") else None, must_differ=bool(error))
 for v in bolt11["invalid"]:
     row("ln-decode-invoice", f"invalid {v['name']}", *both(["ln-decode-invoice", v["invoice"]]))
 
