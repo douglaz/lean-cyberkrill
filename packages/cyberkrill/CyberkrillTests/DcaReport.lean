@@ -170,6 +170,12 @@ def dcaFigures : IO Unit := do
       (← checkScan "non-array unspents" "{\"success\":true,\"bestblock\":\"tip\",\"unspents\":\"not-an-array\"}"))
   check "completed empty scantxoutset returns tip and entries"
     ((← checkScan "completed empty scan" "{\"success\":true,\"bestblock\":\"tip0\",\"unspents\":[]}").toOption.map (·.1) == some "tip0")
+  for (coin, read) in [("{\"txid\":\"a\",\"vout\":1,\"amount\":0.5}", true), ("{\"txid\":\"a\",\"vout\":1}", false),
+      ("{\"txid\":\"a\",\"amount\":0.5}", false), ("{\"txid\":\"a\",\"vout\":4294967296,\"amount\":0.5}", false)] do
+    let coin ← getOk "scanned coin" (Json.parse coin)
+    check s!"a scanned coin is read whole or refused: {coin.compress}" (match scannedCoin coin with
+      | .ok (_, vout, amount) => read && vout == 1 && amount == 1 / 2
+      | .error e => !read && e.message == "dcaRpc: Malformed coin")
   let mergedOk := mergeScans [("tip0", #[Json.str "a"]), ("tip0", #[Json.str "b"])]
   check "mergeScans combines branches from the same tip"
     (mergedOk.toOption == some #[Json.str "a", Json.str "b"])

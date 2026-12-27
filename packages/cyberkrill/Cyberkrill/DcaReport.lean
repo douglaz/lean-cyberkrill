@@ -397,6 +397,18 @@ def scanResult (scan : Json) : Except Error (String × Array Json) :=
   else
     .error (failure "dcaRpc: Scan did not complete")
 
+/-- The outpoint and the amount of one coin of a scan. A field that is missing or cannot be is an error,
+never a zero in the report. -/
+def scannedCoin (item : Json) : Except Error (String × Nat × Rat) :=
+  let coin := do
+    let txid ← (item.getObjValAs? String "txid").toOption
+    let vout ← unsigned item "vout"
+    let amount ← (item.getObjVal? "amount").toOption.bind number?
+    if vout < 4294967296 && amount ≥ 0 then some (txid, vout, amount) else none
+  match coin with
+  | some coin => .ok coin
+  | none => .error (failure "dcaRpc: Malformed coin")
+
 /-- Combine per-branch scan results only when every branch came from the same `bestblock` tip. -/
 def mergeScans : List (String × Array Json) → Except Error (Array Json)
   | [] => .ok #[]
@@ -440,8 +452,8 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
       if attempt == 2 then return .error e
   let mut result : Array Utxo := #[]
   for item in scanned do
-    let txid := (item.getObjValAs? String "txid").toOption.getD ""
-    let vout := (unsigned item "vout").getD 0 % 4294967296
+    let (txid, vout, amount) ← match scannedCoin item with
+      | .error e => return .error e | .ok coin => pure coin
     -- Two branches can name the same address, such as those of `sortedmulti(1,A/<0;1>,A/<1;0>)`.
     if result.any (fun coin => coin.txid == txid && coin.vout == vout) then continue
     let tx ← match ← call "getrawtransaction" #[.str txid, .bool true] with
@@ -450,13 +462,11 @@ def fetchUtxos (context : Context) (client : CoreRpc.Client) (descriptor : Strin
       | return .error (failure "dcaRpc: Transaction not confirmed")
     let block ← match ← call "getblock" #[.str hash] with
       | .error e => return .error e | .ok block => pure block
-    let some height := unsigned block "height"
+    let some height := (unsigned block "height").filter (· < 4294967296)
       | return .error (failure "dcaRpc: Missing block height")
     let time := unsigned block "time"
     result := result.push {
-      txid, vout,
-      amount := ((item.getObjVal? "amount").toOption.bind number?).getD 0,
-      height := height % 4294967296, time, date := (time.map dateOfSeconds).getD "unknown" }
+      txid, vout, amount, height, time, date := (time.map dateOfSeconds).getD "unknown" }
   return .ok result
 
 /-! ## The report -/
