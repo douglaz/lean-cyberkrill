@@ -33,7 +33,7 @@ between. There are no stand-in servers, no captured outputs and no committed rec
     the refusals, which leave no output file.
   - The warning for a day without a price cannot be shown there: without a cache file the price
     must be looked up, and the Local suite reaches no service. `lake test` shows it against the
-    localhost endpoint answering 404.
+    localhost endpoint answering 429, whose status the warning names.
 - **Internet commands** are checked by the Live suite, daily and on demand
   (`packages/cyberkrill/CyberkrillTests/LiveSuite.lean`). It converts fiat amounts through the public
   price feeds and accepts any price between 100 and 10,000,000 per bitcoin, asks an LNURL-pay

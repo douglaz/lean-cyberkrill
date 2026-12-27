@@ -177,6 +177,9 @@ The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-
 - `unrealized_profit` and `profit_percentage` cover only coins whose purchase price is known. The
   Reference counts the whole value of the others as profit. `unpriced_count` and `unpriced_btc` in
   `metrics` are additions that say how many coins and how much bitcoin are left out.
+- When the price history answers with an HTTP status that is not a success, the error for today's price
+  (`dcaCurrentPrice`) and the warning for a coin's day name that status. The Reference reports only
+  that there is no price.
 - A price lookup sends `User-Agent: cyberkrill/1.4.1`. CoinGecko answers a request without one
   with status 403, which is read as a day without a price.
   It sends no `Referer` on a redirect.

@@ -343,29 +343,40 @@ def historyResponse (context : Context) (timeouts : TimeoutConfig) (url : String
       url := next
   return .error (failure "dcaHistoryTransport: redirect limit")
 
+/-- What a lookup found for a day: its price, or none, with the status of an answer that was not
+a success. -/
+inductive DayPrice where
+  | found (price : Rat)
+  | missing (status : Option UInt32)
+
+/-- What the messages about a missing price add: the status alone, never the answer's text. -/
+def statusNote : Option UInt32 → String
+  | some status => s!" (the price history answered status {status})"
+  | none => ""
+
 /-- The price of bitcoin on a day. A cache file answers first. Otherwise the history is asked,
-300 milliseconds after the call, and a price it gives is cached. `none` is a day the history has
+300 milliseconds after the call, and a price it gives is cached. `missing` is a day the history has
 no price for: a date it cannot be asked about, an answer that is not a success, or one without
 the currency. A request that fails and an answer that is not JSON are errors. -/
 def historical (context : Context) (timeouts : TimeoutConfig) (date currency : String)
-    (cache : Option String) (warn : String → IO Unit) : IO (Except Error (Option Rat)) := do
+    (cache : Option String) (warn : String → IO Unit) : IO (Except Error DayPrice) := do
   if let some directory := cache then
     let path := cacheFile directory currency date
     context.noteCache path
-    if ← path.pathExists then return (← readCache date currency path).map some
-  let some url := historyQuery context.history date | return .ok none
+    if ← path.pathExists then return (← readCache date currency path).map .found
+  let some url := historyQuery context.history date | return .ok (.missing none)
   context.sleep 300
   let response ← match ← historyResponse context timeouts url with
     | .error e => return .error e
     | .ok response => pure response
-  if response.status < 200 || response.status >= 300 then return .ok none
+  if response.status < 200 || response.status >= 300 then
+    return .ok (.missing (some response.status))
   let value ← match JsonBounds.parse response.body with
     | .error reason => return .error (failure ("dcaHistoryJson: " ++ reason))
     | .ok value => pure value
-  let price := priceOf value currency
-  if let (some price, some directory) := (price, cache) then
-    writeCache directory currency date price warn
-  return .ok price
+  let some price := priceOf value currency | return .ok (.missing none)
+  if let some directory := cache then writeCache directory currency date price warn
+  return .ok (.found price)
 
 /-! ## Coins from Bitcoin Core -/
 
@@ -470,9 +481,10 @@ def report (args : Args) (context : Context) (warn : String → IO Unit) (backen
   let date ← context.today
   let current ← match ← historical context args.timeouts date args.currency args.cacheDir warn with
     | .error e => return .error e
-    | .ok none => return .error (failure "dcaCurrentPrice: Failed to fetch current price")
-    | .ok (some price) => pure price
-  let mut seen : List (String × Option Rat) := [(date, some current)]
+    | .ok (.missing status) =>
+      return .error (failure ("dcaCurrentPrice: Failed to fetch current price" ++ statusNote status))
+    | .ok (.found price) => pure price
+  let mut seen : List (String × DayPrice) := [(date, .found current)]
   let mut priced := #[]
   for utxo in utxos do
     let found ← match seen.lookup utxo.date with
@@ -484,10 +496,10 @@ def report (args : Args) (context : Context) (warn : String → IO Unit) (backen
           seen := (utxo.date, fetched) :: seen
           pure fetched
     match found with
-    | none =>
-      warn s!"No historical price found for {utxo.date}\n"
+    | .missing status =>
+      warn s!"No historical price found for {utxo.date}{statusNote status}\n"
       priced := priced.push { utxo with price := none }
-    | some price => priced := priced.push { utxo with price := some price }
+    | .found price => priced := priced.push { utxo with price := some price }
   let left := metrics priced.toList current
   if left.unpricedCount != 0 then
     warn (s!"The profit leaves out coins without a purchase price: {left.unpricedCount}, " ++

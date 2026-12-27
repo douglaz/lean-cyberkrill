@@ -58,7 +58,7 @@ Words such as Reference, Equivalent, Proof, Published vector, Local suite and Li
   - Core signs, finalizes, accepts and mines every PSBT the binary builds.
   - `onchain-dca-report` runs against coins mined on known days, with every price it needs already in
     `--cache-dir`, so that it reaches nothing but the node. A day without a price cannot be shown without a
-    service, so that warning is checked in `lake test` against the localhost endpoint's 404.
+    service, so that warning is checked in `lake test` against the localhost endpoint's 429.
 - **Live suite, required for v1.** End-to-end tests against the public price feeds, LNURL services, Fedimint
   guardians and CoinGecko's price history. It runs daily and on demand, checks sanity rather than exact output, sends no funds and never
   blocks a change.

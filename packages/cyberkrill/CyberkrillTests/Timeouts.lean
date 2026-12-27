@@ -69,8 +69,8 @@ private def failedWith {α : Type} (start : String) : Except Error α → Bool
   | .error e => e.message.startsWith start
   | .ok _ => false
 
-private def noPrice : Except Error (Option Rat) → Bool
-  | .ok none => true
+private def noPrice : Except Error DcaReport.DayPrice → Bool
+  | .ok (.missing (some 404)) => true
   | _ => false
 
 private def invalidTimeout : String := TimeoutFlags.invalid.message ++ "\n"

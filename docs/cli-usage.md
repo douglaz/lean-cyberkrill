@@ -153,6 +153,8 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
   the report (`dcaCache`).
 - Today's price is required (`dcaCurrentPrice`). A coin whose day has no price keeps `null` for
   `price_at_purchase` and `cost_basis`, with a warning on stderr, and the report still succeeds.
+  When CoinGecko answered with an HTTP status that is not a success, the error and the warning name
+  it: `(the price history answered status 429)` means too many requests, so try again a little later.
   CoinGecko's unauthenticated history can refuse dates more than a year old. A matching cache
   entry supplies the price for such a day.
 - `unrealized_profit` and `profit_percentage` cover only the coins with a known purchase price. The

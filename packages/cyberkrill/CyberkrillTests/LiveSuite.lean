@@ -125,7 +125,7 @@ def dcaReport (ctx : Context) : IO Unit :=
 
 /-- Run one group of checks, again after a pause when it fails: a public service can drop a
 request without anything being wrong here. `true` when an attempt passed. -/
-def group (name : String) (checks : IO Unit) (attempts : Nat := 3) : IO Bool := do
+def group (name : String) (checks : IO Unit) (pause : Nat) (attempts : Nat := 3) : IO Bool := do
   for attempt in [:attempts] do
     try
       checks
@@ -133,7 +133,7 @@ def group (name : String) (checks : IO Unit) (attempts : Nat := 3) : IO Bool := 
       return true
     catch e =>
       IO.eprintln s!"{name}, attempt {attempt + 1} of {attempts}:\n{e}"
-      if attempt + 1 < attempts then IO.sleep 10000
+      if attempt + 1 < attempts then IO.sleep pause.toUInt32
   IO.println s!"FAIL {name}"
   return false
 
@@ -147,16 +147,17 @@ def main : IO UInt32 := do
     let invites := match ← IO.getEnv "CYBERKRILL_LIVE_FEDIMINT_INVITE" with
       | some invite => [("CYBERKRILL_LIVE_FEDIMINT_INVITE", invite)]
       | none => defaultInvites
+    -- Each group with its pause between attempts. The price history limits requests by the minute.
     let groups := [
-        ("price feeds (convert-amount)", priceFeeds ctx),
-        ("LNURL-pay (ln-generate-invoice, ln-decode-invoice)", lnurlPay ctx address)] ++
+        ("price feeds (convert-amount)", priceFeeds ctx, 10000),
+        ("LNURL-pay (ln-generate-invoice, ln-decode-invoice)", lnurlPay ctx address, 10000)] ++
       invites.map (fun (federation, invite) =>
-        (s!"Fedimint guardian of {federation} (fm-fetch-config)", fedimintConfig ctx invite)) ++
-      [("DCA report (onchain-dca-report)", dcaReport ctx)]
+        (s!"Fedimint guardian of {federation} (fm-fetch-config)", fedimintConfig ctx invite, 10000)) ++
+      [("DCA report (onchain-dca-report)", dcaReport ctx, 90000)]
     -- Every group runs, so one service being down does not hide the state of the others.
     let mut failed := #[]
-    for (name, checks) in groups do
-      unless ← group name checks do failed := failed.push name
+    for (name, checks, pause) in groups do
+      unless ← group name checks pause do failed := failed.push name
     if failed.isEmpty then
       IO.println s!"live suite: {groups.length} of {groups.length} groups passed"
       return 0
