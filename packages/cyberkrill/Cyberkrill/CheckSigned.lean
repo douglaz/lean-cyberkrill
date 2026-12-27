@@ -5,8 +5,8 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Cyberkrill.Psbt
 
 /-! `onchain-check-signed`: whether what a signer returned is the transaction that was built, and
-whether each signature in it covers all of it. `Bitcoin.Psbt.checkSigned` decides; this module reads
-the two texts and words the answer. No signature is verified. -/
+whether each signature it recognizes covers all of it. `Bitcoin.Psbt.checkSigned` decides; this module
+reads the two texts and words the answer. No signature is verified. -/
 
 namespace Cyberkrill.CheckSigned
 open Lean Bitcoin Bitcoin.Psbt
@@ -73,7 +73,7 @@ private def readSigned (text : String) : Except Error Filled :=
   | some bytes => match parseTransaction bytes with
     | .ok raw => .ok (.ofRaw raw)
     | .error _ => .error (.onchain
-        "invalidTransaction: The signed transaction is hex, but not one whole raw transaction")
+        "invalidTransaction: The signed transaction is not one whole raw transaction in hex")
   | none => readPsbt "the signed PSBT" text
 
 private def progressText : Progress → String

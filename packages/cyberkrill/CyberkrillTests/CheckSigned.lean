@@ -98,7 +98,7 @@ def checkSignedChanges : IO Unit := do
   accepts "one input of two" (valued 7000 []) (valued 7000 half) [("final", 1), ("unsigned", 0)] 3000
   refuses "another input value" (valued 7000 []) (valued 7001 half)
     "signedValueMismatch: Input 0 is worth 7001 sat in the signed PSBT and 7000 sat in the original"
-  IO.println s!"check-signed refuses each change: {changes.length + 1}/12"
+  counted "check-signed refuses each change" (changes.length + 1) 12
 
 /-- Signatures in final data and in a PSBT, for one input. -/
 def checkSignedTypes : IO Unit := do
@@ -152,7 +152,7 @@ def checkSignedTypes : IO Unit := do
   let hidden := fun coinScript witness => psbt one [[coin 9000 coinScript, final witness]]
   refuses "a Taproot spend called P2WSH" bare (hidden (⟨#[0, 32]⟩ ++ program) [schnorr.push 2]) "signatureNotForAll:"
   refuses "a P2WPKH spend called Taproot" bare (hidden (⟨#[0x51, 32]⟩ ++ program) [der 2, key]) "signatureNotForAll:"
-  IO.println s!"check-signed hash types in {places.length}/10 places"
+  counted "check-signed places of a signature" places.length 10
 
 /-- Where the two arguments come from, and what is said about one that cannot be read. -/
 def checkSignedInputs : IO Unit := IO.FS.withTempDir fun dir => do
@@ -161,6 +161,8 @@ def checkSignedInputs : IO Unit := IO.FS.withTempDir fun dir => do
   let (first, second, output) := ((dir / "built").toString, (dir / "signed").toString, (dir / "report").toString)
   IO.FS.writeFile first (original ++ "\n")
   IO.FS.writeFile second (signed ++ "\n")
+  let binary := (dir / "binary").toString
+  IO.FS.writeBinFile binary ⟨#[0x70, 0x73, 0x62, 0x74, 0xff]⟩
   let services := fun text => { productionServices with readStdin := pure text }
   let (_, expected, _) ← run original signed
   for (stdin, args) in [("", [first, second]), (original, ["-", second]), (signed, [first, "-"])] do
@@ -175,12 +177,14 @@ def checkSignedInputs : IO Unit := IO.FS.withTempDir fun dir => do
     ([first, (signed.take 80).toString], "invalidTransaction:"),
     ([first, signed ++ "00"], "invalidTransaction:"),
     ([second, first], "psbtMagic: Invalid offline input (the original PSBT)"),
-    ([first, "?"], "psbtBase64: Invalid offline input (the signed PSBT)")]
+    ([first, "?"], "psbtBase64: Invalid offline input (the signed PSBT)"),
+    ([binary, second], "inputFailure: Cannot read UTF-8 input (the original)"),
+    ([first, binary], "inputFailure: Cannot read UTF-8 input (the signed transaction)")]
   for (args, error) in cases do
     let (status, out, err) ← runCase productionServices ("onchain-check-signed" :: args)
     check s!"check-signed {args} gives {error} {err}" (status == 1 && out.isEmpty && err.startsWith error &&
       (← IO.FS.readFile output) == expected && (← IO.FS.readFile first) == original ++ "\n" &&
       (← IO.FS.readFile second) == signed ++ "\n")
-  IO.println s!"check-signed arguments: {cases.length + 4}/14"
+  counted "check-signed arguments" (cases.length + 4) 16
 
 end CyberkrillTests

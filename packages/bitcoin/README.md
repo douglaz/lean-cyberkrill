@@ -54,7 +54,8 @@ from [`secp256k1`](../secp256k1). `Psbt.finalSignatures` and `Psbt.checkSigned` 
 - PSBT: `parse (serialize p) = .ok p`, at most one value parses to given bytes, no trailing data
   is accepted, and the input values and fee a PSBT implies;
 - signed transactions: `firstChange` finds no difference exactly when version, lock time, inputs and
-  outputs are the same, and `checkSigned` accepts only hash types that cover the whole transaction;
+  outputs are the same, and `checkSigned` accepts only when every signature it recognizes covers the
+  whole transaction;
 - fees: `estimateWeight`, `vbytes` and `estimateFee` equal their definitions as stated,
   rounding included.
 

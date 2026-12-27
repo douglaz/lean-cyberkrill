@@ -952,11 +952,14 @@ def execute (version : String) (services : Services)
       | .error e => return .error e
     return .ok (ordinaryOutput (text ++ "\n") path false)
   | .checkSigned original signed path => do
-    let read := fun value => if value == "-" then services.readStdin else textOrFile services value
-    let (original, signed) ← try pure (← read original, ← read signed)
-      catch _ => return .error .inputFailure
-    return (CheckSigned.check original signed).map fun report =>
-      ordinaryOutput (report ++ "\n") path false
+    let read (name value : String) : IO (Except Error String) := do
+      try return .ok (← if value == "-" then services.readStdin else textOrFile services value)
+      catch _ => return .error (.onchain
+        s!"{Error.inputFailure.message} ({name}); a binary PSBT must be turned into Base64 first")
+    let (original, signed) := (← read "the original" original, ← read "the signed transaction" signed)
+    return do
+      let report ← CheckSigned.check (← original) (← signed)
+      return ordinaryOutput (report ++ "\n") path false
   | .decodeInvoice input path => executeDecoder services input path LightningCli.decodeInvoice
   | .decodeOffer input path => executeDecoder services input path PaymentLinks.decodeOffer
   | .decodeUri input path => executeDecoder services input path PaymentLinks.decodeUri

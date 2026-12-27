@@ -288,13 +288,13 @@ An Augur response with a completed HTTP error status reports that status.
 ## Signing
 
 The on-chain commands hold no keys. They build an unsigned PSBT through Bitcoin Core, decode PSBTs
-and compare a signed transaction with the PSBT that was built; signing happens elsewhere, on the device or in the wallet that holds the keys. The only
-private key the program ever reads is the one `ln-encode-invoice` signs a Lightning invoice with,
-never a transaction. It comes from `-k <hex>`, or from `--private-key-file <path>`, `-` for stdin,
-which keeps it out of the process arguments: surrounding whitespace is trimmed, `-k` and
-`--private-key-file` together are refused with `privateKeyConflict`, the key and the invoice JSON
-both from stdin with `stdinConflict`, and a file that cannot be read with `keyReadFailure`. No error
-message repeats the key.
+and compare a signed transaction with the PSBT that was built; signing happens elsewhere, on the
+device or in the wallet that holds the keys. The only private key the program ever reads is the one
+`ln-encode-invoice` signs a Lightning invoice with, never a transaction. It comes from `-k <hex>`,
+or from `--private-key-file <path>`, `-` for stdin, which keeps it out of the process arguments:
+surrounding whitespace is trimmed, `-k` and `--private-key-file` together are refused with
+`privateKeyConflict`, the key and the invoice JSON both from stdin with `stdinConflict`, and a file
+that cannot be read with `keyReadFailure`. No error message repeats the key.
 
 A hand-off to a signer goes like this:
 
@@ -306,9 +306,11 @@ A hand-off to a signer goes like this:
    `onchain-move-utxos`, the decoder prints `"fee": null`. Use the saved `fee_sats` in that case.
    When the PSBT carries the input values, read the decoder's `fee` and check that it agrees with
    `fee_sats`.
-3. **Sign** it on the device, checking the same outputs and fee in satoshis on its screen.
-4. **Check** what the device returns with `onchain-check-signed`, before anything is broadcast: a
-   program between the two can change an output, or ask for a signature that leaves the outputs open.
+3. **Sign** it on the device, checking the same outputs and fee in satoshis on its screen. This is the
+   check that counts: a dishonest program between you and the device that gets a signature on a changed
+   transaction, or one that leaves the outputs open, can keep it and send its own transaction.
+4. **Check** what comes back with `onchain-check-signed`, before you broadcast it. The command sees only
+   what is handed back to you, so it catches a wrong transaction there and nothing that was kept.
 
    ```bash
    cyberkrill onchain-check-signed built.psbt signed.psbt
@@ -320,7 +322,9 @@ A hand-off to a signer goes like this:
 `onchain-check-signed <ORIGINAL> <SIGNED> [-o FILE]` works offline, reads no key and sends nothing.
 `ORIGINAL` is the PSBT from step 1. `SIGNED` is a PSBT, or a raw transaction in hex as wallets and
 Core's `finalizepsbt` give it. Each is the text itself, an existing UTF-8 file, or `-` for stdin, which
-can hold only one of them. It accepts the signed transaction when all of this holds:
+can hold only one of them. Some devices save a PSBT as a binary file: turn it into text first, with
+`base64 -w0 signed.psbt > signed.txt`. The command accepts the signed transaction when all of this
+holds:
 
 - It is the same transaction: version, lock time, the inputs in order with their outpoints and
   sequences, and the outputs in order with their scripts and satoshis.
@@ -340,9 +344,13 @@ final data an ECDSA signature is recognized by its form, and a Taproot signature
 spend. The signatures of a finished Taproot script spend cannot be told from other data. Such an input
 has `unrecognized_final_data` set to `true` and no signature counted: check its hash types in the
 signer, or give the command the PSBT from before it was made final. `all_inputs_signed` is `true` when
-every input has a recognized signature, and `signatures_verified` is always `false`. `fee` is in
-satoshis, from the original when it has every input value and otherwise from the signed PSBT, which
-only repeats what the signer returned; see the witness-only caveat below.
+every input has a recognized signature, and `signatures_verified` is always `false`.
+
+**Exit status 0 alone is not a full pass.** It also covers inputs that are unsigned or whose final data
+was not recognized. A script must check that `all_inputs_signed` is `true` as well.
+
+`fee` is in satoshis, from the original when it has every input value and otherwise from the signed
+PSBT, which only repeats what the signer returned; see the witness-only caveat below.
 
 A refusal exits nonzero, prints one error and writes nothing:
 
@@ -352,8 +360,10 @@ A refusal exits nonzero, prints one error and writes nothing:
 | `signedValueMismatch` | Both files give an input a value, and not the same one. |
 | `notSigned` | No input of the signed file holds a signature or final data. It is most likely the wrong file. MuSig2 partial signatures are not read. |
 | `signatureNotForAll` | A signature does not cover the whole transaction. The text names the input and the hash type. |
-| `invalidTransaction` | The signed file is hex, but not one whole raw transaction. |
+| `invalidTransaction` | The signed file is empty, or is hex but not one whole raw transaction. |
 | `stdinConflict` | Both arguments are `-`. |
+| `inputFailure` | A file or stdin cannot be read as UTF-8 text, for example a binary PSBT. The text names the argument. |
+| `psbtBase64` | The text is not Base64. The name of a file that does not exist is read as text, so a mistyped name usually gives this error. |
 
 Before a PSBT is printed or written, the three commands that create one check what Bitcoin Core
 sent back against what was asked.
