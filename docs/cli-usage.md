@@ -314,8 +314,8 @@ A hand-off to a signer goes like this:
    cyberkrill onchain-check-signed built.psbt signed.psbt
    ```
 
-   Compare its `fee` with the saved `fee_sats`. When `fee` is `null`, neither file has the input
-   values: the fee is then still the saved `fee_sats`, because the inputs and outputs are the same.
+   Compare its `fee` with the saved `fee_sats`. When `fee` is `null`, neither file has every
+   input value: the fee is then still the saved `fee_sats`, because the inputs and outputs are the same.
 
 `onchain-check-signed <ORIGINAL> <SIGNED> [-o FILE]` works offline, reads no key and sends nothing.
 `ORIGINAL` is the PSBT from step 1. `SIGNED` is a PSBT, or a raw transaction in hex as wallets and

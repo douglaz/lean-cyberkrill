@@ -33,10 +33,10 @@ require bitcoin from ".." / ".." / "packages" / "bitcoin"
 
 `Bitcoin` re-exports all of them, including both PSBT modules.
 
-`Psbt.finalSignatures` and `Psbt.checkSigned` take the caller's strict DER check. The PSBT parser checks public keys and signatures through a `Psbt.PubkeyCapability`, and
+The PSBT parser checks public keys and signatures through a `Psbt.PubkeyCapability`, and
 hashes preimages through a `Psbt.PreimageHashes`, both structures of functions the caller
 supplies. The package itself does no curve arithmetic; the cyberkrill app fills the capability
-from [`secp256k1`](../secp256k1).
+from [`secp256k1`](../secp256k1). `Psbt.finalSignatures` and `Psbt.checkSigned` take its strict DER check.
 
 ## What is proved
 
