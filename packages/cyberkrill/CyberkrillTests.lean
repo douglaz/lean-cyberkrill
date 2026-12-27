@@ -10,6 +10,7 @@ import CyberkrillTests.PrivateOutput
 import CyberkrillTests.Offline
 import CyberkrillTests.JsonText
 import CyberkrillTests.Rpc
+import CyberkrillTests.Descriptor
 import CyberkrillTests.ListUtxos
 import CyberkrillTests.PsbtCommands
 import CyberkrillTests.MoveUtxos
@@ -68,6 +69,7 @@ def main (args : List String) : IO UInt32 := do
       frozenkrillExport
       rpcPure
       rpcErrorMessages
+      descriptorBranches
       listBoundaries
       psbtBoundaries
       moveBoundaries

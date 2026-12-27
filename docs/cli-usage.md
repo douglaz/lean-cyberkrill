@@ -130,6 +130,21 @@ When Core refuses a call, the command fails with Core's error code and message, 
 escape sequences are removed, other control characters and runs of spaces become one space, and
 it is cut at 200 characters, with `...` marking the cut.
 
+## Descriptors
+
+`onchain-list-utxos --descriptor`, `onchain-dca-report --descriptor` and `--inputs` of the commands
+that create a PSBT take an output descriptor.
+
+A multipath descriptor (BIP 389) stands for several: branch by branch, the elements at the same place
+in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
+`wsh(sortedmulti(2,A/<0;1>/*,B/<2;3>/*))` stands for `wsh(sortedmulti(2,A/0/*,B/2/*))` and
+`wsh(sortedmulti(2,A/1/*,B/3/*))`. Every command looks at all branches.
+
+- Core checks the descriptor as you gave it, with its checksum, before any branch is used. A version of
+  Core that does not know multipath descriptors refuses it with `rpcError`; give one branch at a time there.
+- A selector that is not two or more path numbers is refused with `invalidSelector`, and selectors of
+  different lengths with `selectorLengths`, before Core is asked anything.
+
 ## `onchain-dca-report`
 
 ```bash
@@ -139,9 +154,8 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
 
 - Bitcoin Core finds the coins: `getblockchaininfo`, then `scantxoutset` (indexes 0 to 200 of a
   descriptor with `*`), then `getrawtransaction` and `getblock` for each coin, which needs
-  `txindex=1`. When `<0;1>` is the descriptor's only multipath selector, Core validates the original
-  descriptor and each branch is scanned separately. The report retries the scans up to twice if
-  their chain tips differ. Descriptors with other multipath selectors are passed to Core intact.
+  `txindex=1`. Each branch of a [multipath descriptor](#descriptors) is scanned separately. The report
+  retries the scans up to twice if their chain tips differ.
 - With none of `--bitcoin-dir`, `--rpc-user` and `--rpc-password`, the cookie is read from
   `$HOME/.bitcoin`, and the command fails with `dcaHome` when `HOME` is unset. `--rpc-url` defaults
   to HTTP on the IPv4 loopback address at port 8332.

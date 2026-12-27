@@ -158,9 +158,10 @@ private def used (client : CoreRpc.Client) (address : String) : IO (Except CoreR
 def changeAddress (client : CoreRpc.Client) (inputs : Array String) : IO (Except CoreRpc.Error (Option String)) := do
   for input in inputs do
     let input := Amount.trimInput input
-    let parts := input.splitOn "<0;1>"
-    if descriptorLike input && parts.length > 1 then
-      let descriptor := parts.head! ++ "1" ++ String.intercalate "<0;1>" parts.tail
+    let branch ← match if descriptorLike input then Descriptor.changeBranch input else .ok none with
+      | .error e => return .error (.descriptor e)
+      | .ok branch => pure branch
+    if let some descriptor := branch then
       for index in [:200] do
         let indexed := ((descriptor.replace "*" (toString index)).splitOn "#").head!
         if let .ok address ← derive client indexed then

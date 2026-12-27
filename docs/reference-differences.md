@@ -124,8 +124,10 @@ reason is one of these.
 - Before listing a descriptor's coins, both ask Bitcoin Core to import the descriptor and carry on if
   Core refuses. The Reference's request has a range and a label together, which Core 31.1 refuses for
   every descriptor, so it lists only coins the wallet already watched. The port sends the range with
-  a ranged descriptor and the label with a single one, and imports each branch of a `<0;1>`
+  a ranged descriptor and the label with a single one, and imports each branch of a multipath
   descriptor.
+- A [multipath descriptor](cli-usage.md#descriptors) is expanded as BIP 389 says: branch by branch, with
+  every selector replaced at once, whatever numbers it holds.
 - `fm-fetch-config` asks each guardian for `/config`, as the Reference does. The public fedimintd
   guardians the Live suite reaches have no such page: they answer `GET` with status 405 and `POST`
   as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
@@ -171,9 +173,9 @@ The port adds `onchain-estimate-fee` and optional Augur rates for `onchain-move-
   leaves every other character as it is. Rust also escapes some non-ASCII characters, by a Unicode
   table the port does not carry, so a directory name with such a character prints differently.
   With `--rpc-user` and `--rpc-password` the field is `BitcoinCore { rpc_credentials }`.
-- When `<0;1>` is the only multipath selector, Core validates the original descriptor and its
-  checksum if present. The port omits that checksum when scanning each branch. The Reference
-  keeps it on both branches, where it no longer matches, so Core refuses the scan.
+- Core validates a multipath descriptor and its checksum if present. The port omits that checksum
+  when scanning each branch. The Reference keeps it on both branches, where it no longer matches,
+  so Core refuses the scan.
 - Prices and figures are exact decimals; a quotient that repeats is printed to 24 places. The
   Reference computes in binary64.
 - `unrealized_profit` and `profit_percentage` cover only coins whose purchase price is known. The

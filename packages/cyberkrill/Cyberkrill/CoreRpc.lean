@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Bitcoin.Amount
+import Cyberkrill.Descriptor
 import HttpRust
 import Cyberkrill.JsonText
 import Cyberkrill.JsonBounds
@@ -24,6 +25,8 @@ inductive Error where
   | missingResult
   | invalidResult
   | invalidAmount
+  /-- A descriptor refused here, with nothing asked of Core. -/
+  | descriptor (reason : Descriptor.Error)
   deriving BEq, Repr
 
 /-- Where a scan of Core's message stands: in text, after an escape character, inside a control
@@ -101,6 +104,7 @@ def Error.message : Error → String
   | .missingResult => "rpcMissingResult: response has no result"
   | .invalidResult => "rpcInvalidResult: unexpected result shape"
   | .invalidAmount => "rpcInvalidAmount: expected nonnegative exact millisatoshis"
+  | .descriptor reason => reason.message
 
 def pairAuth (user password : Option String) : Option (String × String) := do
   return (← user, ← password)
@@ -497,17 +501,15 @@ def Client.getBlock (client : Client) (hash : String) (verbosity : Option Nat :=
 
 /-- Import without historical rescan; ignore import failure and continue listing.
 Older funds may be missed. Expansion and deduplication retain first-seen order. Each branch of
-a `<0;1>` descriptor is imported by itself: for the two together Core's `getdescriptorinfo`
+a multipath descriptor is imported by itself: for all of them together Core's `getdescriptorinfo`
 names only the first. -/
 def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO (Except Error (Array Utxo)) := do
-  let multipath := (descriptor.splitOn "<0;1>").length > 1
-  let body := (descriptor.splitOn "#").headD descriptor
-  -- The supplied checksum covers the original multipath descriptor. Check it before
-  -- expanding the branches, which each get their own checksum from Core.
-  if multipath && body != descriptor then
+  let descriptors ← match Descriptor.branches descriptor with
+    | .error e => return .error (.descriptor e)
+    | .ok descriptors => pure descriptors
+  -- Core checks the text as given, with its checksum: a branch can be valid where the whole is not.
+  if descriptors.size > 1 then
     if let .error e ← client.getDescriptorInfo descriptor then return .error e
-  let descriptors := if multipath then
-    #[body.replace "<0;1>" "0", body.replace "<0;1>" "1"] else #[descriptor]
   let mut result := #[]
   for desc in descriptors do
     let info ← match ← client.getDescriptorInfo desc with

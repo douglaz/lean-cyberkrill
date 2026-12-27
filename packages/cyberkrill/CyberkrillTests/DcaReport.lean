@@ -118,14 +118,6 @@ def dcaFigures : IO Unit := do
       some "https://api.coingecko.com/api/v3/coins/bitcoin/history?date=31-01-2024" &&
     historyQuery historyUrl "unknown" == none && historyQuery historyUrl "2024-01" == none &&
     historyQuery historyUrl "2024-01-31-00" == none)
-  check "branches of a descriptor" (
-    branches "wpkh(key/<0;1>/*)#checksum" == #["wpkh(key/0/*)", "wpkh(key/1/*)"] &&
-    branches "wpkh(key/<0;1>/*)" == #["wpkh(key/0/*)", "wpkh(key/1/*)"] &&
-    branches "wpkh(key/0/*)#checksum" == #["wpkh(key/0/*)#checksum"] &&
-    branches "wsh(sortedmulti(2,keyA/<0;1>/*,keyB/<0;1>/*))#checksum" ==
-      #["wsh(sortedmulti(2,keyA/0/*,keyB/0/*))", "wsh(sortedmulti(2,keyA/1/*,keyB/1/*))"] &&
-    branches "wsh(sortedmulti(2,keyA/<0;1>/*,keyB/<2;3>/*))#checksum" ==
-      #["wsh(sortedmulti(2,keyA/<0;1>/*,keyB/<2;3>/*))#checksum"])
   check "currency codes" (["usd", "EUR", "brl", "x", "abcdefgh12345678"].all currencyValid &&
     !["", "../x", "us d", "us/d", "usd\n", "abcdefgh123456789", "üsd", "us.d"].any currencyValid)
   let directory := fun rpc home => (cookieDirectory rpc home).toOption
@@ -137,7 +129,7 @@ def dcaFigures : IO Unit := do
     directory { bitcoinDir := some "given" } none == some (some "given") &&
     directory { user := some "u", password := some "p" } none == some none &&
     directory { user := some "u" } (some "/example/account") == some none)
-  IO.println "day, backend, address, branches, currency and cookie rules: 6/6"
+  IO.println "day, backend, address, currency and cookie rules: 5/5"
   -- A history answer written here, and what is refused before or after it is parsed.
   let answer ← getOk "history answer" (JsonBounds.parse
     "{\"id\":\"bitcoin\",\"market_data\":{\"current_price\":{\"usd\":42000.5,\"eur\":\"x\",\"brl\":2e5}}}".toUTF8)
