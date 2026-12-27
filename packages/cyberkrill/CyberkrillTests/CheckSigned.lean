@@ -189,9 +189,11 @@ def checkSignedInputs : IO Unit := IO.FS.withTempDir fun dir => do
     check s!"check-signed {args} gives {error} {err}" (status == 1 && out.isEmpty && err.startsWith error &&
       (← IO.FS.readFile output) == expected && (← IO.FS.readFile first) == original ++ "\n" &&
       (← IO.FS.readFile second) == signed ++ "\n")
-  let services := { productionServices with readStdin := throw (IO.userError "standard input was read") }
+  let asked ← IO.mkRef false
+  let services := { productionServices with readStdin := do asked.set true; return signed }
   let (_, _, err) ← runCase services ["onchain-check-signed", binary, "-"]
-  check s!"check-signed names the original first: {err}" (err.startsWith "inputFailure: Cannot read UTF-8 input (the original)")
+  check s!"check-signed names the original first: {err}" (!(← asked.get) &&
+    err.startsWith "inputFailure: Cannot read UTF-8 input (the original)")
   counted "check-signed arguments" (cases.length + 5) 17
 
 end CyberkrillTests

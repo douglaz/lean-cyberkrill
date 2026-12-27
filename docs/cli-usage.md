@@ -146,8 +146,13 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
   branch at a time with the checksum that `getdescriptorinfo` gives, a `timestamp` from before the coin and
   a `range` such as `[0,2000]`. Core refuses a range that leaves out addresses it watches already. Then
   list the coin with `onchain-list-utxos --addresses` and spend it as `--inputs txid:vout`.
+- `onchain-create-psbt` and `onchain-create-funded-psbt` spend **every** coin found at the addresses of a
+  descriptor in `--inputs`. `onchain-create-psbt` adds no change, so each further coin adds its whole value
+  to the fee. Up to `v1.5.0` fewer indexes were searched, so the same request can now take more coins. Name
+  the coins as `txid:vout` to choose them, and check `fee_sats` before you sign.
 - Core checks the descriptor as you gave it, with its checksum, before any branch is used. A version of
   Core that does not know multipath descriptors refuses it with `rpcError`; give one branch at a time there.
+  With single branches the wallet loaded in Core chooses the [change address](#where-change-goes).
 - `--addresses` of `onchain-list-utxos` must name an address: an empty list, such as an unset variable in a
   script leaves behind, is refused with `missingAddresses`. Core takes it to mean its whole wallet.
 - A selector that is not two or more path numbers is refused with `invalidSelector`, and selectors of
@@ -221,14 +226,27 @@ cyberkrill onchain-move-utxos --inputs "$STRAY" --destination "$HOME_ADDRESS" --
   --rpc-url "$WALLET_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
 ```
 
-Sign it with the same keys. A signer that asks for the wallet's descriptor needs `$STRAY`, not the usual one.
+This command needs a node with `txindex=1` when the coins are confirmed. Without it, use
+`onchain-create-psbt`, which leaves to the fee whatever you do not pay out. Name each listed coin with its
+own `--inputs`, not the descriptor, which would also take a coin that arrives in the meantime. Let `$SATS`
+be the sum of those coins less the fee you want to pay, and sign only if `fee_sats` is exactly that fee.
+
+```bash
+cyberkrill onchain-create-psbt --inputs "$TXID_1:$VOUT_1" --inputs "$TXID_2:$VOUT_2" \
+  --outputs "$HOME_ADDRESS:${SATS}sats" \
+  --rpc-url "$WALLET_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
+```
+
+Both assume mainnet; add `--network` for another network. Sign with the same keys. A signer that asks for
+the wallet's descriptor needs `$STRAY`, not the usual one.
 
 ### A recipient given twice in `v1.0.0` to `v1.5.0`
 
 These versions, and `v1.0.0-rc1`, paid a recipient given twice in `--outputs` only the last of its amounts:
 if the transaction has one output to that address, with the last amount, the other payments were left out.
-`onchain-create-funded-psbt` returned their amount as change, but `onchain-create-psbt` left it to the fee,
-and a fee in a confirmed transaction cannot be taken back.
+The fee and any change were worked out without them. `onchain-create-psbt` adds no change, so everything
+the inputs held beyond the outputs made was the fee. A fee in a confirmed transaction cannot be taken back.
+Before you pay the recipient the rest, check in the transaction what it was paid.
 
 ## `onchain-dca-report`
 
