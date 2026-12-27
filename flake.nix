@@ -12,7 +12,7 @@
   };
 
   inputs.augur-src = {
-    url = "github:douglaz/bitcoin-augur-rust/5341a1dd11ce890890c4ce752be777144daf3865";
+    url = "github:douglaz/bitcoin-augur-rust/8b7b0cd1cfd8cc7b3d8f8f8fea039c40b1fe1081";
     flake = false;
   };
 
@@ -20,7 +20,7 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
-      releaseVersion = "1.6.0";
+      releaseVersion = "1.7.0";
       # Tools for disposable regtest nodes, separate from the release and default checks.
       recordingPkgs = import nixpkgs {
         inherit system;

@@ -112,6 +112,7 @@ def augurLimits : IO Unit := do
     verify s!"{expected}: {said}" (said.startsWith expected)
   verify "the warning above 200 sat/vB" ((Augur.highFee (quote 200000)).isNone &&
     (Augur.highFee (quote 200001)).any (·.startsWith "augurHighFee: The server's rate of 200.001 sat/vB"))
+  verify "no warning without the node's minimum" (PsbtCommands.belowMempoolMinimum (quote 99) (.error .timeout)).isNone
   verify "the warning below the node's minimum" ((PsbtCommands.belowMempoolMinimum (quote 100) (.ok ⟨100⟩)).isNone &&
     (PsbtCommands.belowMempoolMinimum (quote 99) (.ok ⟨100⟩)).any (fun text =>
       text.startsWith "belowMempoolMinimum: The server's rate of 0.099 sat/vB is below 0.1 sat/vB"))
