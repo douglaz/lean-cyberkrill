@@ -418,8 +418,9 @@ private def augurLimits (ctx : Context) (node : Node) (rpc : Array String) : IO 
   withAugur rpc (floor := "0.05") fun url => do
     let _ ← waitAugur url
     let before := (← node.served).size
-    let _ ← ctx.succeeds "a quote below what the node's mempool takes" (move ++ augurFlags url)
-      (warning := "belowMempoolMinimum")
+    for (name, command) in [("funded PSBT", funded), ("move", move)] do
+      let _ ← ctx.succeeds s!"{name} below what the node's mempool takes" (command ++ augurFlags url)
+        (warning := "belowMempoolMinimum")
     ctx.expect "a quote up to 10 sat/vB is used without an estimate from Core"
       (!((← node.served).extract before).contains "estimatesmartfee")
     let _ ← ctx.succeeds "a node that does not allow getmempoolinfo" (limited ++ augurFlags url)
