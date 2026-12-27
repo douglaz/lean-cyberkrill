@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.Augur
+import Cyberkrill.CoreRpc
 
 namespace Cyberkrill.Augur
 open Lean
@@ -206,6 +207,22 @@ theorem accept_matches_request {answer : Answer} {request : Request} {now : Int}
       PriceFeed.preparedNumber answer.numbers rate = some quote.serverRate) := by
   obtain ⟨fresh, named, chain, valid, time, picked, blocks, confidence, _⟩ := accept_details ok
   exact ⟨stale_present fresh, chain, valid, network_present named, time, blocks, confidence, selected_present picked⟩
+
+/-- A quote may set the fee exactly when it is at most 10 sat/vB, or Core has an estimate and the
+quote is at most 5 times that. Both bounds are included. -/
+theorem withinLimit_iff (rate : Bitcoin.Amount) (estimate : Option Bitcoin.Amount) :
+    withinLimit rate estimate = true ↔
+      rate.msat ≤ 10000 ∨ ∃ core, estimate = some core ∧ rate.msat ≤ 5 * core.msat := by
+  cases estimate <;> simp [withinLimit]
+
+example : withinLimit ⟨10000⟩ none = true ∧ withinLimit ⟨10001⟩ none = false := by decide
+example : withinLimit ⟨10005⟩ (some ⟨2001⟩) = true ∧ withinLimit ⟨10006⟩ (some ⟨2001⟩) = false := by decide
+
+-- Core's unit, written out: 1 BTC for 1000 vbytes is 100,000 sat for one, and its last digit is 1 msat.
+example : (CoreRpc.feeRate (.num 1)).toOption = some (Bitcoin.Amount.ofSats 100000) := by decide
+example : (CoreRpc.feeRate (.num ⟨1, 8⟩)).toOption = some ⟨1⟩ := by decide
+example : (CoreRpc.feeRate (.num ⟨1, 9⟩)).toOption = none ∧ (CoreRpc.feeRate (.num (-1))).toOption = none := by
+  decide
 
 theorem checkFeeMethods_conflict (explicit secondary augur : Bool) :
     checkFeeMethods explicit secondary augur = .error feeConflict ↔

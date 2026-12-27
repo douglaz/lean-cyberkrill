@@ -55,8 +55,10 @@ inductive Command where
   | dcaReport (args : DcaReport.Args)
   | help (text : String)
 
-private def allowHighFee : Cli.Flag :=
-  ⟨none, "allow-high-fee", "Accept a fee above 10000 sat/vB, which is otherwise refused as feeTooHigh", Unit⟩
+private def allowHighFee (augur : Bool) : Cli.Flag :=
+  ⟨none, "allow-high-fee", "Accept a fee above 10000 sat/vB, which is otherwise refused as feeTooHigh" ++
+    if augur then ", and any Augur quote, which is otherwise refused as augurFeeLimit when it is above " ++
+      "10 sat/vB and above 5 times Core's estimate" else "", Unit⟩
 
 private def augurFlags : Array Cli.Flag := #[
   ⟨none, "augur-url", "Base URL of an Augur server", String⟩,
@@ -72,7 +74,7 @@ private def psbtFlags (funded : Bool) : Array Cli.Flag :=
     ⟨none, "outputs", "Required comma-separated address:amount entries", String⟩,
     ⟨none, "fee-rate", if funded then "Optional rate with an explicit Bitcoin unit, for example 2.5sats"
       else "Accepted and ignored: fee_sats is the fee the PSBT pays, inputs less outputs", String⟩,
-    allowHighFee,
+    allowHighFee funded,
     ⟨some "o", "output", "Write JSON to a file", String⟩,
     ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++
     (if funded then #[⟨none, "conf-target", "Confirmation target (unsigned 32-bit)", String⟩,
@@ -97,7 +99,7 @@ private def parser : Cli.Cmd :=
           ⟨none, "max-amount", "Selection threshold, floored to whole sats; bare values are BTC", String⟩,
           ⟨none, "fee-rate", "Rate with an explicit Bitcoin unit, for example 2.5sats", String⟩,
           ⟨none, "fee", "Absolute fee with an explicit Bitcoin unit, for example 1000sats", String⟩,
-          allowHighFee,
+          allowHighFee true,
           ⟨some "o", "output", "Write JSON to a file", String⟩,
           ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++ augurFlags ++
           TimeoutFlags.flags "5s for Bitcoin Core or Augur, none for a price feed"
@@ -825,8 +827,13 @@ private def prepareFeeClient (services : Services) (rpc : RpcFlags) (timeouts : 
   let quote ← match ← Augur.fetch request chain.chain timeouts with
     | .ok quote => pure quote
     | .error error => return .error error
-  if !allowHighFee && quote.rate.msat > 1000 * Bitcoin.Fee.ceilingRate then
-    return .error PsbtCommands.feeTooHigh
+  unless allowHighFee do
+    if quote.rate.msat > 1000 * Bitcoin.Fee.ceilingRate then return .error PsbtCommands.feeTooHigh
+    if let .error error ← PsbtCommands.checkFeeLimit client quote then return .error error
+  match ← client.mempoolMinimum with
+  | .ok minimum => if let some text := PsbtCommands.belowMempoolMinimum quote minimum then client.warn text
+  -- The answer can only warn, so a node that does not allow the question stops nothing.
+  | .error error => unless error.refused do return .error (.onchain error.message)
   return .ok (client, some quote)
 
 def descriptorIgnored : String :=
@@ -864,6 +871,7 @@ def execute (version : String) (services : Services)
     let quote ← match ← Augur.fetch request chain timeouts with
       | .ok quote => pure quote
       | .error error => return .error error
+    if let some text := Augur.highFee quote then services.warn text
     return .ok (ordinaryOutput quote.json.pretty path false)
   | .moveUtxos args => do
     if let .error error := ← checkOutputs args.output args.psbtOutput then return .error error

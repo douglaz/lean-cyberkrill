@@ -246,6 +246,37 @@ def inspected (psbt : String) : Except Error (Transaction × List Psbt.InputFiel
 def matched (mode : Psbt.Mode) (request : Option Psbt.Request) (tx : Transaction) : Except Error Unit :=
   if request.any (Psbt.matchesRequest mode · tx) then .ok () else .error mismatch
 
+/-- Judge a quote by Core's answer for its target. What stopped Core from answering, such as the time
+limit, is named itself. -/
+def withinFeeLimit (quote : Augur.Quote) (answer : Except CoreRpc.Error CoreRpc.FeeEstimate) :
+    Except Error Unit :=
+  let refusal := fun core => Augur.feeLimit quote core
+    "Give a rate with --fee-rate, or accept this one with --allow-high-fee"
+  match answer with
+  | .ok (.rate estimate blocks) =>
+    if Augur.withinLimit quote.rate (some estimate) then .ok () else
+      let target := if blocks == quote.blocks then "" else s!", which is for {blocks} blocks instead of {quote.blocks}"
+      .error (refusal s!"and above 5 times Bitcoin Core's estimate of {Augur.satText estimate} sat/vB{target}")
+  | .ok (.none reason) =>
+    .error (refusal s!"and Bitcoin Core has no estimate to compare it with ({reason})")
+  | .error failure =>
+    .error (if failure.refused then
+      refusal s!"and Bitcoin Core gave no estimate to compare it with ({failure.message})"
+      else .onchain failure.message)
+
+/-- Whether a quote may be used without `--allow-high-fee`. Core is asked only when the answer matters. -/
+def checkFeeLimit (client : CoreRpc.Client) (quote : Augur.Quote) : IO (Except Error Unit) := do
+  if Augur.withinLimit quote.rate none then return .ok ()
+  return withinFeeLimit quote (← client.estimateSmartFee quote.blocks)
+
+/-- The warning for a quote below the lowest rate the node's mempool takes. -/
+def belowMempoolMinimum (quote : Augur.Quote) (minimum : Bitcoin.Amount) : Option String :=
+  if quote.rate.msat < minimum.msat then
+    some <| s!"belowMempoolMinimum: The server's rate of {Augur.satText quote.rate} sat/vB is below " ++
+      s!"{Augur.satText minimum} sat/vB, the lowest this node's mempool takes, so the node would not pass " ++
+      "the transaction on"
+  else none
+
 /-- Refuse a fee above the ceiling for the transaction's predicted size, unless allowed. -/
 def withinCeiling (allowHighFee : Bool) (tx : Transaction) (feeSats : Nat) : Except Error Unit :=
   if !allowHighFee && Fee.aboveCeiling feeSats tx.inputs.size tx.outputs.size then .error feeTooHigh
@@ -358,7 +389,7 @@ the transaction too. -/
 def coin (client : CoreRpc.Client) (input : CoreRpc.Input) : IO (Except Error InputReply) := do
   match ← client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true] with
   | .ok unspent => if (unspent.getObjVal? "value").isOk then return .ok (.txout unspent)
-  | .error e => unless e.refusedByCore || e == .http 403 do return .error (.onchain e.message)
+  | .error e => unless e.refused do return .error (.onchain e.message)
   return (← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true])).map (.rawTx · input.vout)
 
 /-- What the node says the inputs are worth together, in whole satoshis. -/

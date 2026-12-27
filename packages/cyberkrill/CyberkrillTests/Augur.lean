@@ -89,6 +89,33 @@ def augurQuotes : IO Unit := do
     | .ok _ => throw (IO.userError s!"Augur accepted {message}")
     | .error e => verify message ((e.message.splitOn message).length == 2)
 
+/-- What each outcome of the question to Core says, and the bounds of the two warnings. -/
+def augurLimits : IO Unit := do
+  let quote : Nat → Augur.Quote := fun msat => ⟨⟨msat⟩, "", 6, .p80, "", "main"⟩
+  let judged := fun msat answer => match PsbtCommands.withinFeeLimit (quote msat) answer with
+    | .ok () => "ok"
+    | .error e => e.message
+  let refused := "augurFeeLimit: The server's rate of 25.001 sat/vB is above 10 sat/vB and "
+  let core := refused ++ "above 5 times Bitcoin Core's estimate of 5 sat/vB"
+  let cases : List (Nat × Except CoreRpc.Error CoreRpc.FeeEstimate × String) := [
+    (25000, .ok (.rate ⟨5000⟩ 6), "ok"), (25000, .ok (.rate ⟨5000⟩ 12), "ok"),
+    (25001, .ok (.rate ⟨5000⟩ 6), core ++ ". Give a rate with --fee-rate, or accept this one with --allow-high-fee"),
+    (25001, .ok (.rate ⟨5000⟩ 12), core ++ ", which is for 12 blocks instead of 6."),
+    (25001, .ok (.none "too few"), refused ++ "Bitcoin Core has no estimate to compare it with (too few)."),
+    (25001, .error (.http 403), refused ++ "Bitcoin Core gave no estimate to compare it with (rpcHttp: HTTP 403)."),
+    (25001, .error (.rpc none (some "\x1b[1moff\x1b[0m")), refused ++ "Bitcoin Core gave no estimate to compare it " ++
+      "with (rpcError: Core rejected the request: off)."),
+    (25001, .error .transport, "rpcTransport:"), (25001, .error .timeout, "rpcTimeout:"),
+    (25001, .error (.tooLarge 1), "rpcTooLarge:"), (25001, .error (.http 503), "rpcHttp: HTTP 503")]
+  for (msat, answer, expected) in cases do
+    let said := judged msat answer
+    verify s!"{expected}: {said}" (said.startsWith expected)
+  verify "the warning above 200 sat/vB" ((Augur.highFee (quote 200000)).isNone &&
+    (Augur.highFee (quote 200001)).any (·.startsWith "augurHighFee: The server's rate of 200.001 sat/vB"))
+  verify "the warning below the node's minimum" ((PsbtCommands.belowMempoolMinimum (quote 100) ⟨100⟩).isNone &&
+    (PsbtCommands.belowMempoolMinimum (quote 99) ⟨100⟩).any (fun text =>
+      text.startsWith "belowMempoolMinimum: The server's rate of 0.099 sat/vB is below 0.1 sat/vB"))
+
 def augurArguments : IO Unit := do
   verify "base URL retains the path without a trailing slash"
     ((Augur.baseUrl "https://augur.invalid/fees-api/v1/").toOption == some "https://augur.invalid/fees-api/v1")

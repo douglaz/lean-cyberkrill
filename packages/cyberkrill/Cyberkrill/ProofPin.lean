@@ -577,6 +577,10 @@ example : type_of% @accept_matches_request = (∀ {answer : Answer} {request : R
       PriceFeed.preparedFields confidence "fee_rate" = [rate] ∧
       PriceFeed.preparedNumber answer.numbers rate = some quote.serverRate)) := rfl
 
+example : type_of% @withinLimit_iff = (∀ (rate : Bitcoin.Amount) (estimate : Option Bitcoin.Amount),
+    withinLimit rate estimate = true ↔
+      rate.msat ≤ 10000 ∨ ∃ core, estimate = some core ∧ rate.msat ≤ 5 * core.msat) := rfl
+
 example : type_of% @checkFeeMethods_conflict = (∀ (explicit secondary augur : Bool),
     checkFeeMethods explicit secondary augur = .error feeConflict ↔
       (explicit = true ∧ secondary = true) ∨ (explicit = true ∧ augur = true) ∨

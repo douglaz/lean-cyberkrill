@@ -123,6 +123,9 @@ def Error.refusedByCore : Error → Bool
   | .http status => status == 500 || status == 404
   | _ => false
 
+/-- Whether Core refused the call, also by HTTP 403 from its list of allowed calls. -/
+def Error.refused (e : Error) : Bool := e.refusedByCore || e == .http 403
+
 def pairAuth (user password : Option String) : Option (String × String) := do
   return (← user, ← password)
 
@@ -499,6 +502,40 @@ def Client.getBlockchainInfo (client : Client) : IO (Except Error ChainInfo) := 
     return {
       chain := ← string raw "chain", blocks := ← nat raw "blocks",
       bestBlockHash := ← string raw "bestblockhash" }
+
+/-- A fee rate as Core writes it, in BTC for 1000 vbytes, as the exact amount for one vbyte:
+1 BTC/kvB is 100,000 sat/vB. -/
+def feeRate (value : Json) : Except Error Amount := do
+  let .num ⟨mantissa, exponent⟩ := value | throw .invalidAmount
+  if mantissa < 0 then throw .invalidAmount
+  let some rate := Amount.ofDecimal ⟨mantissa.toNat, exponent⟩ 8 | throw .invalidAmount
+  return rate
+
+/-- What Core knows of the rate a target needs. -/
+inductive FeeEstimate where
+  /-- The rate for one vbyte and the target it is for, which can differ from the one asked for. -/
+  | rate (perVbyte : Amount) (blocks : Nat)
+  /-- Core has no estimate, and says why. -/
+  | none (reason : String)
+  deriving DecidableEq, Repr
+
+def feeEstimate (raw : Json) : Except Error FeeEstimate := do
+  if let .ok value := raw.getObjVal? "feerate" then return .rate (← feeRate value) (← nat raw "blocks")
+  let errors ← shape (raw.getObjValAs? (List String) "errors")
+  if errors.isEmpty then throw .invalidResult
+  return .none (sanitizeMessage ("; ".intercalate errors))
+
+def Client.estimateSmartFee (client : Client) (target : Nat) : IO (Except Error FeeEstimate) := do
+  return (← client.call "estimatesmartfee" #[toJson target, .str "conservative"]).bind feeEstimate
+
+/-- The lowest rate for one vbyte that the node's mempool takes. -/
+def mempoolMinimum (raw : Json) : Except Error Amount := do
+  let mempool ← feeRate (← field raw "mempoolminfee")
+  let relay ← feeRate (← field raw "minrelaytxfee")
+  return ⟨max mempool.msat relay.msat⟩
+
+def Client.mempoolMinimum (client : Client) : IO (Except Error Amount) := do
+  return (← client.call "getmempoolinfo" #[]).bind CoreRpc.mempoolMinimum
 
 def Client.getReceivedByAddress (client : Client) (address : String) (minConf : Nat := 0) : IO (Except Error Amount) := do
   return (← client.call "getreceivedbyaddress" #[.str address, toJson minConf]).bind amount

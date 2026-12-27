@@ -107,6 +107,7 @@ def main (args : List String) : IO UInt32 := do
       dcaLookups
       dcaCommand
       augurQuotes
+      augurLimits
       augurArguments
     | _ => throw (IO.userError "usage: CyberkrillTests")
     return 0
