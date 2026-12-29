@@ -114,7 +114,8 @@ reason is one of these.
   Reference always needs the previous transaction and uses the value the node decoded.
 - The JSON of `onchain-move-utxos` has two more fields, `selected_total_sats` and `output_sats`. Both
   programs take coins largest first until `--max-amount` is reached, the last one whole. The port sends all
-  it took, less the fee, and warns when that is more than the value given (`maxAmountExceeded`). The Reference
+  it took, less the fee, and warns when the coins it took are worth more than the value given
+  (`maxAmountExceeded`). The Reference
   sends at most the value and leaves the rest to the miner as fee. The port also warns when the output is
   below Bitcoin Core's default dust limit (`outputBelowDust`).
 - When a descriptor in `--inputs` of `onchain-create-funded-psbt` is multipath, change goes to

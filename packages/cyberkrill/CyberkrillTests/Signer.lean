@@ -117,6 +117,12 @@ def signerNode : IO Unit := do
     (feeOf (PsbtCommands.created false honest 2097000 "") == some 2090000 &&
       refused "feeTooHigh" (PsbtCommands.created false honest 2097001 "") &&
       feeOf (PsbtCommands.created true honest 2097001 "") == some 2090001)
+  -- 110 virtual bytes with a P2WPKH output, 122 with a P2TR one.
+  let taproot : TxOutput := ⟨98900, ⟨#[0x51, 0x20] ++ Array.replicate 32 5⟩⟩
+  check "create: the rate beside an ignored --fee-rate uses the outputs' real sizes"
+    (([(pay 98900 5, "10 sat/vB at 110 vB"), (taproot, "9.016 sat/vB at 122 vB")] : List _).all
+      fun (output, text) => ((PsbtCommands.feeRateIgnored
+        ⟨2, #[spend (txid 0xa1) 0], #[output], 0⟩ 1100).splitOn s!"1100 sat, about {text} if").length == 2)
   -- A funded answer: one input and a change output added, at the position the node names.
   let more := (spends.push (spend (txid 0xa3) 0)).map
     fun input => { input with sequence := 0xfffffffd }

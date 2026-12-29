@@ -603,7 +603,7 @@ def createPsbt (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir fun 
   let r ← ctx.cyberkrill (create coins[1]! 39998500 (#["--fee-rate", "2sats"] ++ files))
   ctx.expect "create-psbt -o and --psbt-output print nothing but the warning about --fee-rate"
     (r.exitCode == 0 && r.stdout.isEmpty && warns r.stderr "feeRateIgnored" &&
-      (r.stderr.splitOn "1500 sat, or 10.638 sat/vB at the predicted size of 141 vB").length == 2) r.describe
+      (r.stderr.splitOn "1500 sat, about 10.638 sat/vB at 141 vB if every input is P2WPKH").length == 2) r.describe
   let written ← Suite.json "create-psbt output file" (← IO.FS.readFile json)
   let psbt ← str written "psbt"
   ctx.expect "create-psbt files hold the JSON and the bare PSBT"

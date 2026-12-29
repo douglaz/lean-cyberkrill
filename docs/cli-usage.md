@@ -157,7 +157,7 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
 - `onchain-create-psbt` and `onchain-create-funded-psbt` spend **every** coin found at the addresses of a
   descriptor in `--inputs`. `onchain-create-psbt` adds no change, so each further coin adds its whole value
   to the fee. `--fee-rate` does not limit that: the command ignores it with a warning on stderr
-  (`feeRateIgnored`) that gives the fee the PSBT pays and its rate. Up to `v1.5.0` fewer indexes were
+  (`feeRateIgnored`) that gives the fee the PSBT pays and an estimate of its rate. Up to `v1.5.0` fewer indexes were
   searched, so the same request can now take more coins. Name the coins as `txid:vout` to choose them, and
   check `fee_sats` before you sign.
 - The three commands that create a PSBT also take **unconfirmed** coins of a descriptor, among them coins

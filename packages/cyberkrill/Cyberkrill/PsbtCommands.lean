@@ -326,13 +326,15 @@ def created (allowHighFee : Bool) (tx : Transaction) (total : Nat) (psbt : Strin
   withinCeiling allowHighFee tx feeSats
   return { psbt, feeSats, changePosition := .null }
 
-/-- The warning for a `--fee-rate` given to `onchain-create-psbt`, with the fee the PSBT pays and its rate
-at the size that `withinCeiling` predicts, rounded to a thousandth. -/
+/-- The warning for a `--fee-rate` given to `onchain-create-psbt`, with the fee the PSBT pays and about
+what rate that is, rounded to a thousandth. The size takes the outputs as they are and every input as P2WPKH,
+since the inputs' scripts are not always known here. -/
 def feeRateIgnored (tx : Transaction) (feeSats : Nat) : String :=
-  let vbytes := Fee.vbytes (Fee.estimateWeight tx.inputs.size tx.outputs.size)
+  let inputs := List.replicate tx.inputs.size Fee.p2wpkhSize
+  let vbytes := Fee.vbytes (Fee.transactionWeight inputs (tx.outputs.toList.map (·.scriptPubKey.size)))
   let rate : Amount := ⟨(feeSats * 1000 + vbytes / 2) / vbytes⟩
   "feeRateIgnored: --fee-rate sets no fee here. The command adds no change, so what the outputs leave is " ++
-    s!"the fee: {feeSats} sat, or {Augur.satText rate} sat/vB at the predicted size of {vbytes} vB"
+    s!"the fee: {feeSats} sat, about {Augur.satText rate} sat/vB at {vbytes} vB if every input is P2WPKH"
 
 def fundedScript (net : Address.Network) : Option String → Except Error (Option ByteArray)
   | none => .ok none

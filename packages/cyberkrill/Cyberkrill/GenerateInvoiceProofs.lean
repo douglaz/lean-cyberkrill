@@ -21,8 +21,9 @@ theorem verifyInvoice_spec (now : Nat) (amount : Bitcoin.Amount) (metadata : Str
         parts.description = some (.inr (Sha256.sha256String metadata).bytes) := by
   simp [verifyInvoice]
 
-/-- What is asked, given whether HTTPS has been used: any HTTPS URL, and a plain one only while no
-request went over HTTPS. The answer says whether one has now, so nothing after it is asked plainly. -/
+/-- What is asked, given whether HTTPS has been used, among the URLs that `Lnurl.parseUrl` reads: any HTTPS
+one, and a plain one only while no request went over HTTPS. The answer says whether one has now, for the
+check of the next URL. -/
 theorem staysSecure_spec (secured : Bool) (url : String) (now : Bool) :
     staysSecure secured url = .ok now ↔ ∃ parts, Lightning.Lnurl.parseUrl url = .ok parts ∧
       (parts.scheme = "https" ∧ now = true ∨ parts.scheme ≠ "https" ∧ secured = false ∧ now = false) := by
