@@ -273,6 +273,17 @@ v2_fields_doc = ("PSBT: refused where the Reference accepts: non-canonical Compa
                  "depth, and version 2 fields in a version 0 PSBT")
 fee_doc = ("PSBT: fee is null unless every input has a justified value and the inputs cover the "
            "outputs; among the published valid vectors this changes the fee of \"PSBT with 0 inputs\"")
+sighash_doc = "PSBT: sighash_type for each input that asks for a signature hash type; the Reference leaves it out"
+
+
+def without_sighash(value):
+    """A decoded PSBT with `sighash_type` taken out of its inputs."""
+    if value[0] != "json":
+        return value
+    return ("json", {**value[1], "inputs": [{k: v for k, v in i.items() if k != "sighash_type"}
+                                            for i in value[1]["inputs"]]})
+
+
 for set_name, n in expected.items():
     vectors = sets.get(set_name, [])
     if len(vectors) != n:
@@ -289,6 +300,8 @@ for set_name, n in expected.items():
                     and "fee" in lv[1] and lv[1]["fee"] is None
                     and "fee" in rv[1] and type(rv[1]["fee"]) is int and rv[1]["fee"] == 0):
                 return fee_doc
+            if lc == 0 and rc == 0 and val_equal(without_sighash(lv), rv):
+                return sighash_doc
             return None
         row("onchain-decode-psbt", f"{set_name}: {title[:60]}", *both(["onchain-decode-psbt", b64]), documented,
             must_differ=(title == "PSBT with 0 inputs"))

@@ -75,6 +75,8 @@ reason is one of these.
   outputs; the Reference prints 0 when the outputs exceed the inputs. Among the published BIP174,
   BIP370 and BIP371 valid vectors this changes one output: the fee of "PSBT with 0 inputs" is `null`.
 
+- `onchain-decode-psbt` prints `sighash_type` for an input that asks for a signature hash type. The
+  Reference leaves it out.
 - `onchain-check-signed` is an addition to the Lean CLI. The Reference has no such command.
 
 **Creating PSBTs** (see [Signing](cli-usage.md#signing))
@@ -82,6 +84,8 @@ reason is one of these.
   Bitcoin Core that is not the transaction requested (`psbtRequestMismatch`) or whose own input
   values do not give the fee reported (`psbtFeeMismatch`); a funded PSBT with an input whose value
   it does not carry is refused the same way. The Reference makes neither check.
+- They also refuse a PSBT in which an input asks for a signature of a hash type other than ALL or DEFAULT
+  (`psbtSighashType`). The Reference hands it on.
 - The addresses are read for the network given by `--network`, which the Reference ignores on these
   commands. A regtest, testnet or signet address now needs its `--network`; without it the command
   is refused with `psbtRequestMismatch` after Core has answered.

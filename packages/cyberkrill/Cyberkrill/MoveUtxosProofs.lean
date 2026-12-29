@@ -216,29 +216,17 @@ theorem readPrevout_spec (reply : PsbtCommands.InputReply) (amount : Amount) (sc
 private theorem exact_ok {net : Option Address.Network} {inputs : Array CoreRpc.Input}
     {outputs : Array (String × Amount)} {psbt : String} {tx : Transaction} {fields : List InputFields}
     (h : PsbtCommands.exact net inputs outputs psbt = .ok (tx, fields)) :
-    PsbtCli.inspect psbt = .ok (tx, fields) ∧ ∃ network request, net = some network ∧
-      PsbtCommands.request network inputs outputs = some request ∧
-      matchesRequest .exact request tx = true := by
-  unfold PsbtCommands.exact PsbtCommands.inspected PsbtCommands.matched at h
-  cases seen : PsbtCli.inspect psbt with
-  | error e =>
-    by_cases b : (Base64.decode psbt).isSome <;> simp [seen, b, bind, Except.bind] at h
-  | ok pair =>
-    obtain ⟨tx', fields'⟩ := pair
-    by_cases b : (Base64.decode psbt).isSome
-    · simp only [seen, b, bind, Except.bind, pure, Except.pure] at h
-      by_cases same : Option.any (fun x => matchesRequest Mode.exact x tx')
-          (net.bind fun x => PsbtCommands.request x inputs outputs) = true
-      · simp [same] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨request, ⟨network, known, asked⟩, fits⟩ :
-            ∃ request, (∃ network, net = some network ∧
-              PsbtCommands.request network inputs outputs = some request) ∧
-              matchesRequest Mode.exact request tx' = true := by
-          simpa [Option.any_eq_true, Option.bind_eq_some_iff] using same
-        exact ⟨rfl, network, request, known, asked, fits⟩
-      · simp [same] at h
-    · simp [seen, b, bind, Except.bind] at h
+    PsbtCli.inspect psbt = .ok (tx, fields) ∧ PsbtCommands.SignsAll fields ∧
+      ∃ network request, net = some network ∧
+        PsbtCommands.request network inputs outputs = some request ∧
+        matchesRequest .exact request tx = true := by
+  obtain ⟨-, seen, all, same⟩ := (PsbtCommands.exact_spec _ _ _ _ _ _).mp h
+  obtain ⟨request, ⟨network, known, asked⟩, fits⟩ :
+      ∃ request, (∃ network, net = some network ∧
+        PsbtCommands.request network inputs outputs = some request) ∧
+        matchesRequest Mode.exact request tx = true := by
+    simpa [Option.any_eq_true, Option.bind_eq_some_iff] using same
+  exact ⟨seen, all, network, request, known, asked, fits⟩
 
 private theorem accept_ok {net : Option Address.Network} {destination : String} {allow : Bool} {p : Plan}
     {psbt : String} {result : Result} (h : accept net destination allow p psbt = .ok result) :
@@ -311,7 +299,8 @@ private theorem map_of_filterMap {α β : Type} (f : α → Option β) :
       simp [fa, map_of_filterMap f l h]
 
 /-- Conservation through the PSBT. When `plan` settles what to spend and `accept` hands on the
-node's PSBT, it has locktime zero and final input sequences. Every chosen input is in whole
+node's PSBT, it has locktime zero and final input sequences, and no input asks for a signature that leaves
+the transaction open. Every chosen input is in whole
 satoshis, the transaction spends exactly those chosen inputs in order and each with a distinct
 outpoint, and its one output and the fee reported add up to exactly the values that `plan` was given
 for those chosen inputs. The answer names that output and that total. -/
@@ -323,7 +312,7 @@ theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum fee
     (planned : plan selection weight feeRate fee = .ok p)
     (accepted : accept net destination allow p psbt = .ok result) :
     ∃ tx fields chosen rest,
-      PsbtCli.inspect psbt = .ok (tx, fields) ∧ result.psbt = psbt ∧
+      PsbtCli.inspect psbt = .ok (tx, fields) ∧ result.psbt = psbt ∧ PsbtCommands.SignsAll fields ∧
       tx.locktime = 0 ∧ (∀ input ∈ tx.inputs.toList, input.sequence = 0xffffffff) ∧
       chosen.Sublist (order values maximum) ∧ (chosen ++ rest).Perm values.toList ∧
       (∀ entry ∈ chosen, entry.2.msat % 1000 = 0) ∧
@@ -334,12 +323,12 @@ theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum fee
   obtain ⟨apart, allWhole, tookSelection⟩ := choose_ok chosenInputs
   obtain ⟨plannedSelection, settled, sent⟩ := plan_ok planned
   obtain ⟨rfl, tx, fields, node⟩ := accept_ok accepted
-  obtain ⟨seen, network, request, -, asked, fits⟩ := exact_ok node
+  obtain ⟨seen, all, network, request, -, asked, fits⟩ := exact_ok node
   obtain ⟨chosen, rest, sub, perm, took⟩ := select_conserves values maximum
   obtain ⟨locktime, sequences, spent, paid⟩ := (matchesRequest_spec .exact request tx).mp fits
   rw [tookSelection, plannedSelection, Prod.mk.injEq] at took
   obtain ⟨selected, total⟩ := took
-  refine ⟨tx, fields, chosen, rest, seen, rfl, locktime, sequences, sub, perm,
+  refine ⟨tx, fields, chosen, rest, seen, rfl, all, locktime, sequences, sub, perm,
     fun entry mem => allWhole entry ((order_perm values maximum).subset (sub.subset mem)), ?_⟩
   simp only [PsbtCommands.request, Option.ite_none_right_eq_some, Option.some.injEq] at asked
   obtain ⟨⟨every, one⟩, rfl⟩ := asked

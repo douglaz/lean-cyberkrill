@@ -9,11 +9,52 @@ namespace Cyberkrill.PsbtCommands
 
 open Bitcoin Lean
 
+/-- No input asks for a signature of a type other than DEFAULT (0) and ALL (1), which cover the whole
+transaction. -/
+def SignsAll (fields : List Psbt.InputFields) : Prop :=
+  ∀ input ∈ fields, ∀ type, input.sighashType = some type → type = 0 ∨ type = 1
+
+private theorem signsAll_spec (fields : List Psbt.InputFields) :
+    signsAll fields = .ok () ↔ SignsAll fields := by
+  have none_iff : openHashType fields = none ↔ SignsAll fields := by
+    rw [openHashType, List.findSome?_eq_none_iff]
+    constructor
+    · intro h input mem type asks
+      obtain ⟨index, at_⟩ := List.mem_iff_getElem?.mp mem
+      have := h (input, index) (List.mem_zipIdx_iff_getElem?.mpr at_)
+      simpa [asks, Decidable.or_iff_not_imp_left] using this
+    · rintro h ⟨input, index⟩ mem
+      have := h input (List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp mem))
+      cases asks : input.sighashType with
+      | none => simp [asks]
+      | some type => simpa [asks, Decidable.or_iff_not_imp_left] using this type asks
+  rw [← none_iff, signsAll]
+  cases openHashType fields <;> simp
+
 private theorem inspected_spec {text : String} {tx : Transaction} {fields : List Psbt.InputFields} :
-    inspected text = .ok (tx, fields) ↔
-      (Base64.decode text).isSome = true ∧ PsbtCli.inspect text = .ok (tx, fields) := by
+    inspected text = .ok (tx, fields) ↔ (Base64.decode text).isSome = true ∧
+      PsbtCli.inspect text = .ok (tx, fields) ∧ SignsAll fields := by
   unfold inspected
-  by_cases valid : (Base64.decode text).isSome <;> simp [valid, bind, Except.bind]
+  by_cases valid : (Base64.decode text).isSome
+  · cases seen : PsbtCli.inspect text with
+    | error e => simp [valid, bind, Except.bind]
+    | ok pair =>
+      obtain ⟨tx', fields'⟩ := pair
+      rw [← signsAll_spec]
+      cases checked : signsAll fields' with
+      | error e =>
+        simp only [valid, checked, bind, Except.bind, ite_true, reduceCtorEq, false_iff, Except.ok.injEq,
+          Prod.mk.injEq, not_and, and_imp, true_implies]
+        rintro - rfl
+        simp [checked]
+      | ok _ =>
+        simp only [valid, checked, bind, Except.bind, ite_true, pure, Except.pure, Except.ok.injEq,
+          Prod.mk.injEq, true_and]
+        constructor
+        · rintro ⟨rfl, rfl⟩
+          exact ⟨⟨rfl, rfl⟩, checked⟩
+        · exact (·.1)
+  · simp [valid, bind, Except.bind]
 
 private theorem ceiling_spec (allow : Bool) (tx : Transaction) (fee : Nat) :
     withinCeiling allow tx fee = .ok () ↔
@@ -67,33 +108,34 @@ theorem created_highFee (tx : Transaction) (total fee : Nat) (text : String)
   simp [created, show Psbt.totalOut tx ≤ total by omega,
     show total - Psbt.totalOut tx = fee by omega, withinCeiling, high, bind, Except.bind]
 
-/-- A returned PSBT parses and spends exactly the inputs and outputs requested. -/
+/-- A returned PSBT parses, asks for no signature that leaves the transaction open, and spends exactly the
+inputs and outputs requested. -/
 theorem exact_spec (net : Option Address.Network) (inputs : Array CoreRpc.Input)
     (outputs : Array (String × Amount)) (text : String) (tx : Transaction)
     (fields : List Psbt.InputFields) :
     exact net inputs outputs text = .ok (tx, fields) ↔
-      (Base64.decode text).isSome = true ∧ PsbtCli.inspect text = .ok (tx, fields) ∧
+      (Base64.decode text).isSome = true ∧ PsbtCli.inspect text = .ok (tx, fields) ∧ SignsAll fields ∧
       (net.bind (request · inputs outputs)).any (Psbt.matchesRequest .exact · tx) = true := by
   unfold exact
   cases seen : inspected text with
   | error e =>
     simp only [bind, Except.bind, reduceCtorEq, false_iff]
-    rintro ⟨valid, parsed, -⟩
-    have impossible := (inspected_spec).2 ⟨valid, parsed⟩
+    rintro ⟨valid, parsed, all, -⟩
+    have impossible := (inspected_spec).2 ⟨valid, parsed, all⟩
     rw [seen] at impossible
     cases impossible
   | ok pair =>
     obtain ⟨actual, actualFields⟩ := pair
-    obtain ⟨valid, parsed⟩ := inspected_spec.mp seen
+    obtain ⟨valid, parsed, all⟩ := inspected_spec.mp seen
     simp only [bind, Except.bind, pure, Except.pure, valid, parsed, true_and, Except.ok.injEq,
       Prod.mk.injEq]
     by_cases same : (net.bind (request · inputs outputs)).any
         (Psbt.matchesRequest .exact · actual) = true
     · simp [matched, same, and_assoc]
       rintro rfl rfl
-      exact same
+      exact ⟨all, same⟩
     · simp [matched, same]
-      rintro rfl rfl
+      rintro rfl rfl -
       simpa using same
 
 /-- Creation uses a stated total only if the PSBT justifies it, and treats absent
@@ -167,13 +209,14 @@ private theorem fee_bound {raw : Json} {fee : Nat} (ok : fundedFee raw = .ok fee
         · cases ok
 
 /-- Funded creation checks the funded transaction against its request, including change,
-and checks the node's fee against the input and output amounts. -/
+checks the node's fee against the input and output amounts, and accepts no input that asks for a signature
+which leaves the transaction open. -/
 theorem funded_spec (net : Option Address.Network) (allow : Bool) (inputs : Array CoreRpc.Input)
     (outputs : Array (String × Amount)) (change : Option String) (raw : Json) (result : Result)
     (ok : funded net allow inputs outputs change raw = .ok result) :
     ∃ tx fields total network req script pos, ∃ idx : Int,
       net = some network ∧ raw.getObjValAs? String "psbt" = .ok result.psbt ∧
-      PsbtCli.inspect result.psbt = .ok (tx, fields) ∧
+      PsbtCli.inspect result.psbt = .ok (tx, fields) ∧ SignsAll fields ∧
       request network inputs outputs = some req ∧ Psbt.totalIn? tx fields = some total ∧
       fundedFee raw = .ok result.feeSats ∧ Psbt.totalOut tx + result.feeSats = total ∧
       result.feeSats ≤ 18446744073709551615 ∧
@@ -234,7 +277,7 @@ theorem funded_spec (net : Option Address.Network) (allow : Bool) (inputs : Arra
                             Psbt.matchesRequest (.funded script pos) req tx = true := by
                           simpa [Option.any_eq_true] using matchReq
                         refine ⟨tx, fields, total, network, req, script, pos, idx, rfl, rfl,
-                          (inspected_spec.mp seen).2, asked, justified, rfl, sum,
+                          (inspected_spec.mp seen).2.1, (inspected_spec.mp seen).2.2, asked, justified, rfl, sum,
                           fee_bound paid, (ceiling_spec _ _ _).mp ceiling, fits,
                           script_spec decoded, rfl, rfl, ?_, ?_, (fundedPosition_spec _ _ _).mp position⟩
                         · rcases (fundedPosition_spec _ _ _).mp position with
@@ -364,7 +407,7 @@ theorem funded_refused (net : Option Address.Network) (allow : Bool) (inputs : A
     (outputs : Array (String × Amount)) (change : Option String) (raw : Json)
     (invalid : net = none ∨ ∃ text tx fields,
       raw.getObjValAs? String "psbt" = .ok text ∧ PsbtCli.inspect text = .ok (tx, fields) ∧
-      ((raw.getObjValAs? Int "changepos").isOk = false ∨
+      (¬ SignsAll fields ∨ (raw.getObjValAs? Int "changepos").isOk = false ∨
         (∃ idx : Int, raw.getObjValAs? Int "changepos" = .ok idx ∧ idx ≠ -1 ∧
           (idx < 0 ∨ tx.outputs.size ≤ idx.toNat)) ∨ Psbt.totalIn? tx fields = none ∨
         ∃ total fee, Psbt.totalIn? tx fields = some total ∧ fundedFee raw = .ok fee ∧
@@ -374,7 +417,7 @@ theorem funded_refused (net : Option Address.Network) (allow : Bool) (inputs : A
   cases outcome : funded net allow inputs outputs change raw with
   | error _ => rfl
   | ok result =>
-    obtain ⟨tx, fields, total, network, _, _, _, _, known, text, seen, _, justified,
+    obtain ⟨tx, fields, total, network, _, _, _, _, known, text, seen, all, _, justified,
       paid, sum, _, below, _, _, rawPos, _, _, _, position⟩ :=
       funded_spec net allow inputs outputs change raw result outcome
     exfalso
@@ -383,8 +426,9 @@ theorem funded_refused (net : Option Address.Network) (allow : Bool) (inputs : A
       cases unknown
     · obtain rfl := Except.ok.inj (text.symm.trans rawText)
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj (seen.symm.trans rawSeen))
-      rcases bad with missing | ⟨otherIdx, read, notSentinel, bounds⟩ | unjustified |
+      rcases bad with leavesOpen | missing | ⟨otherIdx, read, notSentinel, bounds⟩ | unjustified |
         ⟨otherTotal, fee, check, rawFee, wrong | ⟨forbidden, high⟩⟩
+      · exact leavesOpen all
       · rw [rawPos] at missing
         cases missing
       · obtain rfl := Except.ok.inj (rawPos.symm.trans read)

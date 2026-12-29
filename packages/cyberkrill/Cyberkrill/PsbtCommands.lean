@@ -236,11 +236,26 @@ def request (net : Address.Network) (inputs : Array CoreRpc.Input)
   if points.length = inputs.size ∧ payments.length = outputs.size then some ⟨points, payments⟩
   else none
 
-/-- The transaction a PSBT from the node signs. The spelling the node sent is checked before the
-parser trims it. -/
+/-- The first input whose hash type field asks the signer for anything but ALL (1) or DEFAULT (0), the
+types that cover the whole transaction: its position and that type. -/
+def openHashType (fields : List Psbt.InputFields) : Option (Nat × UInt32) :=
+  fields.zipIdx.findSome? fun (input, index) =>
+    input.sighashType.bind fun type => if type = 0 ∨ type = 1 then none else some (index, type)
+
+/-- Refuse a PSBT that asks for a signature which leaves part of the transaction open. -/
+def signsAll (fields : List Psbt.InputFields) : Except Error Unit :=
+  match openHashType fields with
+  | none => .ok ()
+  | some (index, type) => .error (.onchain <| s!"psbtSighashType: Input {index} of the node's PSBT asks " ++
+      s!"for a signature of hash type {PsbtCli.hashTypeText type}; only ALL (0x01) and DEFAULT (0x00) are accepted")
+
+/-- The transaction a PSBT from the node signs, when no input asks for a signature that leaves part of it
+open. The spelling the node sent is checked before the parser trims it. -/
 def inspected (psbt : String) : Except Error (Transaction × List Psbt.InputFields) := do
   unless (Base64.decode psbt).isSome do throw (.offline "psbtBase64")
-  PsbtCli.inspect psbt
+  let (tx, fields) ← PsbtCli.inspect psbt
+  signsAll fields
+  return (tx, fields)
 
 /-- Refuse a transaction that is not the one requested. -/
 def matched (mode : Psbt.Mode) (request : Option Psbt.Request) (tx : Transaction) : Except Error Unit :=

@@ -81,6 +81,7 @@ def main (args : List String) : IO UInt32 := do
       moveBoundaries
       signerDecode
       signerNode
+      signerHashTypes
       signerMove
       checkSignedPublished
       checkSignedChanges

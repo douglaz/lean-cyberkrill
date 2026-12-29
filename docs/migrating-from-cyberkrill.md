@@ -111,7 +111,8 @@ private files.
   in a version 0 PSBT.
 - `onchain-decode-psbt` gives an input a value only when the PSBT justifies it. `total_input_value`
   is `null` when an input has no value, and `fee` is `null` unless every input has one and the
-  inputs cover the outputs. The Reference prints 0 when the outputs exceed the inputs.
+  inputs cover the outputs. The Reference prints 0 when the outputs exceed the inputs. An input that asks
+  for a signature hash type has a `sighash_type`, which the Reference leaves out.
 - **The three commands that create PSBTs check Bitcoin Core's answer** before printing or writing
   anything:
   - `psbtRequestMismatch`: the PSBT is not the transaction asked for. All three require locktime
@@ -119,6 +120,7 @@ private files.
     with final sequences (`0xffffffff`), and the requested outputs.
     `onchain-create-funded-psbt` lets the wallet add inputs and choose sequences, and allows one
     change output at the position Core reports.
+  - `psbtSighashType`: an input asks for a signature of a hash type other than ALL or DEFAULT.
   - `psbtFeeMismatch`: the input values the PSBT carries do not give the fee reported, or a funded
     PSBT lacks an input value.
   - `duplicateInput`: an outpoint given twice, or once and again through a descriptor.

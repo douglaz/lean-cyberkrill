@@ -235,4 +235,28 @@ def signerMove : IO Unit := do
     ("selected_total_sats", 8000), ("output_sats", 7000)])
   IO.println "move-utxos plan and acceptance: 6/6"
 
+/-- The hash type a PSBT asks an input's signer for. All three commands take DEFAULT and ALL alone from a
+node, and the decoder shows any. The first input carries no such field. -/
+def signerHashTypes : IO Unit := do
+  let values := #[(coin 0xa1 0, Amount.ofSats 5000), (coin 0xa2 1, Amount.ofSats 3000)]
+  let (inputs, outputs) := (values.map (·.1), #[(address 5, Amount.ofSats 7000)])
+  let plan ← getOk "hash type plan" (absoluteMove values 1000)
+  for (type, name) in [(0x00, "DEFAULT"), (0x01, "ALL"), (0x02, "NONE"), (0x03, "SINGLE"),
+      (0x81, "ALL|ANYONECANPAY"), (0x82, "NONE|ANYONECANPAY"), (0x83, "SINGLE|ANYONECANPAY"), (0x04, "0x04"),
+      (0x101, "0x101")] do
+    let psbt := psbtText ⟨2, #[spend (txid 0xa1) 0, spend (txid 0xa2) 1], #[pay 7000 5], 0⟩ [[witness (pay 5000 1)],
+      [witness (pay 3000 1), ⟨recordKey KeyType.inSighashType, ⟨#[UInt8.ofNat type, UInt8.ofNat (type / 256), 0, 0]⟩⟩]]
+    let reply := Json.mkObj [("psbt", .str psbt), ("fee", CoreRpc.amountJson (.ofSats 1000)), ("changepos", toJson (-1 : Int))]
+    let judged := [(PsbtCommands.exact (some .regtest) inputs outputs psbt).map fun _ => (),
+      (PsbtCommands.funded (some .regtest) false inputs outputs none reply).map fun _ => (),
+      (MoveUtxos.accept (some .regtest) (address 5) false plan psbt).map fun _ => ()]
+    check s!"hash type {name} from a node" (judged.all fun
+      | .ok _ => type ≤ 1
+      | .error e => 1 < type && e.message.startsWith "psbtSighashType: Input 1 " &&
+          (e.message.splitOn (PsbtCli.hashTypeHex (.ofNat type))).length == 2)
+    let decoded ← getOk "hash type JSON" (Json.parse (← getOk "hash type PSBT" (PsbtCli.decode psbt .regtest)))
+    let shown ← getOk "decoded inputs" (decoded.getObjValAs? (Array Json) "inputs")
+    check s!"hash type {name} decoded"
+      (shown.map (fun input => (input.getObjValAs? String "sighash_type").toOption) == #[none, some name])
+
 end CyberkrillTests
