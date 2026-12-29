@@ -94,7 +94,7 @@ example : type_of% @MoveUtxos.readPrevout_spec = (∀ (reply : PsbtCommands.Inpu
 example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.Input × Amount)}
     {maximum feeRate fee : Option Amount} {selection : Array CoreRpc.Input × Amount}
     {weight : Nat} {p : MoveUtxos.Plan} {net : Option Address.Network}
-    {destination : String} {allow : Bool} {psbt : String} {result : PsbtCommands.Result},
+    {destination : String} {allow : Bool} {psbt : String} {result : MoveUtxos.Result},
     MoveUtxos.choose values maximum = .ok selection →
     MoveUtxos.plan selection weight feeRate fee = .ok p →
     MoveUtxos.accept net destination allow p psbt = .ok result →
@@ -104,7 +104,8 @@ example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.I
       (∀ entry ∈ chosen, entry.2.msat % 1000 = 0) ∧
       chosen.map (fun entry => PsbtCommands.outpoint entry.1) = (Psbt.outpoints tx).map some ∧
       (Psbt.outpoints tx).Nodup ∧ tx.outputs.size = 1 ∧
-      (Psbt.totalOut tx + result.feeSats) * 1000 = MoveUtxos.sum chosen) := rfl
+      (Psbt.totalOut tx + result.feeSats) * 1000 = MoveUtxos.sum chosen ∧
+      result.outputSats = Psbt.totalOut tx ∧ result.selectedSats * 1000 = MoveUtxos.sum chosen) := rfl
 
 /-! ## The invoice `ln-generate-invoice` hands on -/
 

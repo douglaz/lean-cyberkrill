@@ -311,6 +311,14 @@ def created (allowHighFee : Bool) (tx : Transaction) (total : Nat) (psbt : Strin
   withinCeiling allowHighFee tx feeSats
   return { psbt, feeSats, changePosition := .null }
 
+/-- The warning for a `--fee-rate` given to `onchain-create-psbt`, with the fee the PSBT pays and its rate
+at the size that `withinCeiling` predicts, rounded to a thousandth. -/
+def feeRateIgnored (tx : Transaction) (feeSats : Nat) : String :=
+  let vbytes := Fee.vbytes (Fee.estimateWeight tx.inputs.size tx.outputs.size)
+  let rate : Amount := ⟨(feeSats * 1000 + vbytes / 2) / vbytes⟩
+  "feeRateIgnored: --fee-rate sets no fee here. The command adds no change, so what the outputs leave is " ++
+    s!"the fee: {feeSats} sat, or {Augur.satText rate} sat/vB at the predicted size of {vbytes} vB"
+
 def fundedScript (net : Address.Network) : Option String → Except Error (Option ByteArray)
   | none => .ok none
   | some address => (Address.decodeScript net address).map some |>.mapError (fun _ => mismatch)
@@ -450,6 +458,9 @@ def fetch (client : CoreRpc.Client) (args : Args) (outputs : Array (String × Am
         | .ok none => match ← inputTotal client inputs with
           | .error e => return .error e
           | .ok total => pure total
-      return created args.allowHighFee tx total psbt
+      let result := created args.allowHighFee tx total psbt
+      if let (some _, .ok result) := (args.feeRate, result) then
+        client.warn (feeRateIgnored tx result.feeSats)
+      return result
 
 end Cyberkrill.PsbtCommands

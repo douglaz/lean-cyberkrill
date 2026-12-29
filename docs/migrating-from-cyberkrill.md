@@ -135,7 +135,12 @@ private files.
   ignores the flag there.
 - `fee_sats` of `onchain-create-psbt` is inputs less outputs, from the PSBT's input values or the
   node's answer for each input. The Reference prints 0, or with `--fee-rate` a prediction the PSBT
-  need not pay. `--fee-rate` is still accepted there and changes nothing.
+  need not pay. `--fee-rate` is still accepted there and changes nothing, with a warning (`feeRateIgnored`).
+- The JSON of `onchain-move-utxos` also has `selected_total_sats` and `output_sats`. With
+  [`--max-amount`](cli-usage.md#moving-coins) the port sends all the coins it took, less the fee, and warns
+  when they are worth more than the value (`maxAmountExceeded`). The Reference sends at most the value and
+  leaves the rest to the miner. A warning also names an output below the default dust limit
+  (`outputBelowDust`).
 - See [Signing](cli-usage.md#signing) for the hand-off to a signer.
 
 ### Lightning and LNURL

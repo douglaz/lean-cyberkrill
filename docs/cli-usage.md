@@ -156,8 +156,10 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
   list the coin with `onchain-list-utxos --addresses` and spend it as `--inputs txid:vout`.
 - `onchain-create-psbt` and `onchain-create-funded-psbt` spend **every** coin found at the addresses of a
   descriptor in `--inputs`. `onchain-create-psbt` adds no change, so each further coin adds its whole value
-  to the fee. Up to `v1.5.0` fewer indexes were searched, so the same request can now take more coins. Name
-  the coins as `txid:vout` to choose them, and check `fee_sats` before you sign.
+  to the fee. `--fee-rate` does not limit that: the command ignores it with a warning on stderr
+  (`feeRateIgnored`) that gives the fee the PSBT pays and its rate. Up to `v1.5.0` fewer indexes were
+  searched, so the same request can now take more coins. Name the coins as `txid:vout` to choose them, and
+  check `fee_sats` before you sign.
 - The three commands that create a PSBT also take **unconfirmed** coins of a descriptor, among them coins
   that Core calls unsafe because a stranger sent them and can still replace the payment. A PSBT that spends
   one is worthless if that happens. `onchain-list-utxos` shows only confirmed coins unless you give
@@ -491,6 +493,26 @@ Transport deadlines report `rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or a 
 in the transport error of an invoice request, a price feed or an Augur quote.
 An Augur response with a completed HTTP error status reports that status.
 
+## Moving coins
+
+`onchain-move-utxos` spends the coins named with `--inputs` to one `--destination`. Everything it takes is
+sent, less the fee: there is no change.
+
+**`--max-amount` does not limit what is sent.** Coins are taken largest first until their total reaches the
+value, and the last one is taken whole. So the amount sent can be far above the value: of coins of 5, 0.05
+and 0.05 BTC, `--max-amount 0.1btc` takes the one of 5 BTC and sends all of it. When all the coins together
+are worth less than the value, all are taken. To choose the coins yourself, name them as
+`--inputs txid:vout` and leave the flag out.
+
+The JSON holds `selected_total_sats`, what the coins taken are worth together, and `output_sats`, what the
+destination gets, beside `fee_sats`. Check them before you sign. Two warnings go to stderr, and the command
+goes on:
+
+- `maxAmountExceeded`: the coins taken are worth more than `--max-amount`. It names both amounts.
+- `outputBelowDust`: the output is below the dust limit that Bitcoin Core has by default for the
+  destination's script: 546 sat for P2PKH, 540 for P2SH, 294 for P2WPKH, and 330 for P2WSH and P2TR. Nodes
+  with that setting do not pass the transaction on.
+
 ## Signing
 
 The on-chain commands hold no keys. They build an unsigned PSBT through Bitcoin Core, decode PSBTs
@@ -595,9 +617,10 @@ What `fee_sats` reports (subject to the witness-only and node-value caveat below
 - `onchain-create-psbt`: inputs less outputs, from the PSBT's input values when present, or—since
   Core's `createpsbt` puts no values in a PSBT—by asking the node what each input is worth:
   `gettxout` for an unspent output, the mempool included, and otherwise `getrawtransaction`,
-  which for a spent output needs a node that indexes transactions (`-txindex`). When the node
-  knows neither, the command fails with the node's error. Each input amount must be in whole
-  satoshis. `--fee-rate` is accepted and changes nothing.
+  which for a spent output needs a node that indexes transactions (`-txindex`). From
+  `getrawtransaction` the value is that of the raw transaction, which must hash to the txid of the input.
+  When the node knows neither, the command fails with the node's error. Each input amount must be in whole
+  satoshis. `--fee-rate` changes nothing and gives the warning `feeRateIgnored`.
 - `onchain-create-funded-psbt`: the fee Core reports, checked against the input values the PSBT
   carries (for a witness-only input, the amount declared in its `witness_utxo` field). One that
   lacks a justified value on any input is refused.

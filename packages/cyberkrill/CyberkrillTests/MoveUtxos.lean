@@ -41,6 +41,17 @@ def moveBoundaries : IO Unit := do
       (["onchain-move-utxos", "--inputs", "a:0", "--destination", "destination", "--fee", "1sat", "-o", "json"] ++ extra)
     check ("move backend refusal " ++ error) (status == 1 && out.isEmpty && err.startsWith error &&
       (← events.get).isEmpty)
+  -- Coins of 5 and 3 sat are worth more than 7 sat and no more than 8.
+  for (cap, warned) in [(some 7999, true), (some 8000, false), (none, false)] do
+    check s!"move warning above --max-amount {cap}"
+      ((MoveUtxos.maxAmountExceeded (cap.map (⟨·⟩)) 8).any
+        (·.startsWith "maxAmountExceeded: The selected coins are worth 8 sat, above the --max-amount of 7 sat") == warned)
+  let hash := fun size => (⟨Array.replicate size 1⟩ : ByteArray)
+  for (name, script, limit) in [("P2PKH", Address.p2pkhScript (hash 20), 546),
+      ("P2SH", Address.p2shScript (hash 20), 540), ("P2WPKH", Address.witnessScript 0 (hash 20), 294),
+      ("P2WSH", Address.witnessScript 0 (hash 32), 330), ("P2TR", Address.witnessScript 1 (hash 32), 330)] do
+    check s!"move dust limit of {name}" ((MoveUtxos.outputBelowDust script limit).isNone &&
+      (MoveUtxos.outputBelowDust script (limit - 1)).any (·.startsWith "outputBelowDust:"))
   for value in ["1,23USD", "1e500USD"] do
     let parsed := parseCommand ["onchain-move-utxos", "--max-amount", value, "--help"]
     check "move malformed fiat before help" (match parsed with | .error (.amount .invalidNumber) => true | _ => false)
@@ -77,6 +88,6 @@ def moveBoundaries : IO Unit := do
       | .error e => e.message.startsWith error && (error != "rpcError:" || (e.message.splitOn "first").length == 2) &&
           (e.message.splitOn "gettxout: rpcHttp: HTTP 403").length == (if name == "not allowed" then 2 else 1)
       | .ok _ => false)
-  IO.println "move argument ordering, amount lookup and revealed script checks passed"
+  IO.println "move argument ordering, warnings, amount lookup and revealed script checks passed"
 
 end CyberkrillTests

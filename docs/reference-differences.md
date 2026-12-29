@@ -87,8 +87,10 @@ reason is one of these.
   is refused with `psbtRequestMismatch` after Core has answered.
 - `fee_sats` of `onchain-create-psbt` is inputs less outputs computed from the PSBT's input values
   (when present, trusting `witness_utxo` on witness-only inputs) or from the node's UTXO/transaction
-  lookup. The Reference prints 0, or with `--fee-rate` a prediction that the PSBT need not pay.
-  `--fee-rate` is still accepted there and changes nothing. Outputs worth more than the inputs are
+  lookup. A value from `getrawtransaction` is read from the raw transaction, and an answer whose
+  transaction does not have the txid asked for is refused. The Reference prints 0, or with `--fee-rate` a
+  prediction that the PSBT need not pay. `--fee-rate` is still accepted there and changes nothing, with a
+  warning that gives the fee paid (`feeRateIgnored`). Outputs worth more than the inputs are
   refused with `insufficientFunds`, and an input whose value the node cannot give fails with the
   node's error.
 - An outpoint given twice, or once and again through a descriptor, is refused with
@@ -106,6 +108,11 @@ reason is one of these.
   refuses the node's answer when that transaction does not have the txid asked for. From a node that cannot
   give the transaction, one without `txindex`, it takes them from `gettxout` when the coin is unspent. The
   Reference always needs the previous transaction and uses the value the node decoded.
+- The JSON of `onchain-move-utxos` has two more fields, `selected_total_sats` and `output_sats`. Both
+  programs take coins largest first until `--max-amount` is reached, the last one whole. The port sends all
+  it took, less the fee, and warns when that is more than the value given (`maxAmountExceeded`). The Reference
+  sends at most the value and leaves the rest to the miner as fee. The port also warns when the output is
+  below Bitcoin Core's default dust limit (`outputBelowDust`).
 - When a descriptor in `--inputs` of `onchain-create-funded-psbt` is multipath, change goes to
   [its second branch](cli-usage.md#where-change-goes) or the command is refused. The Reference leaves the
   choice to Core's wallet when it finds no change address. Without a multipath descriptor, both do.

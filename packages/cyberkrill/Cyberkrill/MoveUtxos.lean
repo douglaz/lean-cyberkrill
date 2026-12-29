@@ -97,17 +97,43 @@ def withinCeiling (allowHighFee : Bool) (weight feeSats : Nat) : Except Error Un
   if !allowHighFee && feeSats > Fee.ceilingRate * Fee.vbytes weight then .error PsbtCommands.feeTooHigh
   else .ok ()
 
+/-- The command's answer: beside the PSBT and its fee, what the selected coins are worth together and what
+the destination gets of it. -/
+structure Result extends PsbtCommands.Result where
+  selectedSats : Nat
+  outputSats : Nat
+
+def Result.json (result : Result) (quote : Option Augur.Quote := none) : Json :=
+  (result.toResult.json quote).setObjVal! "selected_total_sats" (toJson result.selectedSats)
+    |>.setObjVal! "output_sats" (toJson result.outputSats)
+
 /-- The command's answer once the node's PSBT spends exactly the selected inputs, in order, to
 the destination alone, for exactly the planned amount. A PSBT that carries its inputs' values
 must agree on their total. -/
 def accept (net : Option Address.Network) (destination : String) (allowHighFee : Bool)
-    (plan : Plan) (psbt : String) : Except Error PsbtCommands.Result := do
+    (plan : Plan) (psbt : String) : Except Error Result := do
   let (tx, fields) ← PsbtCommands.exact net plan.selected #[(destination, plan.output)] psbt
   match ← PsbtCommands.checkedTotalIn? tx fields with
   | some total => unless total * 1000 = plan.total.msat do throw PsbtCommands.feeMismatch
   | none => pure ()
   withinCeiling allowHighFee plan.weight (plan.fee.msat / 1000)
-  return { psbt, feeSats := plan.fee.msat / 1000, changePosition := .null }
+  return {
+    psbt, feeSats := plan.fee.msat / 1000, changePosition := .null
+    selectedSats := plan.total.msat / 1000, outputSats := plan.output.msat / 1000 }
+
+/-- The warning for a selection worth more than `--max-amount`. -/
+def maxAmountExceeded (maximum : Option Amount) (selectedSats : Nat) : Option String := do
+  let cap ← maximum
+  guard (cap.msat < selectedSats * 1000)
+  return s!"maxAmountExceeded: The selected coins are worth {selectedSats} sat, above the --max-amount of " ++
+    s!"{cap.msat / 1000} sat, and all of it is sent, less the fee"
+
+/-- The warning for an output below the default dust limit of its script. -/
+def outputBelowDust (script : ByteArray) (outputSats : Nat) : Option String := do
+  let limit := Fee.dustLimit script
+  guard (outputSats < limit)
+  return s!"outputBelowDust: The output of {outputSats} sat is below {limit} sat, the dust limit for the " ++
+    "destination in Bitcoin Core's default settings, so most nodes do not pass the transaction on"
 
 structure Prevout where
   script : ByteArray
@@ -191,7 +217,7 @@ private def predictInput (client : CoreRpc.Client) (prevout : Prevout) (byRate :
 /-- Expand and fetch every input before selection, retaining one supplied
 client, exact values and the original lookup order. -/
 def fetch (client : CoreRpc.Client) (args : Args) (maximum : Option Amount) :
-    IO (Except Error PsbtCommands.Result) := ExceptT.run do
+    IO (Except Error Result) := ExceptT.run do
   let inputs ← ExceptT.mk (PsbtCommands.expand client args.inputs)
   let mut values := #[]
   let mut prevouts : Std.HashMap (String × Nat) Prevout := {}
@@ -210,11 +236,15 @@ def fetch (client : CoreRpc.Client) (args : Args) (maximum : Option Amount) :
       throw (.onchain s!"unknownInputSize: Cannot predict the size of input {input.txid}:{input.vout}; give the total with --fee")
     sizes := size.getD Fee.p2wpkhSize :: sizes
   let net := (PsbtCli.network args.network).toOption
-  let outputSize := (net.bind fun network =>
-    (Address.decodeScript network args.destination).toOption.map ByteArray.size).getD 22
+  let script := net.bind fun network => (Address.decodeScript network args.destination).toOption
+  let outputSize := (script.map ByteArray.size).getD 22
   let planned ← plan selection (Fee.transactionWeight sizes [outputSize]) args.feeRate args.fee
   let psbt ← ExceptT.mk <| (client.createPsbt planned.selected #[(args.destination, planned.output)]).map
     (·.mapError (fun e => .onchain e.message))
-  accept net args.destination args.allowHighFee planned psbt
+  let result ← ExceptT.mk (pure (accept net args.destination args.allowHighFee planned psbt))
+  for text in (maxAmountExceeded maximum result.selectedSats).toList ++
+      (script.bind (outputBelowDust · result.outputSats)).toList do
+    client.warn text
+  return result
 
 end Cyberkrill.MoveUtxos

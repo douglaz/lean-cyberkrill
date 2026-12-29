@@ -72,6 +72,7 @@ private def refused {α : Type} (code : String) : Except Error α → Bool
 private def feeOf : Except Error PsbtCommands.Result → Option Nat
   | .ok result => some result.feeSats
   | .error _ => none
+private def movedFee (result : Except Error MoveUtxos.Result) : Option Nat := feeOf (result.map (·.toResult))
 private def isWholeSatError {α : Type} : Except Error α → Bool
   | .error .wholeSatRequired => true
   | _ => false
@@ -226,8 +227,12 @@ def signerMove : IO Unit := do
     let plan ← absoluteMove rich sats
     MoveUtxos.accept (some .regtest) (address 5) allow plan (bare ⟨2, spends, #[pay (2005000 - sats) 5], 0⟩)
   check "move: a fee above 10000 sat/vB is refused unless allowed"
-    (feeOf (costly false 1780000) == some 1780000 && refused "feeTooHigh" (costly false 1780001) &&
-      feeOf (costly true 1780001) == some 1780001)
-  IO.println "move-utxos plan and acceptance: 5/5"
+    (movedFee (costly false 1780000) == some 1780000 && refused "feeTooHigh" (costly false 1780001) &&
+      movedFee (costly true 1780001) == some 1780001)
+  let moved ← getOk "move result" (accept ⟨2, spends, #[pay 7000 5], 0⟩)
+  check "move: the result names the selected total and the output" (moved.json == Json.mkObj [
+    ("psbt", .str moved.psbt), ("fee_sats", 1000), ("change_position", .null),
+    ("selected_total_sats", 8000), ("output_sats", 7000)])
+  IO.println "move-utxos plan and acceptance: 6/6"
 
 end CyberkrillTests

@@ -286,6 +286,11 @@ example : Fee.inputSize wrapMulti (some wpkh) = none ∧ Fee.inputSize wrapWpkh 
 example : Fee.inputSize (multi ++ ⟨#[0]⟩) = none ∧
     Fee.inputSize ⟨#[0x52] ++ key ++ #[0x51, 0xae]⟩ = none := by decide
 
+-- Bitcoin Core's default dust limits: P2PKH, P2SH, P2WPKH, P2WSH and P2TR.
+example : [Address.p2pkhScript program20, wrapWpkh, wpkh, wsh,
+    Address.witnessScript 1 ⟨Array.replicate 32 1⟩].map Fee.dustLimit = [546, 540, 294, 330, 330] := by
+  decide +kernel
+
 example : Fee.transactionWeight [⟨107, none⟩, ⟨0, some 108⟩] [34] = 1079 := by decide
 set_option maxRecDepth 2048 in
 example : Fee.transactionWeight (List.replicate 253 ⟨0, none⟩) (List.replicate 253 253) =

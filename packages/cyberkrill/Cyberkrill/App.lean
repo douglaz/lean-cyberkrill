@@ -73,7 +73,7 @@ private def psbtFlags (funded : Bool) : Array Cli.Flag :=
     ⟨none, "inputs", "Repeatable txid:vout or output descriptor", String⟩,
     ⟨none, "outputs", "Required comma-separated address:amount entries", String⟩,
     ⟨none, "fee-rate", if funded then "Optional rate with an explicit Bitcoin unit, for example 2.5sats"
-      else "Accepted and ignored: fee_sats is the fee the PSBT pays, inputs less outputs", String⟩,
+      else "Ignored with a warning: no change is added, so the fee is what the outputs leave", String⟩,
     allowHighFee funded,
     ⟨some "o", "output", "Write JSON to a file", String⟩,
     ⟨none, "psbt-output", "Write raw Base64 PSBT without a newline", String⟩] ++
@@ -96,7 +96,8 @@ private def parser : Cli.Cmd :=
           ⟨none, "network", "mainnet (default), bitcoin, testnet, signet or regtest", String⟩,
           ⟨none, "inputs", "Required repeatable txid:vout or output descriptor", String⟩,
           ⟨none, "destination", "Required sole destination", String⟩,
-          ⟨none, "max-amount", "Selection threshold, floored to whole sats; bare values are BTC", String⟩,
+          ⟨none, "max-amount", "Take coins largest first until their total reaches this value, the last one whole, and send " ++
+            "all of them: the amount sent can be far above it. Floored to whole sats; bare values are BTC", String⟩,
           ⟨none, "fee-rate", "Rate with an explicit Bitcoin unit, for example 2.5sats", String⟩,
           ⟨none, "fee", "Absolute fee with an explicit Bitcoin unit, for example 1000sats", String⟩,
           allowHighFee true,
@@ -607,7 +608,7 @@ structure Services where
   coreClient : RpcFlags → IO CoreRpc.Client := CoreRpc.Client.ofFlags
   listUtxos : CoreRpc.Client → ListUtxos.Args → Option Frozenkrill.Wallet → IO (Except CoreRpc.Error Json) := ListUtxos.fetch
   psbt : CoreRpc.Client → PsbtCommands.Args → Array (String × Bitcoin.Amount) → IO (Except Error PsbtCommands.Result) := PsbtCommands.fetch
-  move : CoreRpc.Client → MoveUtxos.Args → Option Bitcoin.Amount → IO (Except Error PsbtCommands.Result) := MoveUtxos.fetch
+  move : CoreRpc.Client → MoveUtxos.Args → Option Bitcoin.Amount → IO (Except Error MoveUtxos.Result) := MoveUtxos.fetch
   /-- The path, the content and the paths of the files that the command read. -/
   writeOrdinaryFile : String → String → List String → IO Unit := fun path content inputs =>
     Cyberkrill.writeOrdinaryFile path content (String.intercalate "\x00" inputs) false
@@ -747,10 +748,8 @@ private def ordinaryOutput (text : String) (path : Option String) (stdoutNewline
   | none => { stdout := text ++ if stdoutNewline then "\n" else "" }
   | some path => { ordinaryFile := some (path, text) }
 
-private def psbtOutput (result : PsbtCommands.Result) (quote : Option Augur.Quote)
-    (report raw : Option String) : Output :=
-  { ordinaryOutput (result.json quote).pretty report false with
-    rawPsbtFile := raw.map (·, result.psbt) }
+private def psbtOutput (json : Lean.Json) (psbt : String) (report raw : Option String) : Output :=
+  { ordinaryOutput json.pretty report false with rawPsbtFile := raw.map (·, psbt) }
 
 private def lightningInput (services : Services) (input : Option String) (fromFile : Bool) :
     IO (Except Error String) := do
@@ -904,7 +903,7 @@ def execute (version : String) (services : Services)
     let args := { args with feeRate := (quote.map (·.rate)).or args.feeRate }
     match ← services.move client args maximum with
     | .error e => return .error e
-    | .ok result => return .ok (psbtOutput result quote args.output args.psbtOutput)
+    | .ok result => return .ok (psbtOutput (result.json quote) result.psbt args.output args.psbtOutput)
   | .createPsbt args => do
     if let .error error := ← checkOutputs args.output args.psbtOutput then return .error error
     if args.augur.isSome then
@@ -933,7 +932,7 @@ def execute (version : String) (services : Services)
     let args := { args with feeRate := (quote.map (·.rate)).or args.feeRate }
     match ← services.psbt client args outputs with
     | .error e => return .error e
-    | .ok result => return .ok (psbtOutput result quote args.output args.psbtOutput)
+    | .ok result => return .ok (psbtOutput (result.json quote) result.psbt args.output args.psbtOutput)
   | .listUtxos args => do
     unless ← plausibleOutputPath args.output do return .error .outputFailure
     unless ListUtxos.networkValid args.network do

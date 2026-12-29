@@ -241,8 +241,10 @@ private theorem exact_ok {net : Option Address.Network} {inputs : Array CoreRpc.
     · simp [seen, b, bind, Except.bind] at h
 
 private theorem accept_ok {net : Option Address.Network} {destination : String} {allow : Bool} {p : Plan}
-    {psbt : String} {result : PsbtCommands.Result} (h : accept net destination allow p psbt = .ok result) :
-    result = { psbt, feeSats := p.fee.msat / 1000, changePosition := .null } ∧
+    {psbt : String} {result : Result} (h : accept net destination allow p psbt = .ok result) :
+    result = {
+        psbt, feeSats := p.fee.msat / 1000, changePosition := .null
+        selectedSats := p.total.msat / 1000, outputSats := p.output.msat / 1000 } ∧
       ∃ tx fields, PsbtCommands.exact net p.selected #[(destination, p.output)] psbt = .ok (tx, fields) := by
   unfold accept at h
   cases seen : PsbtCommands.exact net p.selected #[(destination, p.output)] psbt with
@@ -312,11 +314,11 @@ private theorem map_of_filterMap {α β : Type} (f : α → Option β) :
 node's PSBT, it has locktime zero and final input sequences. Every chosen input is in whole
 satoshis, the transaction spends exactly those chosen inputs in order and each with a distinct
 outpoint, and its one output and the fee reported add up to exactly the values that `plan` was given
-for those chosen inputs. -/
+for those chosen inputs. The answer names that output and that total. -/
 theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum feeRate fee : Option Amount}
     {selection : Array CoreRpc.Input × Amount} {weight : Nat} {p : Plan}
     {net : Option Address.Network} {destination : String} {allow : Bool} {psbt : String}
-    {result : PsbtCommands.Result}
+    {result : Result}
     (chosenInputs : choose values maximum = .ok selection)
     (planned : plan selection weight feeRate fee = .ok p)
     (accepted : accept net destination allow p psbt = .ok result) :
@@ -327,7 +329,8 @@ theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum fee
       (∀ entry ∈ chosen, entry.2.msat % 1000 = 0) ∧
       chosen.map (fun entry => PsbtCommands.outpoint entry.1) = (outpoints tx).map some ∧
       (outpoints tx).Nodup ∧ tx.outputs.size = 1 ∧
-      (totalOut tx + result.feeSats) * 1000 = sum chosen := by
+      (totalOut tx + result.feeSats) * 1000 = sum chosen ∧
+      result.outputSats = totalOut tx ∧ result.selectedSats * 1000 = sum chosen := by
   obtain ⟨apart, allWhole, tookSelection⟩ := choose_ok chosenInputs
   obtain ⟨plannedSelection, settled, sent⟩ := plan_ok planned
   obtain ⟨rfl, tx, fields, node⟩ := accept_ok accepted
@@ -370,7 +373,8 @@ theorem accept_conserves {values : Array (CoreRpc.Input × Amount)} {maximum fee
         have conserved := ((computeOutput_spec _ _ _).mp sent).1
         rw [total] at conserved
         simp only at conserved ⊢
-        rw [amounts]
+        rw [amounts, total]
+        dsimp only
         omega
     · simp [script, whole] at one
 
