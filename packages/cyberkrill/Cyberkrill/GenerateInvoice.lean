@@ -13,11 +13,15 @@ open Lean
 private def lnurlError (e : Lightning.LnurlError) : Error :=
   .lightning ((reprStr e).replace "Lightning.LnurlError." "")
 
+/-- A URL up to its query, which names neither the scheme nor the host. `Lnurl.parseUrl` takes time quadratic
+in the number of query fields, and a service chooses how many its callback has. -/
+def beforeQuery (url : String) : String := String.ofList (url.toList.takeWhile (· != '?'))
+
 /-- Whether HTTPS has been used once `url` is asked, where `secured` says whether it was before. After an
 HTTPS request a URL with any other scheme is refused: whoever is on the path of a plain request could
 answer it with an invoice of their own. The error names the host alone. -/
 def staysSecure (secured : Bool) (url : String) : Except Error Bool :=
-  match Lightning.Lnurl.parseUrl url with
+  match Lightning.Lnurl.parseUrl (beforeQuery url) with
   | .error e => .error (lnurlError e)
   | .ok parts =>
     if parts.scheme = "https" then .ok true

@@ -75,7 +75,8 @@ def generateInvoiceComment : IO Unit := do
       match result with | .error e => (e.message.splitOn error).length == 2 | .ok _ => false)
 
 /-- After an HTTPS request neither a callback nor a redirect goes over plain HTTP, and the refusal names the
-host alone. A service asked over plain HTTP from the start may go on so. -/
+host alone. A service asked over plain HTTP from the start may go on so. The kernel cannot run
+`Lnurl.parseUrl`, so what `staysSecure` lets through and what it refuses is run here. -/
 def generateInvoiceSecure : IO Unit := do
   let refusal := fun host =>
     s!"lnurlInsecureUrl: After an HTTPS request, {host} is not asked over plain HTTP: Invalid Lightning input"
@@ -91,6 +92,9 @@ def generateInvoiceSecure : IO Unit := do
       | .ok now, .ok later => now == later
       | .error e, .error message => e.message == message
       | _, _ => false)
+  -- As many query fields as a reply can hold: takes minutes if the check decodes them.
+  let fields := String.intercalate "&" ((List.range 100000).map fun i => s!"k{i}=v")
+  check "a callback with 100000 query fields" (GenerateInvoice.staysSecure true ("https://a.example/?" ++ fields) matches .ok true)
   let asked ← IO.mkRef 0
   for (secured, callback, sent) in [(true, "http://wallet.example/cb", 0), (true, "https://wallet.example/cb", 1),
       (false, "http://wallet.example/cb", 1)] do

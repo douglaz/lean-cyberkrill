@@ -117,7 +117,8 @@ example : type_of% @GenerateInvoice.verifyInvoice_spec = (∀ (now : Nat) (amoun
         parts.description = some (.inr (Sha256.sha256String metadata).bytes)) := rfl
 
 example : type_of% @GenerateInvoice.staysSecure_spec = (∀ (secured : Bool) (url : String) (now : Bool),
-    GenerateInvoice.staysSecure secured url = .ok now ↔ ∃ parts, Lightning.Lnurl.parseUrl url = .ok parts ∧
+    GenerateInvoice.staysSecure secured url = .ok now ↔ ∃ parts,
+      Lightning.Lnurl.parseUrl (GenerateInvoice.beforeQuery url) = .ok parts ∧
       (parts.scheme = "https" ∧ now = true ∨
         parts.scheme ≠ "https" ∧ secured = false ∧ now = false)) := rfl
 
