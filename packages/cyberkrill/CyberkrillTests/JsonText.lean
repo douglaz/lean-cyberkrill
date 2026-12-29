@@ -9,10 +9,10 @@ open Lean Cyberkrill JsonText
 
 /-- The schema checks scan the text themselves and take the value from `Lean.Json.parse`, so
 the scanner, the syntax reader and `Lean.Json.parse` must accept the same texts and read a
-string token alike. -/
+string token alike. Only an object with the same key twice is left to `Lean.Json.parse`. -/
 def jsonTextAgreement : IO Unit := do
   let texts := ["0", "-0", "1.5", "1e3", "1E-2", "01", "1.", ".5", "-", "+1", "1e", "true", "nul",
-    " [1, [2, {\"a\": null}], \"x\"] ", "[1,]", "[1 2]", "{\"a\":1,\"a\":2}", "{\"a\":1,}", "{a:1}",
+    " [1, [2, {\"a\": null}], \"x\"] ", "[1,]", "[1 2]", "{\"a\":1,\"b\":2}", "{\"a\":1,}", "{a:1}",
     "{\"a\" 1}", "\"\\ud83d\\ude00\"", "\"\\ud83d\"", "\"\\ude00x\"", "\"\\u00e9\\n\\/\"", "\"\\x\"",
     "\"\\u12g4\"", "\"open", "\"a\tb\"", "1 2", "", "[]", "{}", "{\"\\u0041\":[]}x", "1e+5",
     "1.5e-3", "1E+", "-01", "\"\\uD83D\\uDE00\"", "\"\\ud83d\\u0041\"", "\"\\udbff\\udfff\"",
@@ -30,6 +30,8 @@ def jsonTextAgreement : IO Unit := do
     if text.startsWith "\"" then
       check s!"JSON string read alike: {text}" ((tokenString text.toList).map Json.str == parsed)
   counted "JSON text agreement" texts.length 44
+  for text in ["{\"a\":1,\"a\":2}", "{\"a\":1,\"\\u0061\":1}", "[{\"x\":{\"b\":0,\"c\":0,\"b\":0}}]"] do
+    check s!"JSON key given twice refused: {text}" !(JsonBounds.parseText text).isOk
 
 /-- An export written here, with the wallet name and the version given. -/
 def frozenkrillText (wallet version : String) : String :=

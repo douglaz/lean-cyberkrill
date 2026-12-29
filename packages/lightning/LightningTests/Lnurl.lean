@@ -129,15 +129,13 @@ private def models : IO Unit := do
       (LnurlPayCallback.fromJson (← getOk "callback JSON" (Lean.Json.parse source)))
   IO.println "LNURL-pay callbacks: 3 accepted, 5 refused"
 
-/-- What survives `Lean.Json.parse`: a number keeps its decimal scale and the last
-duplicate key wins. -/
+/-- What survives `Lean.Json.parse`: a number keeps its decimal scale, and an object with the
+same key twice is refused. -/
 private def jsonNumbers : IO Unit := do
   for (raw, accepted) in [("1.0", false), ("1e3", true), ("1e0", true), ("1.0e1", true), ("-0", true)] do
     let parsed ← getOk "number JSON" (payRequest "maxSendable" (some raw))
     check s!"JSON number {raw}" ((LnurlPayRequest.fromJson parsed).isOk == accepted)
-  let parsed ← getOk "duplicate JSON" (payRequest "maxSendable" (some "1,\"maxSendable\":2"))
-  let out ← getOk "duplicate model" (LnurlPayRequest.fromJson parsed)
-  check "JSON duplicate key" (out.maxSendable.msat == 2)
+  check "JSON duplicate key" !(payRequest "maxSendable" (some "1,\"maxSendable\":2")).isOk
   IO.println "JSON numbers and duplicate key: 6/6"
 
 private def largeInputs : IO Unit := do

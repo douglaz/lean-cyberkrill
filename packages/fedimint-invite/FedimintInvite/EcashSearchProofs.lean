@@ -71,6 +71,7 @@ private theorem decodeGroups_prefix (fuel larger : Nat) (symbols more : List Nat
       | zero => simp at enough
       | succ larger =>
         rw [List.cons_append, decodeGroups, decodeGroups, ← List.cons_append]
+        dsimp only
         by_cases long : 8 ≤ (s :: ss).length
         · rw [List.take_append_of_le_length long, List.drop_append_of_le_length long]
           refine ih _ _ _ ?_

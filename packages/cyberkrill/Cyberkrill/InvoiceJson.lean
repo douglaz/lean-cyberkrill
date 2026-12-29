@@ -16,9 +16,9 @@ inductive Kind where
   | other
   deriving DecidableEq
 
-/-- Lexical numbers and repeated keys: `Lean.Json`'s value erases positive exponents and
-repeated keys, while the reference rejects them for typed unsigned fields and known struct
-fields. A scalar keeps its kind and its token; a string's token includes the quotes. -/
+/-- Lexical numbers and repeated keys: `Lean.Json`'s value erases positive exponents, which the
+reference rejects for typed unsigned fields, and its parser cannot be used in the proof that a
+known struct field is not repeated. A scalar keeps its kind and its token; a string's token includes the quotes. -/
 abbrev Syntax := JsonText.Syntax (Kind × List Char)
 
 /-- A scalar that is not a string: `true`, `false`, `null` or a number, as `Lean.Json` reads
@@ -149,7 +149,7 @@ def inviteField (field : String × Syntax) : Bool :=
       | _ => true)
 
 /-- Preserve serde's duplicate-field, integer-token and struct-sequence rules
-before the value parser discards lexical spelling and repeated object keys. -/
+before the value parser discards lexical spelling. -/
 def validateInviteSyntax (input : String) : Except Error Unit := do
   let some (root, rest) := parseSyntax input.toList | throw .invalidInvoiceJson
   unless (skip rest.1).isEmpty do throw .invalidInvoiceJson

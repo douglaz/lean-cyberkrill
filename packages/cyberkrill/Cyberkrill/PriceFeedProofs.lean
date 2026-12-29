@@ -43,7 +43,7 @@ private theorem quote_trans {a b c : Quote}
     have cb := le_trans ha ca (quote_le ab)
     simp only [quoteLE, Exact.lt, Exact.equal, Bool.or_eq_true, Bool.and_eq_true,
       decide_eq_true_eq, beq_iff_eq, Exact.le] at *
-    refine .inr ⟨eq, String.le_trans (b := b.source) ?_ ?_⟩
+    refine .inr ⟨eq, Std.le_trans (b := b.source) ?_ ?_⟩
     · exact ab.elim (fun lt => (Nat.not_lt_of_ge ba lt).elim) (·.2)
     · exact bc.elim (fun lt => (Nat.not_lt_of_ge cb lt).elim) (·.2)
 
@@ -53,7 +53,7 @@ private theorem quote_total (a b : Quote) : (quoteLE a b || quoteLE b a) = true 
   rcases Nat.lt_trichotomy (a.price.numerator * b.price.denominator)
     (b.price.numerator * a.price.denominator) with less | eq | greater
   · exact .inl (.inl less)
-  · exact (String.le_total a.source b.source).elim
+  · exact (Std.le_total (a := a.source) (b := b.source)).elim
       (fun h => .inl (.inr ⟨eq, h⟩)) (fun h => .inr (.inr ⟨eq.symm, h⟩))
   · exact .inr (.inl greater)
 

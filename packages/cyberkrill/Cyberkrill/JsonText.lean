@@ -5,12 +5,13 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 
 /-! # JSON text
 
-`Lean.Json` keeps neither repeated keys, the spelling of a number nor a lone UTF-16 surrogate, and
-its parser cannot be reasoned about. The commands that need those facts read the text a second
+`Lean.Json` keeps neither the spelling of a number nor a lone UTF-16 surrogate, and its parser
+cannot be reasoned about. The commands that need those facts read the text a second
 time with the total functions here, each of which stops because the remaining input gets shorter.
 
 `stringBody`, `number` and `value` follow `Lean.Json.Parser` (`strCore`, `num` and `anyCore`) step
-by step, limits included, so they accept and refuse the same text. -/
+by step, limits included, so they accept and refuse the same text, except that they leave the
+refusal of an object with the same key twice to `Lean.Json.parse`. -/
 
 namespace Cyberkrill.JsonText
 
