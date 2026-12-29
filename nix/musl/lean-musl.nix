@@ -1,7 +1,7 @@
 # Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 # Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 #
-# The Lean v4.35.0 toolchain built from source against musl, for the static v1 release
+# The Lean v4.37.1 toolchain built from source against musl, for the static v1 release
 # (plan.md section 3, "Static musl release task"). `nix build .#lean-musl` builds it; it is
 # a package and not a check, so `nix flake check` never builds it.
 #
@@ -10,8 +10,9 @@
 # - Everything Lean's CMake downloads is a fixed-output fetch, put where CMake looks for it
 #   (see the root CMakeLists.txt of the pinned source):
 #   - mimalloc v3.4.5, through FetchContent's FETCHCONTENT_SOURCE_DIR_MIMALLOC;
-#   - cadical rel-2.1.2, built here with Lean's own src/cadical.mk and handed over as -DCADICAL;
-#   - leantar v0.1.20, the upstream static musl binary, unpacked where CMake would unpack it.
+#   - cadical rel-3.0.1, built here with Lean's own src/cadical.mk and handed over as
+#     -DCADICAL (the program), -DCADICAL_LIB (the library Lean links) and -DCADICAL_INCLUDE_DIR;
+#   - leantar v0.1.22-pre2, the upstream static musl binary, unpacked where CMake would unpack it.
 # - One change to the Lean source (`postPatch`): the link flags Lean bakes into `leanc` and
 #   Lake name GMP, libuv and OpenSSL as `-l` flags instead of the `.so` paths CMake found, so
 #   the same flags resolve to static archives in a static link.
@@ -36,14 +37,14 @@ let
   s = pkgs.pkgsStatic // { gmp = gmpStatic; };
   cc = p.stdenv.cc;
 
-  version = "4.35.0";
+  version = "4.37.1";
 
-  # Tag v4.35.0.
+  # Tag v4.37.1.
   leanSrc = pkgs.fetchFromGitHub {
     owner = "leanprover";
     repo = "lean4";
-    rev = "eb6cafb7290e8bd5f2937522d8d804f58f02bafc";
-    hash = "sha256-WjyIRo2BvfnNq13r+YSnTc6VaYupKJIsgfQhFBMa0aU=";
+    rev = "6be762c4573d467cf3159beda61a8e74cc269a36";
+    hash = "sha256-hQrGbXoGd6/j2taKTGeY3XQ+clK5YFHYPHoQhDgBZms=";
   };
   # Tag v3.4.5, the GIT_TAG of FetchContent_Declare(mimalloc).
   mimallocSrc = pkgs.fetchFromGitHub {
@@ -52,18 +53,18 @@ let
     rev = "acf2fdd329f9dc2a7ffe3f12a133fe7175e39378";
     hash = "sha256-vNVZw2YsDkf0GcdFTNb/fXMQLQYvoc8P425LupPShpo=";
   };
-  # Tag rel-2.1.2, the GIT_TAG of ExternalProject_Add(cadical).
+  # Tag rel-3.0.1, the GIT_TAG of ExternalProject_Add(cadical).
   cadicalSrc = pkgs.fetchFromGitHub {
     owner = "arminbiere";
     repo = "cadical";
-    rev = "3ff42f04384489916f017acd6d5e7cbfa7257be7";
-    hash = "sha256-fhvQd/f8eaw7OA2/XoOTVOnQxSSxUvugu6VWo2nmpQ0=";
+    rev = "c60730422e758ef1cebe7aeddf2dda31c996bf04";
+    hash = "sha256-oHebG9VBtEnxmBpfP6A/f/UNIx2AXbLPs0NHPoNlZfY=";
   };
-  # LEANTAR_VERSION v0.1.20, the archive CMake's file(DOWNLOAD) asks for on x86_64 Linux.
-  leantarName = "leantar-v0.1.20-x86_64-unknown-linux-musl";
+  # LEANTAR_VERSION v0.1.22-pre2, the archive CMake's file(DOWNLOAD) asks for on x86_64 Linux.
+  leantarName = "leantar-v0.1.22-pre2-x86_64-unknown-linux-musl";
   leantarArchive = pkgs.fetchurl {
-    url = "https://github.com/digama0/leangz/releases/download/v0.1.20/${leantarName}.tar.gz";
-    hash = "sha256-F4mHhzHvvW61ZRXb5RH3g2VH3v3iN89eSynnjq7a64Y=";
+    url = "https://github.com/Kha/leangz/releases/download/v0.1.22-pre2/${leantarName}.tar.gz";
+    hash = "sha256-AawcZCY68ztSwwEKqnEcNGwaXnMbBGaTJlSUb1ZKtg0=";
   };
 
   # The libraries the baked link flags name: shared ones for the toolchain itself and for
@@ -115,9 +116,10 @@ let
       test -x leantar/${leantarName}/leantar
 
       # cadical, as ExternalProject_Add(cadical) builds it: src/cadical.mk inside the cadical
-      # source, which writes ../../cadical.
+      # source, which writes ../../cadical and ../../libcadical.a. The library goes into Lean's own
+      # shared libraries: position-independent, and not exported from them.
       make -C cadical/src/cadical -f "$PWD/../../src/cadical.mk" -j"$NIX_BUILD_CORES" \
-        CXX=c++ CXXFLAGS=-DNCLOSEFROM
+        CXX=c++ AR=ar CXXFLAGS="-DNCLOSEFROM -fPIC -fvisibility=hidden"
 
       # LEAN_PLATFORM_TARGET: CMake asks the compiler with a clang-only option, and gcc leaves
       # the triple that `lean --version` and Lake report empty.
@@ -126,7 +128,9 @@ let
         -DUSE_GITHASH=OFF -DSTRIP_BINARIES=OFF -DINSTALL_LICENSE=OFF \
         -DLEAN_PLATFORM_TARGET=${p.stdenv.hostPlatform.config} \
         -DFETCHCONTENT_SOURCE_DIR_MIMALLOC="$PWD/mimalloc/src/mimalloc" \
-        -DCADICAL="$PWD/cadical/cadical"
+        -DCADICAL="$PWD/cadical/cadical" \
+        -DCADICAL_LIB="$PWD/cadical/libcadical.a" \
+        -DCADICAL_INCLUDE_DIR="$PWD/cadical/src/cadical/src"
       runHook postConfigure
     '';
 
@@ -153,7 +157,7 @@ pkgs.runCommand "lean4-musl-${version}"
     # No glibc anywhere in what the toolchain needs at run time.
     disallowedRequisites = [ pkgs.stdenv.cc.libc ];
     passthru = {
-      inherit unwrapped mimallocSrc;
+      inherit unwrapped mimallocSrc cadicalSrc;
       staticLibDirs = libDirs s;
     };
     meta = unwrapped.meta // {

@@ -20,7 +20,7 @@ or provenance file beside them.
   `LICENSE-APACHE` (through `../../`). All seven packages report `"readmeFile": "README.md"`,
   their own README. Every package reports an empty
   `homepage`.
-- The docstring of `license` in Lake v4.35.0 (`Lake/Config/PackageConfig.lean`) still says
+- The docstring of `license` in Lake v4.37.1 (`Lake/Config/PackageConfig.lean`) still says
   Reservoir "currently only supports single identifier SPDX expressions". Reservoir's indexer
   ([leanprover/reservoir](https://github.com/leanprover/reservoir) @ `5c4ddb0`,
   `scripts/utils/repo.py`) still takes a package's licence from GitHub's `licenseInfo.spdxId`, so a
@@ -32,7 +32,7 @@ or provenance file beside them.
 ### Third-party notices and Phase 10b obligations
 
 The packages stay in one repository in `v1.7.0`, which uses the LGPL-3.0 §4(d)(0)
-source-to-relink route for GNU GMP 6.3.0, which the Lean 4.35.0 runtime links statically.
+source-to-relink route for GNU GMP 6.3.0, which Lean's runtime links statically.
 Build the release assets with `nix build .#release-bundle`.
 
 - `cyberkrill-v1.7.0-x86_64-linux-static` is the standalone static binary.
@@ -46,8 +46,8 @@ Build the release assets with `nix build .#release-bundle`.
 - `SHA256SUMS` covers the standalone binary and both archives. Run `sha256sum -c SHA256SUMS`
   from the bundle directory to verify them.
 
-Distribute the assets together with access to the application source at the `v1.7.0`
-tag. The tag supplies the source, build instructions and `flake.lock`. The release notice
+Distribute only assets built from the `v1.7.0` tag, together with access to the application
+source at that tag, which is where the release notice sends the reader. The tag supplies the source, build instructions and `flake.lock`. The release notice
 shows how to override the static GMP source in `flake.nix` and run
 `nix build .#cyberkrill-static` to relink with a modified library.
 

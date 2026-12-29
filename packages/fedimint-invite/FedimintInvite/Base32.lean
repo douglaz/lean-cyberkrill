@@ -156,7 +156,9 @@ private theorem groups_roundTrip (n : Nat) (bytes : List UInt8) (enough : bytes.
       cases fuel with
       | zero => rw [shape] at room; simp at room
       | succ fuel =>
-        rw [shape, decodeGroups, ← shape, split.1, split.2,
+        rw [shape, decodeGroups]
+        dsimp only
+        rw [← shape, split.1, split.2,
           group_roundTrip, ih _ ?_ _ ?_]
         · simp [List.append_assoc, List.take_append_drop]
         · have : all.length = bs.length + 1 := rfl

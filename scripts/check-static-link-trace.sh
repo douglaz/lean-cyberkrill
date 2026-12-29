@@ -32,8 +32,8 @@ archives=$(cut -f1 <<<"$members" | sort -u)
 grep -Eq '(^|/)liblck_native\.a$' <<<"$archives" ||
     { echo "no member of liblck_native.a was linked" >&2; exit 1; }
 count=$(awk 'NF {n++} END {print n+0}' <<<"$archives")
-[[ $count == 12 ]] ||
-    { echo "the static link took members from $count archives, expected 12" >&2; exit 1; }
+[[ $count == 13 ]] ||
+    { echo "the static link took members from $count archives, expected 13" >&2; exit 1; }
 
 # Lean's -lssl and -lcrypto resolve to these two paths. GNU ld prints both bare paths
 # even with zero members extracted. Every other mention of a denied archive fails.

@@ -5,12 +5,14 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 
 /-! # JSON text
 
-`Lean.Json` keeps neither repeated keys, the spelling of a number nor a lone UTF-16 surrogate, and
-its parser cannot be reasoned about. The commands that need those facts read the text a second
+`Lean.Json` keeps neither the spelling of a number nor a lone UTF-16 surrogate, and its parser
+cannot be reasoned about. The commands that need those facts read the text a second
 time with the total functions here, each of which stops because the remaining input gets shorter.
 
 `stringBody`, `number` and `value` follow `Lean.Json.Parser` (`strCore`, `num` and `anyCore`) step
-by step, limits included, so they accept and refuse the same text. -/
+by step, so they accept and refuse the same text, except that they leave three refusals to
+`Lean.Json.parse`: an object with the same key twice, nesting deeper than 10000 levels, and a
+positive exponent above 100000. -/
 
 namespace Cyberkrill.JsonText
 
@@ -222,7 +224,7 @@ private def afterExponent : List Char → Option (List Char)
   | cs => some cs
 
 /-- A number: what follows it. Like `Lean.Json`, it refuses a leading zero, a bare point, and a
-count of decimals or a positive exponent above the word size. -/
+count of decimals above the word size. A positive exponent above the word size is refused too. -/
 def number (cs : List Char) : Option (List Char) :=
   ((afterWhole (afterSign cs)).bind afterFraction).bind afterExponent
 

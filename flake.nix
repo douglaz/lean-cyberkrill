@@ -28,16 +28,17 @@
       };
       cc = pkgs.stdenv.cc;
 
-      # The official Lean v4.35.0 release, patched the way nixpkgs' elan patches toolchains:
+      # The official Lean v4.37.1 release, patched the way nixpkgs' elan patches toolchains:
       # set the ELF interpreter, and route lake/leanc through nix's cc so linking honours NIX_LDFLAGS.
       # The toolchain's link flags still name -lssl -lcrypto; they resolve to its own static
-      # archives, from which nothing here takes a member (scripts/check-native-deps.sh).
+      # archives, from which nothing here takes a member (packages/no_openssl.c,
+      # scripts/check-native-deps.sh).
       lean = pkgs.stdenv.mkDerivation {
         pname = "lean4-bin";
-        version = "4.35.0";
+        version = "4.37.1";
         src = pkgs.fetchurl {
-          url = "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst";
-          hash = "sha256-colZekRUMkbJInuMrlAXZ+CVzhf21Ei5X8So3Jcmj20=";
+          url = "https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst";
+          hash = "sha256-3TVNjxJBTePKnFMpDHDDj0JyvW1sm2Wdok/TQ4hzvqE=";
         };
         nativeBuildInputs = [ pkgs.zstd pkgs.patchelf ];
         dontConfigure = true;
@@ -240,7 +241,7 @@
         exec ${pkgs.bash}/bin/bash ${vmSuiteFiles}/run.sh "$@"
       '';
 
-      # Lean v4.35.0 built from source against musl, for the static v1 release. A package only:
+      # Lean v4.37.1 built from source against musl, for the static v1 release. A package only:
       # it is in no check, so `nix flake check` does not build it. See nix/musl/lean-musl.nix.
       # Use GMP's upstream xz archive for both the static link and the release bundle.
       gmpStatic = pkgs.pkgsStatic.gmp.overrideAttrs (old: {

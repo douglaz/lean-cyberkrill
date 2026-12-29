@@ -20,7 +20,7 @@ It is not published on Reservoir.
 | `Sha256.Hex.encodeChars` | Lower-case hex digits of a byte array |
 
 The implementation is copied from `pure-algebra/lean4-hash` at commit `ab7eda4` (MIT; the notice
-is in `Sha256/LICENSE-MIT`) and ported to Lean v4.35.0.
+is in `Sha256/LICENSE-MIT`) and ported to Lean v4.37.1.
 
 ## What is proved
 

@@ -12,7 +12,7 @@ lake build
 lake exe consumer
 ```
 
-It needs Lean v4.35.0 and nothing else: no C or Rust library and not the variable the two
+It needs Lean v4.37.1 and nothing else: no C or Rust library and not the variable the two
 binding packages read (`LCK_NATIVE_LIB_DIR`). `nix flake check` builds and runs it as
 `checks.x86_64-linux.consumer`, with the toolchain alone. `lake exe consumer` exits 1 when an
 answer is wrong.

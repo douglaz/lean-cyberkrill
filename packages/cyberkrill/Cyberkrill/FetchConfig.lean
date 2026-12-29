@@ -341,9 +341,9 @@ def peerUrl (key : String) (value : Json) : Except Error FedimintInvite.PeerUrl 
   return ⟨UInt16.ofNat peer, url, name⟩
 
 /-- The entries of `api_endpoints` in fedimintd's layout: under each peer id, an object with the
-guardian's URL and name. Operates on the parsed JSON object (identical raw object member names
-collapse during `Lean.Json.parse` before both hashing and command output, while distinct keys
-naming the same peer id, such as `"1"` and `"01"`, are rejected by `federationIdOf`). -/
+guardian's URL and name. Operates on the parsed JSON object: `Lean.Json.parse` refuses the same
+member name twice, and `federationIdOf` rejects distinct names of one peer id, such as `"1"` and
+`"01"`. -/
 def peerUrls (endpoints : Json) : Except Error (List FedimintInvite.PeerUrl) := do
   let .ok members := endpoints.getObj? | throw (failure "fmInvalidApiEndpoints")
   members.toList.mapM fun (key, value) => peerUrl key value

@@ -108,7 +108,7 @@ See the [migration guide](docs/migrating-from-cyberkrill.md) for changes that af
 
 ## Building and checking
 
-On x86_64 Linux, Nix provides the official Lean v4.35.0 toolchain and builds the Rust
+On x86_64 Linux, Nix provides the official Lean v4.37.1 toolchain and builds the Rust
 archives from `rust/Cargo.lock`.
 
 ```bash

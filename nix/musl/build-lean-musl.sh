@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build Lean v4.35.0 from source with nixpkgs' pkgsMusl stdenv (dynamic musl), outside the nix sandbox.
+# Build Lean v4.37.1 from source with nixpkgs' pkgsMusl stdenv (dynamic musl), outside the nix sandbox.
 # Probe recipe for the Phase 10 static release; the default build uses the official glibc release.
 #
 # Usage: nix develop .#musl -c nix/musl/build-lean-musl.sh <workdir> [<lean4-source-dir>]
-# The source defaults to the pinned v4.35.0 tree, fetched with `nix flake prefetch`.
+# The source defaults to the pinned v4.37.1 tree, fetched with `nix flake prefetch`.
 # The probe build took about 36 minutes.
 #
 # Not covered here, still needed for a static release (plan.md section 3):
@@ -13,7 +13,7 @@
 set -euo pipefail
 W=$1
 SRC=${2:-$(nix flake prefetch --json \
-  github:leanprover/lean4/eb6cafb7290e8bd5f2937522d8d804f58f02bafc \
+  github:leanprover/lean4/6be762c4573d467cf3159beda61a8e74cc269a36 \
   | sed -n 's/.*"storePath": *"\([^"]*\)".*/\1/p')}
 [ -d "$SRC" ] || { echo "lean4 source not found: $SRC" >&2; exit 1; }
 rm -rf "$W/src"; mkdir -p "$W"

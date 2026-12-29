@@ -8,7 +8,7 @@ vector) and avoid the ones it lists.
 
 ## Layout and commands
 
-- Seven Lake packages under `packages/` (see `README.md`), one flake, one toolchain (Lean v4.35.0,
+- Seven Lake packages under `packages/` (see `README.md`), one flake, one toolchain (Lean v4.37.1,
   official release packaged in `flake.nix`). Every lakefile is `lakefile.lean`.
 - Per package: `cd packages/<pkg> && nix develop -c lake build --wfail && nix develop -c lake test`.
 - Proof bar: `nix develop -c bash scripts/check-proof-bar.sh`; add `source` for the checks that run before

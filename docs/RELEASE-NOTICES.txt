@@ -1,6 +1,6 @@
 cyberkrill v1.7.0 static release
 
-This binary statically links GNU GMP 6.3.0, used by the Lean 4.35.0 runtime,
+This binary statically links GNU GMP 6.3.0, used by Lean's runtime,
 under the GNU Lesser General Public License, version 3 or later. See
 licenses/GPL-3.0.txt and licenses/LGPL-3.0.txt for the licence texts.
 The accompanying gmp-6.3.0.tar.xz is the unmodified source archive used

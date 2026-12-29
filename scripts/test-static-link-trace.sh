@@ -9,7 +9,7 @@ trace=$(mktemp)
 trap 'rm -- "$trace"' EXIT
 
 printf '%s\n' '(liblck_native.a)native.o' 'build/libcurl.adapter.o' "$openssl_dir/libssl.a" "$openssl_dir/libcrypto.a" > "$trace"
-for index in {1..11}; do
+for index in {1..12}; do
     printf 'libtest%s.a(member.o)\n' "$index" >> "$trace"
 done
 bash "$check" "$trace" "$openssl_dir"
