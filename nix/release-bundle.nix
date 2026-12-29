@@ -36,6 +36,7 @@ pkgs.runCommand "${name}-release-bundle" {
 
   install -Dm644 ${leanMusl.unwrapped.src}/LICENSE "$third_party/lean/LICENSE"
   install -Dm644 ${leanMusl.mimallocSrc}/LICENSE "$third_party/mimalloc/LICENSE"
+  install -Dm644 ${leanMusl.cadicalSrc}/LICENSE "$third_party/cadical/LICENSE"
   install -Dm644 ${lean4-cli}/LICENSE "$third_party/lean4-cli/LICENSE"
   install -Dm644 ${pkgsStatic.libuv.src}/LICENSE "$third_party/libuv/LICENSE"
   install -Dm644 ${pkgsStatic.libuv.src}/LICENSE-extra "$third_party/libuv/LICENSE-extra"

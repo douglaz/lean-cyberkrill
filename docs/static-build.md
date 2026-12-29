@@ -111,8 +111,8 @@ neither script runs in a check.
 - **How it links.** Lake builds the app with `musl-static-cc` as `LEAN_CC`. `LCK_NATIVE_LIB_DIR`
   names the musl build of the Rust static libraries (`nix build .#lck-native-static`, by nixpkgs'
   `pkgsStatic.rustPlatform`), and both binding lakefiles name `liblck_native.a` in it. The link
-  line is then the Lean module objects, the two C shims and `no_openssl.o`; `-llck_native` (once for each binding,
-  the same archive); and the toolchain's own flags: Lean's libraries, `-lstdc++`, and then
+  line is then the Lean module objects, the two C shims and `no_openssl.o`; `-llck_native` (once for
+  each binding, the same archive); and the toolchain's own flags: Lean's libraries, `-lstdc++`, and then
   `-lgmp -luv -lssl -lcrypto -lm -ldl -pthread`.
   The compiler adds `libgcc.a`, `libgcc_eh.a` (which also provides the unwinder Rust's standard
   library calls) and musl's `libc.a` last. The build prints the whole line.
@@ -124,7 +124,7 @@ neither script runs in a check.
   the link to resolve them. The link takes no member from either archive.
 - **What the build checks.** It links a second time with `-Wl,--trace,--trace`, requires the same
   bytes, prints each archive the link took members from with the number of members, requires a
-  member of `liblck_native.a` and exactly 12 archives, and refuses any member of `libsecp256k1.a`,
+  member of `liblck_native.a` and exactly 13 archives, and refuses any member of `libsecp256k1.a`,
   `liblck_secp.a`, `liblck_http.a`, `libssl.a`, `libcrypto.a`, `libcurl.a` or an archive libcurl
   used to bring (`libidn2.a`, `libunistring.a`, `libnghttp2.a`, `libnghttp3.a`,
   `libngtcp2*.a`, `libssh2.a`, `libpsl.a`, `libzstd.a`, `libbrotli*.a`, `libz.a`) and any glibc
@@ -163,11 +163,12 @@ neither script runs in a check.
 #### Linked archives
 
 The link takes members from these archives, all built by the pinned nixpkgs (musl, static) or,
-for Lean's, by `lean-musl`. [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md) derives from this list.
+for Lean's and CaDiCaL, by `lean-musl`. [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md) derives from this list.
 
 | Archives | From |
 |---|---|
 | `libInit.a`, `libStd.a`, `libLean.a`, `libleancpp.a`, `libleanrt.a` | Lean 4.37.1 |
+| `libcadical.a` | CaDiCaL 3.0.1, the solver behind Lean's `bv_decide`; no command uses it |
 | `libgmp.a` | GMP 6.3.0 |
 | `libuv.a` | libuv 1.52.1 |
 | `liblck_native.a` | The Rust workspace `rust/` (secp256k1 signing over k256, http-rust's crate), built by Rust 1.98.1 with the crates in its `Cargo.lock` and Rust's standard library |

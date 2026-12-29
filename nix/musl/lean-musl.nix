@@ -157,7 +157,7 @@ pkgs.runCommand "lean4-musl-${version}"
     # No glibc anywhere in what the toolchain needs at run time.
     disallowedRequisites = [ pkgs.stdenv.cc.libc ];
     passthru = {
-      inherit unwrapped mimallocSrc;
+      inherit unwrapped mimallocSrc cadicalSrc;
       staticLibDirs = libDirs s;
     };
     meta = unwrapped.meta // {

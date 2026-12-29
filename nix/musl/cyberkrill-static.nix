@@ -13,7 +13,7 @@
 # is on it. The toolchain's own link flags still end in `-lssl -lcrypto`, and `musl-static-cc`
 # keeps a static OpenSSL on the search path so they resolve; the link takes no member from either.
 # The build prints the link line and the archives the link took members from, requires members
-# of liblck_native.a and exactly 12 archives, rejects legacy archives and glibc paths in the raw
+# of liblck_native.a and exactly 13 archives, rejects legacy archives and glibc paths in the raw
 # trace, checks the binary (scripts/check-native-deps.sh --static), and runs it once.
 #
 # The libraries come from nixpkgs' pkgsStatic: musl, built static. Nix store paths compiled into

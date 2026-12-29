@@ -14,7 +14,7 @@ The GCC runtime licence and exception from the pinned GCC source are included as
 
 ## 1. The static release binary
 
-`nix build .#cyberkrill-static` links members from the [12 archives in the static build guide](docs/static-build.md#linked-archives).
+`nix build .#cyberkrill-static` links members from the [13 archives in the static build guide](docs/static-build.md#linked-archives).
 Each archive comes from one component below; the Rust crates inside `liblck_native.a` follow in their
 own table.
 
@@ -22,6 +22,7 @@ own table.
 |---|---|---|---|---|
 | `libInit.a`, `libStd.a`, `libLean.a`, `libleancpp.a`, `libleanrt.a` | [Lean 4](https://github.com/leanprover/lean4) v4.37.1 (`6be762c4573d467cf3159beda61a8e74cc269a36`) | Apache-2.0 | Per-file headers: Microsoft Corporation, Lean FRO, LLC, and other contributors | `LICENSE` (no `NOTICE` file) |
 | inside `libleanrt.a` | [mimalloc](https://github.com/microsoft/mimalloc) v3.4.5, compiled into Lean's runtime (`mimalloc.cpp.o`) | MIT | Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen | `LICENSE` |
+| `libcadical.a` | [CaDiCaL](https://github.com/arminbiere/cadical) 3.0.1, which Lean links | MIT | Copyright (c) 2016-2026 Armin Biere, Mathias Fleury, Nils Froleyks, Katalin Fazekas, Florian Pollitt and Tobias Faller (`LICENSE` gives each one's years and university) | `LICENSE` |
 | `libgmp.a` | [GMP](https://gmplib.org) 6.3.0 | LGPL-3.0-or-later OR GPL-2.0-or-later | Per-file headers: Free Software Foundation, Inc. | `COPYING.LESSERv3`, `COPYINGv3`, `COPYINGv2` |
 | `libuv.a` | [libuv](https://github.com/libuv/libuv) 1.52.1 | MIT; `tree.h` BSD-2-Clause; `inet_pton`/`inet_ntop` ISC | Copyright (c) 2015-present libuv project contributors; Copyright Joyent, Inc. and other Node contributors; `tree.h` Niels Provos; `src/inet.c` Internet Systems Consortium, Inc. | `LICENSE`, `LICENSE-extra` |
 | `liblck_native.a` | The repository's Rust workspace (`rust/`): the crates `lck-secp-core`, `lck-http-core` and `lck-native` 0.1.0, with the crates below and Rust 1.98.1's standard library (`std`, `core`, `alloc`, `compiler_builtins`), built by the pinned nixpkgs `pkgsStatic.rustPlatform` | Our crates: MIT OR Apache-2.0. Rust's standard library: MIT OR Apache-2.0, taken under MIT; `compiler_builtins`: MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0) | Our crates: lean-cyberkrill developers; Rust: The Rust Project Developers; compiler-rt: the LLVM Project | `LICENSE-MIT`, `LICENSE-APACHE` in Rust's source; `library/compiler-builtins` licence files |
