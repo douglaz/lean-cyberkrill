@@ -534,7 +534,7 @@ A hand-off to a signer goes like this:
 2. **Decode** it with `onchain-decode-psbt` and review `locktime`, the inputs (including each
    input's `sequence`), outputs and addresses. An input with a `sighash_type` asks the signer for a signature
    of that hash type: `DEFAULT`, `ALL`, `NONE` or `SINGLE`, the last three also with `|ANYONECANPAY`, or a
-   number in hex. Any but `DEFAULT` and `ALL` leaves part of the transaction open to change. Without the
+   number in hex. Any but `DEFAULT` and `ALL` can leave part of the transaction open to change. Without the
    field the signer uses its default. For a bare PSBT from `onchain-create-psbt` or
    `onchain-move-utxos`, the decoder prints `"fee": null`. Use the saved `fee_sats` in that case.
    When the PSBT carries the input values, read the decoder's `fee` and check that it agrees with
@@ -606,7 +606,7 @@ sent back against what was asked.
 | Refusal | When |
 |---|---|
 | `psbtRequestMismatch` | All three commands require locktime zero. `onchain-create-psbt` and `onchain-move-utxos` require the requested inputs in order with final sequences (`0xffffffff`) and the requested output scripts and amounts. `onchain-create-funded-psbt` requires distinct outpoints containing every requested input and allows the wallet to choose sequences. It requires the requested outputs and either an integer change position of `-1` for no change or an in-range index identifying the single additional output. When the command chose the change address, that output must pay it. Addresses must belong to the network given by `--network`. |
-| `psbtSighashType` | An input of the PSBT asks the signer for a signature of a hash type other than ALL (`0x01`) or DEFAULT (`0x00`). Such a signature would let others change the transaction. The text names the input, counted from 0, and the type. |
+| `psbtSighashType` | An input of the PSBT asks the signer for a signature of a hash type other than ALL (`0x01`) or DEFAULT (`0x00`). Such a signature can let others change the transaction. The text names the input, counted from 0, and the type. |
 | `psbtFeeMismatch` | The PSBT carries unjustified input UTXO records (a previous transaction whose hash does not match the outpoint, an out-of-range index, or disagreeing witness and non-witness outputs), carries UTXO records on only some inputs, lacks input values on `onchain-create-funded-psbt`, or has input values that disagree with the reported fee (Core's `fee` for `onchain-create-funded-psbt`, or the selected total for `onchain-move-utxos` when UTXO records are present). |
 | `duplicateInput` | An outpoint is given twice, or once and again through a descriptor in `--inputs`. |
 | `duplicateOutput` | A recipient is given twice in `--outputs`: the same address, or the same script in another spelling, such as bech32 in upper case. Give it once with the total amount. Nothing is asked of Core or of a price feed. |

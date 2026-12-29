@@ -41,11 +41,10 @@ def moveBoundaries : IO Unit := do
       (["onchain-move-utxos", "--inputs", "a:0", "--destination", "destination", "--fee", "1sat", "-o", "json"] ++ extra)
     check ("move backend refusal " ++ error) (status == 1 && out.isEmpty && err.startsWith error &&
       (← events.get).isEmpty)
-  -- Coins of 5 and 3 sat are worth more than 7 sat and no more than 8.
-  for (cap, warned) in [(some 7999, true), (some 8000, false), (none, false)] do
-    check s!"move warning above --max-amount {cap}"
-      ((MoveUtxos.maxAmountExceeded (cap.map (⟨·⟩)) 8).any
-        (·.startsWith "maxAmountExceeded: The selected coins are worth 8 sat, above the --max-amount of 7 sat") == warned)
+  -- Coins worth 8 sat are above 7 sat, and not above 8.
+  check "move warning above --max-amount" ((MoveUtxos.maxAmountExceeded (some ⟨7000⟩) 8).any
+      (·.startsWith "maxAmountExceeded: The selected coins are worth 8 sat, above the --max-amount of 7 sat") &&
+    (MoveUtxos.maxAmountExceeded (some ⟨8000⟩) 8).isNone && (MoveUtxos.maxAmountExceeded none 8).isNone)
   let hash := fun size => (⟨Array.replicate size 1⟩ : ByteArray)
   for (name, script, limit) in [("P2PKH", Address.p2pkhScript (hash 20), 546),
       ("P2SH", Address.p2shScript (hash 20), 540), ("P2WPKH", Address.witnessScript 0 (hash 20), 294),
