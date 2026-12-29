@@ -3,6 +3,7 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.Lightning
+import Cyberkrill.SecureUrl
 import Lightning.Lnurl.Models
 import HttpRust
 import Cyberkrill.TimeoutFlags
@@ -13,21 +14,18 @@ open Lean
 private def lnurlError (e : Lightning.LnurlError) : Error :=
   .lightning ((reprStr e).replace "Lightning.LnurlError." "")
 
-/-- A URL up to its query, which names neither the scheme nor the host. `Lnurl.parseUrl` takes time quadratic
-in the number of query fields, and a service chooses how many its callback has. -/
-def beforeQuery (url : String) : String := String.ofList (url.toList.takeWhile (· != '?'))
+private def serviceUrl (url : String) : Except Error String :=
+  if url.utf8ByteSize > 8192 then .error (.lightning "lnurlUrlLimit") else .ok url
+
+def redirect (base location : String) : Except Error (Option String) := do
+  (Lightning.Lnurl.resolveRedirect base (← serviceUrl location)).mapError lnurlError
 
 /-- Whether HTTPS has been used once `url` is asked, where `secured` says whether it was before. After an
 HTTPS request a URL with any other scheme is refused: whoever is on the path of a plain request could
 answer it with an invoice of their own. The error names the host alone. -/
 def staysSecure (secured : Bool) (url : String) : Except Error Bool :=
-  match Lightning.Lnurl.parseUrl (beforeQuery url) with
-  | .error e => .error (lnurlError e)
-  | .ok parts =>
-    if parts.scheme = "https" then .ok true
-    else if secured then .error (.lightning
-      s!"lnurlInsecureUrl: After an HTTPS request, {parts.host} is not asked over plain HTTP")
-    else .ok false
+  secureHop lnurlError (fun host => .lightning
+    s!"lnurlInsecureUrl: After an HTTPS request, {host} is not asked over plain HTTP") secured url
 
 /-- reqwest 0.12.28's default policy follows at most ten redirects. Every
 hop uses the supplied capability, retaining its guard, TLS checks and bounds, and has the
@@ -49,8 +47,8 @@ private def getResponse (request : HttpRust.Request → IO (Except HttpRust.Erro
     | .ok response => pure response
   if [301, 302, 303, 307, 308].contains response.status.toNat then
     if let some (_, location) := response.headers.find? (fun pair => pair.1 == "location") then
-      match Lightning.Lnurl.resolveRedirect url location with
-      | .error e => return .error (lnurlError e)
+      match redirect url location with
+      | .error e => return .error e
       | .ok none => pure ()
       | .ok (some next) =>
         match remaining with
@@ -147,6 +145,7 @@ def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option
     (pay : Lightning.LnurlPayRequest) (secured : Bool)
     (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response))
     (timeouts : TimeoutConfig) (warn : String → IO Unit := fun _ => pure ()) : IO (Except Error Json) := do
+  unless pay.tag == "payRequest" do return .error (.lightning "lnurlTag")
   if amount.msat < pay.minSendable.msat || amount.msat > pay.maxSendable.msat then
     return .error (.lightning s!"Amount {amount.msat} msats is outside allowed range: {pay.minSendable.msat} - {pay.maxSendable.msat} msats")
   if let some text := comment then
@@ -154,7 +153,9 @@ def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option
       -- LUD-12 counts characters, not bytes.
       if text.length > limit then
         return .error (.lightning s!"Comment length {text.length} exceeds maximum allowed length: {limit}")
-  let callback ← match Lightning.Lnurl.callbackUrl pay.callback amount.msat comment with
+  let source ← match serviceUrl pay.callback with
+    | .error e => return .error e | .ok url => pure url
+  let callback ← match Lightning.Lnurl.callbackUrl source amount.msat comment with
     | .error e => return .error (lnurlError e) | .ok url => pure url
   let response ← match ← getJson request timeouts secured callback with
     | .error e => return .error e | .ok (j, _) => pure j
@@ -164,7 +165,13 @@ def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option
   return answer
 
 /-- Where a Lightning address is looked up, which also says whether it is one. -/
-def addressUrl (address : String) : Except Error String :=
+def addressUrl (address : String) : Except Error String := do
+  let [name, domain] := address.splitOn "@" | throw (lnurlError .malformedAddress)
+  unless name != "." && name != ".." &&
+      name.toList.all (fun c => c.toNat < 128 && (c.isAlphanum || "-_.+".contains c)) &&
+      domain.toList.all (fun c => !("/?#\\%".contains c || Lightning.Lnurl.whiteSpace c ||
+        c.toNat < 32 || (127 ≤ c.toNat && c.toNat ≤ 159))) do
+    throw (lnurlError .malformedAddress)
   (Lightning.lightningAddressUrl address >>= Lightning.Lnurl.normalizeUrl).mapError lnurlError
 
 /-- Discover the provider's payment parameters and request an invoice with the same limits. -/

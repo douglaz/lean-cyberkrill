@@ -333,6 +333,11 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
     (← urls.get) == #["/early-hints?date=31-01-2024", "/status-404/final"] && (← sleeps.get) == #[300])
   let _ ← lookup "/early-hints-location" "2024-01-31"
   check "an interim Location is never followed" (!(← urls.get).contains "/stall")
+  for (location, expected) in [("HTTP://other.example:8080/path?q", "dcaHistoryInsecureUrl: other.example"),
+      ("https://other.example/x", "https://other.example/x"), ("//other.example/x", "https://other.example/x"),
+      ("/x", "https://a.example/x")] do
+    check s!"price redirect {location}" (match historyRedirect "https://a.example/" location with
+      | .error e => e.message == expected | .ok next => next == some expected)
   -- Up to ten redirects are followed; the eleventh is refused.
   let result ← lookup "/redirect-3/status-404" "2024-01-31"
   check "three redirects" (noPrice result && (← urls.get) == #["/redirect-3/status-404?date=31-01-2024",

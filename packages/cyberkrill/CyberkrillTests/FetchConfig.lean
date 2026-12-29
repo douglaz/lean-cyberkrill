@@ -9,6 +9,13 @@ namespace CyberkrillTests
 open Cyberkrill Lean HttpRustTestSupport
 
 def fetchConfigOrdering : IO Unit := IO.FS.withTempDir fun dir => do
+  for (base, location, expected) in [
+      ("https", "http://other.example:8080/path?q", "fmInsecureUrl: other.example"),
+      ("https", "https://other.example/x", "https://other.example/x"),
+      ("https", "//other.example/x", "https://other.example/x"),
+      ("https", "/x", "https://a.example/x"), ("http", "/x", "http://a.example/x")] do
+    check s!"guardian redirect {location}" (match FetchConfig.configRedirect (base ++ "://a.example/") location with
+      | .error e => e.message == expected | .ok next => next == some expected)
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
     writeOrdinaryFile := fun _ _ _ => events.modify (· ++ ["write"])

@@ -128,6 +128,12 @@ reason is one of these.
 - URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,
   IPv6, other IPv4 spellings, non-ASCII hosts and `xn--` hosts are refused with `unsupportedUrlForm`,
   and other schemes with `unsupportedScheme`.
+- `ln-generate-invoice` keeps the name in a single path segment. It accepts ASCII letters, digits
+  and `-_.+` before `@`, except for the names `.` and `..`. It refuses `/`, `?`, `#`, `\`, `%`, whitespace
+  and control characters in the domain and optional port (`malformedAddress`).
+- `ln-generate-invoice` refuses a discovery tag other than `payRequest` (`lnurlTag`) and any callback
+  URL or redirect `Location` longer than 8192 bytes (`lnurlUrlLimit`). The limit applies before
+  adding the amount and comment.
 - `ln-generate-invoice` refuses a callback or a redirect to an `http` URL once a request has gone over
   HTTPS, as the first one always does (`lnurlInsecureUrl`). The Reference follows it.
 - `ln-generate-invoice` refuses an invoice that is not for the amount asked, or whose description
@@ -170,11 +176,13 @@ reason is one of these.
   as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
   or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTP(S) and reads
   guardian names and the consensus version from that reply.
+- `fm-fetch-config` refuses a redirect from HTTPS to plain HTTP (`fmInsecureUrl`). A guardian
+  reached over `ws://` or `http://` can still use HTTP until the first HTTPS request.
 - When the invite holds an API secret, `fm-fetch-config` sends it to the guardian as Fedimint's own client
   does, as `Authorization: Basic` credentials with the user name `fedimint`. A redirect to another
   scheme, host or port drops it for good. The Reference never sends it, so a federation that needs one
   refuses it. After a redirect the port sends no `Referer` when the invite holds a secret, because a guardian
-  can put the secret in a URL. Without a secret each request is as it was, but when an invite lists one peer
+  can put the secret in a URL. When an invite lists one peer
   twice, only its last address is asked. A 401 or 403 from any guardian is reported as `fmAccessDenied`
   when every guardian fails. A guardian address with a user name and password is refused before any
   request, with or without a secret.
@@ -227,7 +235,8 @@ above 5 times Bitcoin Core's estimate, or above 10 sat/vB when Core has no estim
   that there is no price.
 - A price lookup sends `User-Agent: cyberkrill/1.8.0`. CoinGecko answers a request without one
   with status 403, which is read as a day without a price.
-  It sends no `Referer` on a redirect.
+  It sends no `Referer` on a redirect and refuses a redirect from HTTPS to plain HTTP
+  (`dcaHistoryInsecureUrl`).
 - `--currency` is one to sixteen ASCII letters or digits (`invalidCurrency` otherwise), since it
   becomes part of a cache file's name.
 - A cache file is at most 1 MiB and holds `date` and `currency` strings and a `price` number.

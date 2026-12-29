@@ -6,7 +6,7 @@ import Cyberkrill.CoreRpc
 import Bitcoin.Hex
 import Cyberkrill.Fiat
 import Cyberkrill.JsonBounds
-import Lightning.Lnurl.Url
+import Cyberkrill.SecureUrl
 import Std.Time
 
 /-! # `onchain-dca-report`
@@ -316,6 +316,10 @@ private def transportError : HttpRust.Error → Error
   | .tls .. => failure "dcaHistoryTransport: TLS"
   | .transport .. => failure "dcaHistoryTransport: transfer"
 
+def historyRedirect (base location : String) : Except Error (Option String) :=
+  secureRedirect (fun _ => failure "dcaHistoryTransport: redirect URL")
+    (fun host => failure s!"dcaHistoryInsecureUrl: {host}") base location
+
 /-- One history lookup: the answer after at most ten redirects (301, 302, 303, 307, 308), all
 inside one time limit. Each request gets what is left of it. Only the final response head's
 `Location` is followed. -/
@@ -335,8 +339,8 @@ def historyResponse (context : Context) (timeouts : TimeoutConfig) (url : String
     unless [301, 302, 303, 307, 308].contains response.status.toNat do return .ok response
     let some location := (response.headers.find? (fun h => h.1.toLower == "location")).map (·.2)
       | return .ok response
-    match Lightning.Lnurl.resolveRedirect url location with
-    | .error _ => return .error (failure "dcaHistoryTransport: redirect URL")
+    match historyRedirect url location with
+    | .error e => return .error e
     | .ok none => return .ok response
     | .ok (some next) =>
       if hop == 10 then return .error (failure "dcaHistoryTransport: redirect limit")

@@ -17,6 +17,15 @@ def generateInvoiceOrdering : IO Unit := IO.FS.withTempDir fun dir => do
     lnurlRequest := fun _ => do
       events.modify (· ++ ["network"])
       throw (IO.userError "unexpected network request") }
+  for a in ["../x@a.example", ".@a", "..@a", "%2e@a", "x#y@a", "x?y@a", "é@a",
+      "x@a/b", "x@a#b", "x@a?b", "x@a%2eb", "x@a\\b", "x@a b", "x@a\t", "x@a\x7f"] do
+    check s!"malformed address {a}" (GenerateInvoice.addressUrl a matches .error (.lightning "malformedAddress"))
+  check "LUD-16 name and port" ((GenerateInvoice.addressUrl "User_1.a-b+tag@EXAMPLE.com:8443").toOption ==
+    some "https://example.com:8443/.well-known/lnurlp/User_1.a-b+tag")
+  let (code, _, err) ← runCase service ["ln-generate-invoice", "someone@wallet.example#x", "1sat",
+    "-o", "someone@wallet.example.json"]
+  check "refused address cannot name the output"
+    (code == 1 && err == Error.ecashName.message ++ "\n" && (← events.get).isEmpty)
   for amount in ["invalid", "1USD", "1sat"] do
     events.set []
     let (status, out, err) ← runCase service ["ln-generate-invoice", "user@127.0.0.1:19443", amount, "-o", (dir / "missing" / "report").toString]
@@ -64,6 +73,16 @@ def generateInvoiceVerified : IO Unit := do
 was made. -/
 def generateInvoiceComment : IO Unit := do
   let asked ← IO.mkRef 0
+  let url := "https://a.example/" ++ String.ofList (List.replicate (8192 - "https://a.example/".length) 'x')
+  check "Location byte limit" ((GenerateInvoice.redirect url url).toOption == some (some url) &&
+    (GenerateInvoice.redirect url (url ++ "é") matches .error (.lightning "lnurlUrlLimit")))
+  for (tag, callback, code) in [("other", url, "lnurlTag"), ("payRequest", url, "lnurlTransport"),
+      ("payRequest", (url.dropEnd 1).toString ++ "é", "lnurlUrlLimit")] do
+    let result ← GenerateInvoice.fetchCallback "a@a.example" ⟨1⟩ (some "extra")
+      { callback, minSendable := ⟨1⟩, maxSendable := ⟨1⟩, metadata := "", tag, commentAllowed := none }
+      true (fun _ => do asked.modify (· + 1); return .error (.transport 7 "")) {}
+    check code (match result with | .error e => e.message.startsWith (code ++ ":") | _ => false)
+  check "only the 8192-byte payment callback was asked" ((← asked.get) == 1)
   for (comment, sent, error) in [("é😀x", 1, "lnurlTransport"),
       ("é😀xy", 0, "Comment length 4 exceeds maximum allowed length: 3")] do
     asked.set 0

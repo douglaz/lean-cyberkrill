@@ -5,7 +5,7 @@ Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 import Bitcoin.Base64
 import Cyberkrill.Invite
 import FedimintInvite.FederationId
-import Lightning.Lnurl.Url
+import Cyberkrill.SecureUrl
 import HttpRust
 import Cyberkrill.TimeoutFlags
 
@@ -208,6 +208,9 @@ def redirected (withSecret : Bool) (req : HttpRust.Request) (status : Nat) (next
     headers := if withSecret || previous.startsWith "https://" && next.startsWith "http://" then fields
       else fields.push ("Referer", referer) }
 
+def configRedirect (base location : String) : Except FetchError (Option String) :=
+  secureRedirect urlError (fun host => .transport s!"fmInsecureUrl: {host}") base location
+
 /-- Each hop reaches the supplied capability, so tests guard every destination. -/
 private def response (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.AcquiredResponse))
     (withSecret : Bool) (req : HttpRust.Request) (remaining : Nat) : IO (Except FetchError HttpRust.AcquiredResponse) := do
@@ -223,8 +226,8 @@ private def response (request : HttpRust.Request → IO (Except HttpRust.Error H
       | none => (r.headers.find? (fun h => h.1 == "location")).map (·.2)
     if let some location := location then
       if location.utf8ByteSize > 8192 then return .error (.transport "fmUrlLimit")
-      match Lightning.Lnurl.resolveRedirect req.url location with
-      | .error e => return .error (urlError e)
+      match configRedirect req.url location with
+      | .error e => return .error e
       | .ok none => pure ()
       | .ok (some next) =>
         match remaining with
