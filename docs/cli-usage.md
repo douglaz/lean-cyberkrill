@@ -623,6 +623,14 @@ With `--fee`, an input of unknown size counts as P2WPKH for this check, and the 
 wallet script lookups. For SegWit inputs, a `witness_utxo` amount comes from the PSBT's creator,
 so the signer's own verification and display remain the check that counts.
 
+## Invoices from a Lightning address
+
+`ln-generate-invoice <ADDRESS> <AMOUNT>` looks a Lightning address up over HTTPS and then asks the callback
+URL that the service names for an invoice. Once a request has gone over HTTPS, a callback or a redirect to a
+plain `http://` URL is refused before it is asked, also on the local machine (`lnurlInsecureUrl`; the error
+names the host). Whoever is on the path of a plain request could answer it with an invoice of their own, for
+the same amount and description.
+
 ## HTTPS certificates
 
 HTTPS requests trust the bundle named by `SSL_CERT_FILE`. When it is unset or empty, the first of these

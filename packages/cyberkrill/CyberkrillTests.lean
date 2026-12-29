@@ -90,6 +90,7 @@ def main (args : List String) : IO UInt32 := do
       generateInvoiceOrdering
       generateInvoiceVerified
       generateInvoiceComment
+      generateInvoiceSecure
       fetchConfigOrdering
       fetchConfigFederationId
       fetchConfigSecret

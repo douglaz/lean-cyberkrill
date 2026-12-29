@@ -116,6 +116,8 @@ reason is one of these.
 - URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,
   IPv6, other IPv4 spellings, non-ASCII hosts and `xn--` hosts are refused with `unsupportedUrlForm`,
   and other schemes with `unsupportedScheme`.
+- `ln-generate-invoice` refuses a callback or a redirect to an `http` URL once a request has gone over
+  HTTPS, as the first one always does (`lnurlInsecureUrl`). The Reference follows it.
 - `ln-generate-invoice` refuses an invoice that is not for the amount asked, or whose description
   hash is not the SHA-256 of the metadata the service sent, with `lnurlInvoiceMismatch` (LUD-06). So is
   one that expired more than ten minutes ago. The Reference does not make this check. For an invoice of a test

@@ -149,6 +149,8 @@ private files.
   User info, IPv6, other IPv4 spellings, non-ASCII and `xn--` hosts are refused with
   `unsupportedUrlForm`, other schemes with `unsupportedScheme`. The same applies to the URL a
   Lightning address turns into.
+- `ln-generate-invoice` asks no `http` URL once a request has gone over HTTPS: a service that names such a
+  callback, or redirects to one, is refused with `lnurlInsecureUrl`. The Reference follows it.
 - `ln-generate-invoice` verifies the service's invoice: its amount must be the one asked for,
   its description hash the SHA-256 of the service's metadata (LUD-06), and it must not have expired more than
   ten minutes ago by this computer's clock. Otherwise it fails with `lnurlInvoiceMismatch`. The Reference
