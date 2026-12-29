@@ -240,6 +240,7 @@ above 5 times Bitcoin Core's estimate, or above 10 sat/vB when Core has no estim
 - `--currency` is one to sixteen ASCII letters or digits (`invalidCurrency` otherwise), since it
   becomes part of a cache file's name.
 - A cache file is at most 1 MiB and holds `date` and `currency` strings and a `price` number.
+  An invalid file stops the report with `dcaCache`, which names the file.
 - A block time from year 10000 on gives the date `unknown`.
 
 **Network limits.** The Reference sets no time limits on invoice and guardian requests, and 30

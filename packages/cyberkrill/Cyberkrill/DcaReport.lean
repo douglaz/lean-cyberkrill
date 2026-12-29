@@ -7,6 +7,7 @@ import Bitcoin.Hex
 import Cyberkrill.Fiat
 import Cyberkrill.JsonBounds
 import Cyberkrill.SecureUrl
+import Cyberkrill.PrivateOutput
 import Std.Time
 
 /-! # `onchain-dca-report`
@@ -240,8 +241,9 @@ def readCache (expectedDate expectedCurrency : String) (path : System.FilePath) 
       let chunk ← handle.read (min 65536 (1048577 - bytes.size)).toUSize
       bytes := bytes ++ chunk
       if chunk.isEmpty || bytes.size > 1048576 then break
-    return cachedPrice expectedDate expectedCurrency bytes
-  catch _ => return .error (failure "dcaCache: read failed")
+    return (cachedPrice expectedDate expectedCurrency bytes).mapError fun e =>
+      failure s!"{e.message} ({path})"
+  catch _ => return .error (failure s!"dcaCache: read failed ({path})")
 
 /-- Compare a read-back price without rounding the difference to a decimal. -/
 def cachePriceClose (price cached : Rat) : Bool :=
@@ -261,26 +263,20 @@ def encodeCache (currency date : String) (price : Rat) : Option ByteArray :=
     ("date", .str date), ("currency", .str currency), ("price", render price)]).pretty.toUTF8
   checkCache currency date price bytes
 
-private def writeAndFlush (handle : IO.FS.Handle) (bytes : ByteArray) : IO Unit := do
-  handle.write bytes
-  handle.flush
-
 private def writeFileAtomic (tmp target : System.FilePath) (bytes : ByteArray) : IO Unit := do
-  let handle ← IO.FS.Handle.mk tmp .writeNew
+  let some text := String.fromUTF8? bytes | throw (IO.userError "invalid cache text")
+  -- Create exclusively, sync and check close before the name becomes visible.
+  writePrivateFile tmp.toString text
   try
-    writeAndFlush handle bytes
     IO.FS.rename tmp target
   catch e =>
-    try
-      IO.FS.removeFile tmp
-    catch _ =>
-      pure ()
+    try IO.FS.removeFile tmp catch _ => pure ()
     throw e
 
 /-- Keep a price for later runs. A cache that cannot be written is a warning, not a failure.
 The serialized bytes are validated with `encodeCache` before publishing via a fresh temporary
-file in the cache directory and `IO.FS.rename` (with best-effort temp-file cleanup on write
-or rename failure), so concurrent readers never observe partial JSON and `cachedPrice` accepts
+file in the cache directory and `IO.FS.rename` (with best-effort temp-file cleanup on
+rename failure), so concurrent readers never observe partial JSON and `cachedPrice` accepts
 the published bytes back (filesystem IO errors on later reads remain possible). -/
 def writeCache (directory currency date : String) (price : Rat) (warn : String → IO Unit) :
     IO Unit := do

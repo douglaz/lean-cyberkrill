@@ -300,7 +300,8 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
   to plain HTTP stops the lookup (`dcaHistoryInsecureUrl`).
 - `--cache-dir` keeps each price in `btc_<currency>_<YYYY-MM-DD>.json` with a lowercase currency
   in the filename. An unreadable file, a missing price, or a mismatched date or currency stops
-  the report (`dcaCache`).
+  the report (`dcaCache`). The error names the file. Delete the damaged entry to fetch that price
+  again on the next run. Each entry is synced and closed before it replaces the old file.
 - Today's price is required (`dcaCurrentPrice`). A coin whose day has no price keeps `null` for
   `price_at_purchase` and `cost_basis`, with a warning on stderr, and the report still succeeds.
   When CoinGecko answered with an HTTP status that is not a success, the error and the warning name

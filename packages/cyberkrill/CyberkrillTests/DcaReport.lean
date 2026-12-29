@@ -249,7 +249,7 @@ def dcaCache : IO Unit := do
       IO.FS.writeFile (cacheFile directory "usd" "2024-01-02") text
       let result ← historical context {} "2024-01-02" "usd" (some directory) warn
       check s!"corrupt cache: {message}" ((match result with
-        | .error e => e.message == message
+        | .error e => e.message == message ++ " (" ++ (cacheFile directory "usd" "2024-01-02").toString ++ ")"
         | .ok _ => false) && (← asked.get) == 0)
     IO.FS.writeBinFile (cacheFile directory "usd" "2024-01-02") ⟨#[0x7b, 0xff, 0x7d]⟩
     check "corrupt cache: UTF-8"
