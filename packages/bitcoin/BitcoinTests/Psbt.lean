@@ -54,11 +54,20 @@ private def parse := Psbt.parse testCapability testHashes
 private def decode := Psbt.decode testCapability testHashes
 private def parseText := Psbt.parseBase64 testCapability testHashes
 
+private def compareReaders (text : String) : IO Unit := do
+  let separate := do
+    let p ← parseText text
+    p.checkBip32SamePoint testCapability
+    decode p
+  let combined := parseChecked testCapability testHashes text
+  check "combined field decoding and error order" (reprStr combined == reprStr separate)
+
 private def roundTrip (name : String) (raw : String) (encoded : String) : IO Unit := do
   let p ← getOk (name ++ " parse") (parse (hex raw))
   check (name ++ " serialize") (p.serialize == hex raw)
   check (name ++ " base64 encode") (p.toBase64 == encoded)
   check (name ++ " base64 parse") (parseText encoded == .ok p)
+  compareReaders encoded
 
 private def invalidSet (name : String) (count : Nat) (vs : List (String × String × String)) : IO Unit := do
   check (name ++ " count") (vs.length == count)
@@ -66,6 +75,7 @@ private def invalidSet (name : String) (count : Nat) (vs : List (String × Strin
     let (_, raw, encoded) := vs[i]!
     check s!"{name} hex {i}" (!(parse (hex raw)).isOk)
     check s!"{name} base64 {i}" (!(parseText encoded).isOk)
+    compareReaders encoded
   IO.println s!"{name}: {vs.length}/{count}"
 
 private def validSet (name : String) (count : Nat) (vs : List (String × String × String)) : IO Unit := do
@@ -157,6 +167,7 @@ private def hybrid (output : Bool) : IO Unit := do
 
 private def samePoint (output : Bool) (keys : List ByteArray) (collision : Bool) : IO Unit := do
   let p := withKeys (← base) output keys
+  compareReaders p.toBase64
   let parsed ← getOk "same point parse remains separate" (parse p.serialize)
   let expected := if collision then
     .error (.duplicateBip32Point (if output then "output" else "input") hybridKey compressedKey)
@@ -320,7 +331,34 @@ private def records : IO Unit := do
       [{ key := bytes key, value := none' }]) == some (.decode error))
   IO.println s!"PSBT records: {cases.length + 2}/33"
 
+private def largeReads : IO Unit := do
+  let n := 1000000
+  let tx : Transaction := ⟨2, #[⟨⟨⟨Array.replicate 32 0⟩, 0⟩, .empty, 0⟩], #[], 0⟩
+  let witness := serializeWitnessTransaction tx [List.replicate n .empty]
+  let parsed ← getOk "large witness" (parseTransaction witness)
+  check "all witness items" (parsed.witnesses.head!.length == n)
+  let many := { tx with outputs := Array.replicate n ⟨1, .empty⟩ }
+  let parsed ← getOk "many outputs" (parseTransaction (serializeTransaction many))
+  check "all outputs" (parsed.transaction.outputs.size == n)
+  let (maps, rest) ← getOk "many maps" (decodeMaps n (List.replicate n 0))
+  check "all input maps" (maps.length == n && rest.isEmpty)
+  let records := (List.range 100000).map fun i =>
+    Record.mk (recordKey 240 ⟨(unsignedLE 4 i).toArray⟩) .empty
+  let (read, rest) ← getOk "many records" (decodeMap (KeyValueMap.encode records))
+  let fields ← getOk "unknown fields" (decodeInput testCapability testHashes 0 read)
+  check "records in wire order" (rest.isEmpty && fields.unknown == records)
+  let keys := (List.range 60000).map fun i => (⟨(2 :: unsignedLE 32 i).toArray⟩ : ByteArray)
+  let origins := withKeys (← base) false keys
+  check "distinct derivation points" (origins.checkBip32SamePoint testCapability).isOk
+  let tree := Array.replicate 131072 (⟨#[17, 192, 0]⟩ : ByteArray)
+  let leaves ← getOk "complete tree" (decodeTapTree (tree.foldl (· ++ ·) .empty))
+  check "all tree leaves" (leaves.length == tree.size)
+  let origin := ⟨(compactSize 50000).toArray⟩ ++ (⟨Array.replicate (32 * 50000 + 4 * 200001) 0⟩ : ByteArray)
+  let source ← getOk "long origin" (decodeTapKeySource "input" 22 origin)
+  check "hashes and derivation" (source.leafHashes.length == 50000 && source.source.path.length == 200000)
+
 def run : IO Unit := do
+  largeReads
   let actions : List (String × IO Unit) := [
     ("BIP174 valid definition", validDefinition "BIP174 valid" 10 bip174Valid),
     ("BIP174 signer valid definition", validDefinition "BIP174 signer" 4 bip174SignerFailures),
@@ -347,6 +385,10 @@ def run : IO Unit := do
         check s!"invalid base64 bytes {i}"
           (Base64.decode bip174Invalid[i]!.2.2 == some (hex bip174Invalid[i]!.2.1))
       IO.println "invalid base64 bytes: 20/20"),
+    ("duplicate order", do
+      let keys := [1, 2, 1, 2].flatMap fun k => [1, k, 0]
+      check "rightmost duplicate" (decodeMap (keys ++ [0]) == .error (.duplicateKey (bytes [2])))
+      check "framing before duplicates" (decodeMap keys == .error (.decode .truncated))),
     ("exact duplicate", check "exact duplicate" (exactError bip174Invalid 4 (.duplicateKey (hex "00")))),
     ("exact unsigned", check "exact unsigned" (exactError bip174Invalid 2
       (.invalidUnsignedTransaction "scriptSig must be empty"))),

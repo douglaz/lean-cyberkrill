@@ -33,6 +33,78 @@ theorem KeyValueMap.length_lt_encode_length (map : KeyValueMap) :
       List.length_cons] at ih ⊢
     omega
 
+private def addRecord (r : Record) (result : Except PsbtError (KeyValueMap × List UInt8)) :
+    Except PsbtError (KeyValueMap × List UInt8) := do
+  let (records, rest) ← result
+  if records.any (fun record => decide (record.key = r.key)) then throw (.duplicateKey r.key)
+  return (r :: records, rest)
+
+private theorem finishMap_append (r : Record) (rest : List UInt8) (acc : KeyValueMap)
+    (seen : Std.HashSet ByteArray) (records : KeyValueMap)
+    (keys : ∀ k, k ∈ seen ↔ k ∈ records.map Record.key) :
+    finishMap rest (acc ++ [r]) seen records = addRecord r (finishMap rest acc seen records) := by
+  induction acc generalizing seen records with
+  | nil =>
+    have same : seen.contains r.key = true ↔ records.any (fun x => decide (x.key = r.key)) = true := by
+      simp [Std.HashSet.contains_iff_mem, keys, List.mem_map]
+    simp [finishMap, addRecord, bind, Except.bind, same, pure, Except.pure, throw,
+      throwThe, MonadExceptOf.throw]
+  | cons x xs ih =>
+    simp only [List.cons_append, finishMap]
+    split
+    · rfl
+    · apply ih
+      intro k
+      rw [Std.HashSet.mem_insert, keys, List.map_cons, List.mem_cons, beq_iff_eq, eq_comm (a := x.key)]
+
+private theorem checkRecords_eq (rest : List UInt8) (acc : KeyValueMap) :
+    checkRecords rest acc = finishMap rest acc ∅ [] := by
+  match acc with
+  | [] => rfl
+  | [_] => simp [checkRecords, finishMap]
+  | _ :: _ :: _ => rfl
+
+private theorem readRecords_append (r : Record) (fuel : Nat) (acc : KeyValueMap) (bytes : List UInt8) :
+    readRecords fuel (acc ++ [r]) bytes = addRecord r (readRecords fuel acc bytes) := by
+  induction fuel generalizing acc bytes with
+  | zero => rfl
+  | succ fuel ih =>
+    simp only [readRecords, checkRecords_eq, bind, Except.bind]
+    split
+    · rfl
+    · split
+      · rw [finishMap_append r _ acc ∅ [] (by simp)]
+      · split
+        · rfl
+        · split
+          · rfl
+          · rw [← List.cons_append, ih]
+
+/-- The original equation, including error order, for all inputs. -/
+theorem decodeMapFuel_succ (fuel : Nat) (bytes : List UInt8) :
+    decodeMapFuel (fuel + 1) bytes = (do
+      let (keyLength, rest) ← liftDecode (readCompactSize bytes)
+      if keyLength = 0 then return ([], rest)
+      let (key, rest) ← liftDecode (takeExact keyLength rest)
+      let (value, rest) ← liftDecode (readByteVector rest)
+      let (records, rest) ← decodeMapFuel fuel rest
+      let key : ByteArray := ⟨key.toArray⟩
+      if records.any (fun record => decide (record.key = key)) then
+        throw (.duplicateKey key)
+      return ({ key, value } :: records, rest)) := by
+  unfold decodeMapFuel
+  rw [readRecords]
+  simp only [bind, Except.bind]
+  split
+  · rfl
+  · split
+    · rfl
+    · split
+      · rfl
+      · split
+        · rfl
+        · exact readRecords_append _ _ [] _
+
 /-- A well-formed map reads back exactly, with any suffix left unread, for any
 fuel exceeding its record count. -/
 theorem decodeMapFuel_encode {map : KeyValueMap} (wellFormed : map.WellFormed)
@@ -43,7 +115,7 @@ theorem decodeMapFuel_encode {map : KeyValueMap} (wellFormed : map.WellFormed)
     cases fuel with
     | zero => simp at enough
     | succ fuel =>
-      simp [decodeMapFuel, KeyValueMap.encode, readCompactSize_zero, liftDecode_ok,
+      simp [decodeMapFuel_succ, KeyValueMap.encode, readCompactSize_zero, liftDecode_ok,
         bind, Except.bind, pure, Except.pure]
   | cons record records ih =>
     cases fuel with
@@ -70,7 +142,7 @@ theorem decodeMapFuel_encode {map : KeyValueMap} (wellFormed : map.WellFormed)
             (encodeByteVector record.value ++ (KeyValueMap.encode records ++ rest))) := by
         simp [KeyValueMap.encode, Record.encode, encodeByteVector]
       rw [shape]
-      simp only [decodeMapFuel, readCompactSize_compactSize keyBound, liftDecode_ok,
+      simp only [decodeMapFuel_succ, readCompactSize_compactSize keyBound, liftDecode_ok,
         bind, Except.bind, keyNonzero, ite_false, taken,
         readByteVector_encode valueBound, tail]
       have rebuilt : (⟨record.key.data.toList.toArray⟩ : ByteArray) = record.key := by simp
@@ -89,12 +161,19 @@ theorem decodeMap_encode {map : KeyValueMap} (wellFormed : map.WellFormed)
 theorem decodeMaps_encode {maps : List KeyValueMap}
     (wellFormed : ∀ map ∈ maps, map.WellFormed) (rest : List UInt8) :
     decodeMaps maps.length (maps.flatMap KeyValueMap.encode ++ rest) = .ok (maps, rest) := by
+  unfold decodeMaps
+  generalize h : (maps.flatMap KeyValueMap.encode ++ rest).length + 1 = fuel
+  have bound : (maps.flatMap KeyValueMap.encode).length < fuel := by rw [List.length_append] at h; omega
+  clear h
   induction maps with
   | nil => rfl
   | cons map maps ih =>
-    have tail := ih (fun m member => wellFormed m (by simp [member]))
-    simp only [List.length_cons, List.flatMap_cons, List.append_assoc, decodeMaps,
-      decodeMap_encode (wellFormed map (by simp)), bind, Except.bind, tail]
+    simp only [List.flatMap_cons, List.length_append] at bound
+    have enough := map.length_lt_encode_length
+    have tail := ih (fun m member => wellFormed m (by simp [member])) (by omega)
+    simp only [List.length_cons, List.flatMap_cons, List.append_assoc, readCounted_succ,
+      decodeMapFuel_encode (wellFormed map (by simp)) (fuel := fuel) (by omega),
+      bind, Except.bind, tail]
     rfl
 
 /-- Serialized well-formed PSBTs read back exactly whenever the count function
@@ -114,7 +193,7 @@ theorem decodePsbtWith_encode
   have body : psbt.encode.drop 5 = psbt.global.encode ++
       (psbt.inputs.flatMap KeyValueMap.encode ++ psbt.outputs.flatMap KeyValueMap.encode) := by
     simp [Psbt.encode, magicBytes]
-  simp only [decodePsbtWith, header, body, ne_eq, not_true_eq_false, ite_false, global,
+  simp only [decodePsbtWith, decodeBody, header, body, ne_eq, not_true_eq_false, ite_false, global,
     bind, Except.bind, counted, inputs, outputs]
   rfl
 
@@ -135,9 +214,9 @@ theorem decodeMapFuel_ok {fuel : Nat} {bytes rest : List UInt8} {map : KeyValueM
     (read : decodeMapFuel fuel bytes = .ok (map, rest)) :
     bytes = map.encode ++ rest ∧ map.WellFormed := by
   induction fuel generalizing bytes map rest with
-  | zero => simp [decodeMapFuel] at read
+  | zero => cases read
   | succ fuel ih =>
-    unfold decodeMapFuel at read
+    rw [decodeMapFuel_succ] at read
     cases lengthRead : liftDecode (readCompactSize bytes) with
     | error error => simp [lengthRead, bind, Except.bind] at read
     | ok pair =>
@@ -206,20 +285,23 @@ theorem decodeMaps_ok {count : Nat} {bytes rest : List UInt8} {maps : List KeyVa
     (read : decodeMaps count bytes = .ok (maps, rest)) :
     bytes = maps.flatMap KeyValueMap.encode ++ rest ∧ maps.length = count ∧
       ∀ map ∈ maps, map.WellFormed := by
+  unfold decodeMaps at read
+  generalize bytes.length + 1 = fuel at read
   induction count generalizing bytes maps rest with
   | zero =>
-    simp only [decodeMaps, Except.ok.injEq, Prod.mk.injEq] at read
+    change Except.ok ([], bytes) = Except.ok (ε := PsbtError) (maps, rest) at read
+    simp only [Except.ok.injEq, Prod.mk.injEq] at read
     obtain ⟨rfl, rfl⟩ := read
     simp
   | succ count ih =>
-    unfold decodeMaps at read
-    cases first : decodeMap bytes with
+    rw [readCounted_succ] at read
+    cases first : decodeMapFuel fuel bytes with
     | error error => simp [first, bind, Except.bind] at read
     | ok pair =>
       obtain ⟨map, afterMap⟩ := pair
-      obtain ⟨mapSplit, mapFormed⟩ := decodeMap_ok first
+      obtain ⟨mapSplit, mapFormed⟩ := decodeMapFuel_ok first
       simp only [first, bind, Except.bind] at read
-      cases others : decodeMaps count afterMap with
+      cases others : readCounted (decodeMapFuel fuel) count afterMap with
       | error error => simp [others] at read
       | ok pair =>
         obtain ⟨maps', afterMaps⟩ := pair
@@ -253,7 +335,7 @@ theorem decodePsbtWith_ok (counts : KeyValueMap → Except PsbtError (Nat × Nat
       | error error => simp [counted] at read
       | ok pair =>
         obtain ⟨inputCount, outputCount⟩ := pair
-        simp only [counted] at read
+        simp only [counted, decodeBody, bind, Except.bind] at read
         cases inputsRead : decodeMaps inputCount afterGlobal with
         | error error => simp [inputsRead] at read
         | ok pair =>
@@ -266,16 +348,15 @@ theorem decodePsbtWith_ok (counts : KeyValueMap → Except PsbtError (Nat × Nat
             obtain ⟨outputs, afterOutputs⟩ := pair
             obtain ⟨outputsSplit, outputsLength, outputsFormed⟩ := decodeMaps_ok outputsRead
             simp only [outputsRead] at read
-            split at read
-            · simp [throw, throwThe, MonadExceptOf.throw] at read
-            · rename_i finished
-              simp only [ne_eq, Decidable.not_not] at finished
-              simp only [pure, Except.pure, Except.ok.injEq] at read
+            by_cases finished : afterOutputs = []
+            · simp only [finished, ne_eq, not_true_eq_false, ite_false, pure, Except.pure,
+                Except.ok.injEq] at read
               subst read
               refine ⟨?_, ⟨globalFormed, inputsFormed, outputsFormed⟩, ?_⟩
               · rw [← List.take_append_drop 5 bytes, header, globalSplit, inputsSplit,
                   outputsSplit, finished]
                 simp [Psbt.encode]
               · simp [counted, inputsLength, outputsLength]
+            · simp [finished, throw, throwThe, MonadExceptOf.throw] at read
 
 end Bitcoin.Psbt

@@ -22,19 +22,42 @@ theorem globalCounts_of_decode {psbt : Psbt} {decoded : DecodedPsbt}
   cases global : decodeGlobal psbt.global with
   | error error => simp [global, bind, Except.bind] at decodes
   | ok fields =>
-    simp only [global, bind, Except.bind] at decodes
-    split at decodes
-    · simp [throw, throwThe, MonadExceptOf.throw] at decodes
-    · rename_i same
-      simp only [ne_eq, Decidable.not_not] at same
-      simp [globalCounts, global, bind, Except.bind, pure, Except.pure, same]
+    by_cases same : fields.counts = (psbt.inputs.length, psbt.outputs.length)
+    · simp [globalCounts, global, bind, Except.bind, pure, Except.pure, same]
+    · simp [global, validateMaps, same, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at decodes
+
+/-- Reusing the counted global fields preserves both results and errors
+of framing followed by a separate decode. -/
+theorem Psbt.parse_eq (cap : PubkeyCapability) (hashes : PreimageHashes) (bytes : ByteArray) :
+    Psbt.parse cap hashes bytes = (do
+      let psbt ← decodePsbtWith globalCounts bytes.data.toList
+      let _ ← psbt.decode cap hashes
+      return psbt) := by
+  by_cases h : bytes.data.toList.take 5 = magicBytes
+  · simp only [Psbt.parse, parseFields, decodePsbtWith, h, ne_eq, not_true_eq_false, ite_false,
+      globalCounts, Psbt.decode, bind, Except.bind, pure, Except.pure]
+    cases decodeMap (bytes.data.toList.drop 5) with
+    | error => rfl
+    | ok head =>
+      dsimp only
+      cases hg : decodeGlobal head.1 with
+      | error => rfl
+      | ok fields =>
+        dsimp only
+        cases decodeBody fields.counts head.2 with
+        | error => rfl
+        | ok maps =>
+          simp only [hg]
+          cases validateMaps cap hashes fields ⟨head.1, maps.1, maps.2⟩ <;> rfl
+  · simp [Psbt.parse, parseFields, decodePsbtWith, h, bind, Except.bind, throw,
+      throwThe, MonadExceptOf.throw]
 
 /-- Serialization followed by validated parsing is the identity on
 well-formed PSBTs that decode. -/
 theorem Psbt.parse_serialize {psbt : Psbt} {decoded : DecodedPsbt}
     (formed : psbt.WellFormed) (decodes : psbt.decode cap hashes = .ok decoded) :
     Psbt.parse cap hashes psbt.serialize = .ok psbt := by
-  unfold Psbt.parse
+  rw [Psbt.parse_eq]
   rw [Psbt.serialize_data, decodePsbtWith_encode globalCounts formed (globalCounts_of_decode decodes)]
   simp [bind, Except.bind, decodes, pure, Except.pure]
 
@@ -43,7 +66,7 @@ which is well formed and decodes. -/
 theorem Psbt.serialize_parse {bytes : ByteArray} {psbt : Psbt}
     (parsed : Psbt.parse cap hashes bytes = .ok psbt) :
     psbt.serialize = bytes ∧ psbt.WellFormed ∧ ∃ decoded, psbt.decode cap hashes = .ok decoded := by
-  unfold Psbt.parse at parsed
+  rw [Psbt.parse_eq] at parsed
   cases framed : decodePsbtWith globalCounts bytes.data.toList with
   | error error => simp [framed, bind, Except.bind] at parsed
   | ok raw =>

@@ -75,7 +75,7 @@ theorem readMany_serialize {α : Type} (decoder : Decoder α) (encode : α → B
   induction items with
   | nil => rfl
   | cons item items ih =>
-    simp only [List.length_cons, List.flatMap_cons, List.append_assoc, readMany,
+    simp only [List.length_cons, List.flatMap_cons, List.append_assoc, readMany_succ,
       reads item (by simp), bind, Except.bind,
       ih (fun other member => reads other (by simp [member]))]
     rfl

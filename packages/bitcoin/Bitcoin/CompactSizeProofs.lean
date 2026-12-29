@@ -37,6 +37,6 @@ theorem truncated_tag (tag : UInt8) (bytes : List UInt8)
     (short : bytes.length < (if tag = 0xfd then 2 else if tag = 0xfe then 4 else 8)) :
     readCompactSize (tag :: bytes) = .error .truncated := by
   rcases htag with rfl | rfl | rfl <;>
-    simp_all [readCompactSize, takeExact, Nat.not_le_of_lt]
+    simp_all [readCompactSize, takeExact_eq, Nat.not_le_of_lt]
 
 end Bitcoin.CompactSize
