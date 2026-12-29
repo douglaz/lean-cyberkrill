@@ -158,7 +158,7 @@ reason is one of these.
 - `--descriptor` with `--bitcoin-dir` is refused with `unsupportedBackend`, as that route needs a library
   that is not ported. The commands that create PSBTs refuse `--wallet-file` for the same reason, and warn
   when they ignore a `--descriptor` (`descriptorIgnored`); the Reference ignores it without a word.
-- `version` prints the port's own version, `1.8.0`. The Reference at its pinned commit prints `0.2.0`.
+- `version` prints the port's own version, `1.8.1`. The Reference at its pinned commit prints `0.2.0`.
 
 **Services**
 - Before listing a descriptor's coins, both ask Bitcoin Core to import the descriptor and carry on if
@@ -234,7 +234,7 @@ above 5 times Bitcoin Core's estimate, or above 10 sat/vB when Core has no estim
 - When the price history answers with an HTTP status that is not a success, the error for today's price
   (`dcaCurrentPrice`) and the warning for a coin's day name that status. The Reference reports only
   that there is no price.
-- A price lookup sends `User-Agent: cyberkrill/1.8.0`. CoinGecko answers a request without one
+- A price lookup sends `User-Agent: cyberkrill/1.8.1`. CoinGecko answers a request without one
   with status 403, which is read as a day without a price.
   It sends no `Referer` on a redirect and refuses a redirect from HTTPS to plain HTTP
   (`dcaHistoryInsecureUrl`).
