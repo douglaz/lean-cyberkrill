@@ -41,7 +41,15 @@ lean_lib HttpRust where
   moreLinkObjs := #[ffiShim]
   moreLinkLibs := #[rustLib]
 
+/-- Keeps OpenSSL out of an executable; see the C file. It is for executables only: a program that
+builds on a library here may use OpenSSL. -/
+target noOpenssl (pkg) : FilePath := do
+  let src ← inputFile (pkg.dir / ".." / "no_openssl.c") true
+  buildO (pkg.buildDir / "c" / "no_openssl.o") src #[] #["-fPIC", "-Wall", "-Wextra", "-Werror"]
+    (← getLeanCc)
+
 @[test_driver]
-lean_exe HttpRustTests
+lean_exe HttpRustTests where
+  moreLinkObjs := #[noOpenssl]
 
 lean_lib HttpRustTestSupport

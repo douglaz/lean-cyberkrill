@@ -31,7 +31,8 @@
       # The official Lean v4.37.1 release, patched the way nixpkgs' elan patches toolchains:
       # set the ELF interpreter, and route lake/leanc through nix's cc so linking honours NIX_LDFLAGS.
       # The toolchain's link flags still name -lssl -lcrypto; they resolve to its own static
-      # archives, from which nothing here takes a member (scripts/check-native-deps.sh).
+      # archives, from which nothing here takes a member (packages/no_openssl.c,
+      # scripts/check-native-deps.sh).
       lean = pkgs.stdenv.mkDerivation {
         pname = "lean4-bin";
         version = "4.37.1";

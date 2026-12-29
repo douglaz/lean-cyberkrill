@@ -111,14 +111,15 @@ neither script runs in a check.
 - **How it links.** Lake builds the app with `musl-static-cc` as `LEAN_CC`. `LCK_NATIVE_LIB_DIR`
   names the musl build of the Rust static libraries (`nix build .#lck-native-static`, by nixpkgs'
   `pkgsStatic.rustPlatform`), and both binding lakefiles name `liblck_native.a` in it. The link
-  line is then the Lean module objects and the two C shims; `-llck_native` (once for each binding,
+  line is then the Lean module objects, the two C shims and `no_openssl.o`; `-llck_native` (once for each binding,
   the same archive); and the toolchain's own flags: Lean's libraries, `-lstdc++`, and then
   `-lgmp -luv -lssl -lcrypto -lm -ldl -pthread`.
   The compiler adds `libgcc.a`, `libgcc_eh.a` (which also provides the unwinder Rust's standard
   library calls) and musl's `libc.a` last. The build prints the whole line.
 - **No OpenSSL, no libsecp256k1.** HTTP and TLS are ureq, rustls and ring, all Rust; ring carries
   its own cryptographic code. Secp256k1 signing uses Rust's k256. Lean 4.37's runtime
-  hooks for OpenSSL are stubs that call nothing, but its baked link flags still name
+  calls one OpenSSL function, `OpenSSL_version_num`, at every start, which would link most of
+  OpenSSL. `packages/no_openssl.c` answers it with 0, for none. Lean's baked link flags still name
   `-lssl -lcrypto`, so `musl-static-cc` keeps nixpkgs' `pkgsStatic.openssl` on the search path for
   the link to resolve them. The link takes no member from either archive.
 - **What the build checks.** It links a second time with `-Wl,--trace,--trace`, requires the same
