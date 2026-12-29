@@ -10,8 +10,9 @@ cannot be reasoned about. The commands that need those facts read the text a sec
 time with the total functions here, each of which stops because the remaining input gets shorter.
 
 `stringBody`, `number` and `value` follow `Lean.Json.Parser` (`strCore`, `num` and `anyCore`) step
-by step, limits included, so they accept and refuse the same text, except that they leave the
-refusal of an object with the same key twice to `Lean.Json.parse`. -/
+by step, so they accept and refuse the same text, except that they leave three refusals to
+`Lean.Json.parse`: an object with the same key twice, nesting deeper than 10000 levels, and a
+positive exponent above 100000. -/
 
 namespace Cyberkrill.JsonText
 
@@ -223,7 +224,7 @@ private def afterExponent : List Char → Option (List Char)
   | cs => some cs
 
 /-- A number: what follows it. Like `Lean.Json`, it refuses a leading zero, a bare point, and a
-count of decimals or a positive exponent above the word size. -/
+count of decimals above the word size. A positive exponent above the word size is refused too. -/
 def number (cs : List Char) : Option (List Char) :=
   ((afterWhole (afterSign cs)).bind afterFraction).bind afterExponent
 

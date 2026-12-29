@@ -229,8 +229,10 @@ most 16 MiB. A larger answer from Core is refused with `rpcTooLarge`.
   files the commands read may hold numbers of at most 2048 characters, 1024 digits and an exponent
   of at most 1024, and nesting of at most 127 levels (fiat price-feed replies enforce nesting up
   to 127 levels, exact decimal bounds on selected quotes, and binary64 finite range on
-  non-selected numbers). No object in them may name the same key twice, under any spelling; the
-  Reference refuses that only for the fields it knows. A URL or redirect target in `fm-fetch-config` may be at most 8192 bytes.
+  non-selected numbers). No object in them may name the same key twice, under any spelling, and
+  neither may a fiat price-feed reply. The Reference refuses that for some of the fields it knows, ignores
+  it for fields it does not read, and otherwise takes the last value. A URL or redirect target in
+  `fm-fetch-config` may be at most 8192 bytes.
 - ureq reads each reply to `fm-fetch-config` before the port sees it. It parses the response head
   with httparse's default rules, as the Reference's client does, and decodes chunked bodies by its
   own rules. ureq drops the trailer lines of a chunked body; http-rust keeps them and the port
