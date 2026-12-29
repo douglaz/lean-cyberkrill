@@ -6,6 +6,7 @@ import Bitcoin.DecideExcept
 import Bitcoin.FeeProofs
 import Bitcoin.Psbt.InspectProofs
 import Cyberkrill.MoveUtxos
+import Cyberkrill.PsbtCommandsProofs
 
 /-! `onchain-move-utxos` sends everything it selects, less the fee, to one output. These theorems
 are about the functions `MoveUtxos.fetch` calls between Core's answers and the new PSBT, and
@@ -186,48 +187,29 @@ theorem computeOutput_spec (total fee out : Amount) :
 
 /-! ## The coin an input spends -/
 
-/-- Value and script come from the transaction whose double SHA-256 is the txid the input names, at
-the index it names. -/
-theorem spentOutput_spec {bytes : ByteArray} {input : CoreRpc.Input} {output : TxOutput}
-    (h : spentOutput bytes input = some output) :
-    ∃ previous point, parseTransaction bytes = .ok previous ∧
-      PsbtCommands.outpoint input = some point ∧
-      Sha256.sha256d (serializeTransaction previous.transaction) = point.txid ∧
-      previous.transaction.outputs[point.index.toNat]? = some output := by
-  simp only [spentOutput, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨previous, parsed, point, named, spent⟩ := h
-  have found := (spentOutput?_eq_some _ _ _).mp spent
-  cases read : parseTransaction bytes with
-  | error => rw [read] at parsed; cases parsed
-  | ok other =>
-    rw [read] at parsed
-    cases parsed
-    exact ⟨previous, point, rfl, named, found⟩
-
 /-- The value and script of an input are either both the node's word in its `gettxout` answer, or both
-those of an output of the transaction in its `getrawtransaction` answer, which `spentOutput_spec`
-ties to the txid the input names. -/
-theorem readPrevout_spec (input : CoreRpc.Input) (reply : PsbtCommands.InputReply) (amount : Amount)
-    (script : ByteArray) :
-    (∃ address, readPrevout input reply = .ok (amount, ⟨script, address⟩)) ↔ match reply with
+those of an output of the transaction in its `getrawtransaction` answer, which
+`PsbtCommands.spentOutput_spec` ties to the txid the input names. -/
+theorem readPrevout_spec (reply : PsbtCommands.InputReply) (amount : Amount) (script : ByteArray) :
+    (∃ address, readPrevout reply = .ok (amount, ⟨script, address⟩)) ↔ match reply with
       | .txout unspent => PsbtCommands.inputReplyAmount reply = .ok amount ∧
-          hexField (scriptField unspent) = some script
-      | .rawTx raw _ => ∃ bytes output, hexField raw = some bytes ∧
-          spentOutput bytes input = some output ∧ amount = Amount.ofSats output.amount.toNat ∧
+          PsbtCommands.hexField (scriptField unspent) = some script
+      | .rawTx raw input => ∃ bytes output, PsbtCommands.hexField raw = some bytes ∧
+          PsbtCommands.spentOutput bytes input = some output ∧ amount = Amount.ofSats output.amount.toNat ∧
           script = output.scriptPubKey := by
   cases reply with
   | txout unspent =>
     unfold readPrevout
     cases value : PsbtCommands.inputReplyAmount (.txout unspent) <;>
-      cases hex : hexField (scriptField unspent) <;>
+      cases hex : PsbtCommands.hexField (scriptField unspent) <;>
       simp [value, hex, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
-  | rawTx raw vout =>
-    unfold readPrevout
-    cases hex : hexField raw with
-    | none => simp [hex, throw, throwThe, MonadExceptOf.throw]
+  | rawTx raw input =>
+    unfold readPrevout PsbtCommands.rawOutput
+    cases hex : PsbtCommands.hexField raw with
+    | none => simp [hex, bind, Except.bind]
     | some bytes =>
-      cases found : spentOutput bytes input <;>
-        simp [hex, found, pure, Except.pure, throw, throwThe, MonadExceptOf.throw, eq_comm]
+      cases found : PsbtCommands.spentOutput bytes input <;>
+        simp [hex, found, bind, Except.bind, pure, Except.pure, eq_comm]
 
 /-! ## The PSBT handed on -/
 
@@ -425,7 +407,7 @@ example : ([.rpc (some (-18)) none, .http 500, .http 404].all CoreRpc.Error.refu
 
 private def unspent (value : Lean.JsonNumber) (script : List (String × Lean.Json)) :
     Option (Nat × List UInt8) :=
-  (readPrevout { txid := "", vout := 0 } (.txout (.mkObj [("value", .num value),
+  (readPrevout (.txout (.mkObj [("value", .num value),
     ("scriptPubKey", .mkObj script)]))).toOption.map fun (amount, prevout) =>
       (amount.msat, prevout.script.data.toList)
 

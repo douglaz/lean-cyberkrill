@@ -113,15 +113,6 @@ structure Prevout where
   script : ByteArray
   address : Option String
 
-def hexField (raw : Json) : Option ByteArray :=
-  (raw.getObjValAs? String "hex").toOption.bind Hex.decode
-
-/-- The output an input spends, from a serialized transaction that has the txid it names. -/
-def spentOutput (bytes : ByteArray) (input : CoreRpc.Input) : Option TxOutput := do
-  let previous ← (parseTransaction bytes).toOption
-  let point ← PsbtCommands.outpoint input
-  Psbt.spentOutput? ⟨point, .empty, 0⟩ previous.transaction
-
 /-- The `scriptPubKey` object of an output as Core shows it. -/
 def scriptField (output : Json) : Json := (output.getObjVal? "scriptPubKey").toOption.getD .null
 
@@ -134,15 +125,14 @@ private def outputAddress (raw : Json) (index : Nat) : Option String := do
 /-- What an input is worth and its script. A `gettxout` answer is taken at the node's word. From a
 `getrawtransaction` answer both come from the serialized transaction, never from the decoded fields
 beside it. The address only serves to ask the wallet for a script, which is checked in turn. -/
-def readPrevout (input : CoreRpc.Input) : PsbtCommands.InputReply → Except Error (Amount × Prevout)
+def readPrevout : PsbtCommands.InputReply → Except Error (Amount × Prevout)
   | .txout unspent => do
     let amount ← PsbtCommands.inputReplyAmount (.txout unspent)
-    let some script := hexField (scriptField unspent) |
+    let some script := PsbtCommands.hexField (scriptField unspent) |
       throw (.onchain CoreRpc.Error.invalidResult.message)
     return (amount, ⟨script, scriptAddress unspent⟩)
-  | .rawTx raw _ => do
-    let some output := (hexField raw).bind (spentOutput · input) |
-      throw (.onchain CoreRpc.Error.invalidResult.message)
+  | .rawTx raw input => do
+    let output ← PsbtCommands.rawOutput raw input
     return (Amount.ofSats output.amount.toNat, ⟨output.scriptPubKey, outputAddress raw input.vout⟩)
 
 /-- What the unspent output says once the node has refused the transaction that made the coin. When
@@ -163,7 +153,7 @@ knows. -/
 def previous (client : CoreRpc.Client) (input : CoreRpc.Input) :
     IO (Except Error PsbtCommands.InputReply) := do
   match ← client.call "getrawtransaction" #[.str input.txid, .bool true] with
-  | .ok raw => return .ok (.rawTx raw input.vout)
+  | .ok raw => return .ok (.rawTx raw input)
   | .error refusal =>
     if refusal.refused then
       return orUnspent refusal (← client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true])
@@ -188,8 +178,9 @@ is in `hex` and a witness script inside it in `embedded.hex`; a P2WSH script is 
 def revealedSize (script : ByteArray) (info : Json) : Option Fee.InputSize :=
   match Address.fromScript .mainnet script with
   | .ok (.p2sh ..) =>
-    Fee.inputSize script (hexField info) ((info.getObjVal? "embedded").toOption.bind hexField)
-  | _ => Fee.inputSize script none (hexField info)
+    Fee.inputSize script (PsbtCommands.hexField info)
+      ((info.getObjVal? "embedded").toOption.bind PsbtCommands.hexField)
+  | _ => Fee.inputSize script none (PsbtCommands.hexField info)
 
 private def predictInput (client : CoreRpc.Client) (prevout : Prevout) (byRate : Bool) :
     ExceptT Error IO (Option Fee.InputSize) := do
@@ -205,7 +196,7 @@ def fetch (client : CoreRpc.Client) (args : Args) (maximum : Option Amount) :
   let mut values := #[]
   let mut prevouts : Std.HashMap (String × Nat) Prevout := {}
   for input in inputs do
-    let (amount, prevout) ← readPrevout input (← ExceptT.mk (previous client input))
+    let (amount, prevout) ← readPrevout (← ExceptT.mk (previous client input))
     values := values.push (input, amount)
     prevouts := prevouts.insert (input.txid, input.vout) prevout
   let selection ← choose values maximum

@@ -75,20 +75,20 @@ example : type_of% @MoveUtxos.computeOutput_spec = (∀ total fee out : Amount,
     MoveUtxos.computeOutput total fee = .ok out ↔
       out.msat + fee.msat = total.msat ∧ 0 < out.msat) := rfl
 
-example : type_of% @MoveUtxos.spentOutput_spec = (∀ {bytes : ByteArray} {input : CoreRpc.Input}
-    {output : TxOutput}, MoveUtxos.spentOutput bytes input = some output →
+example : type_of% @PsbtCommands.spentOutput_spec = (∀ {bytes : ByteArray} {input : CoreRpc.Input}
+    {output : TxOutput}, PsbtCommands.spentOutput bytes input = some output →
     ∃ previous point, parseTransaction bytes = .ok previous ∧
       PsbtCommands.outpoint input = some point ∧
       Sha256.sha256d (serializeTransaction previous.transaction) = point.txid ∧
       previous.transaction.outputs[point.index.toNat]? = some output) := rfl
 
-example : type_of% @MoveUtxos.readPrevout_spec = (∀ (input : CoreRpc.Input)
-    (reply : PsbtCommands.InputReply) (amount : Amount) (script : ByteArray),
-    (∃ address, MoveUtxos.readPrevout input reply = .ok (amount, ⟨script, address⟩)) ↔ match reply with
+example : type_of% @MoveUtxos.readPrevout_spec = (∀ (reply : PsbtCommands.InputReply)
+    (amount : Amount) (script : ByteArray),
+    (∃ address, MoveUtxos.readPrevout reply = .ok (amount, ⟨script, address⟩)) ↔ match reply with
       | .txout unspent => PsbtCommands.inputReplyAmount reply = .ok amount ∧
-          MoveUtxos.hexField (MoveUtxos.scriptField unspent) = some script
-      | .rawTx raw _ => ∃ bytes output, MoveUtxos.hexField raw = some bytes ∧
-          MoveUtxos.spentOutput bytes input = some output ∧
+          PsbtCommands.hexField (MoveUtxos.scriptField unspent) = some script
+      | .rawTx raw input => ∃ bytes output, PsbtCommands.hexField raw = some bytes ∧
+          PsbtCommands.spentOutput bytes input = some output ∧
           amount = Amount.ofSats output.amount.toNat ∧ script = output.scriptPubKey) := rfl
 
 example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.Input × Amount)}
@@ -674,7 +674,7 @@ example : @inputReplyAmount = (fun
       let value ← (unspent.getObjVal? "value").mapError
         (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
       rpcInputAmount value
-    | .rawTx raw vout => requestedValue raw vout) := rfl
+    | .rawTx raw input => (rawOutput raw input).map fun output => .ofSats output.amount.toNat) := rfl
 
 example : type_of% @addInputReply_spec = (∀ (total : Nat) (reply : InputReply) (out : Nat),
     addInputReply total reply = .ok out ↔

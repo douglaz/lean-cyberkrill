@@ -154,14 +154,14 @@ def signerNode : IO Unit := do
   let zeroFee := reply noChange 2000 0 (-1)
   check "funded: an explicit zero fee is accepted" (feeOf (funded false none zeroFee) == some 0)
   let txoutWhole := Json.mkObj [("value", CoreRpc.amountJson ⟨500000⟩)]
-  let rawTxWhole := Json.mkObj [("vout", .arr #[Json.mkObj [("value", CoreRpc.amountJson ⟨501000⟩)]])]
+  let rawTxWhole := Json.mkObj [("hex", .str (Hex.encode (serializeTransaction funding)))]
+  let spent : CoreRpc.Input := { txid := Hex.encode ⟨funding.txid.data.reverse⟩, vout := 0 }
   check "create: whole-satoshi input replies sum cleanly"
-    (match PsbtCommands.sumInputReplies [.txout txoutWhole, .rawTx rawTxWhole 0] with
-      | .ok 1001 => true
+    (match PsbtCommands.sumInputReplies [.txout txoutWhole, .rawTx rawTxWhole spent] with
+      | .ok 5500 => true
       | _ => false)
   let halfSat := CoreRpc.amountJson ⟨500500⟩
   let txoutHalf := Json.mkObj [("value", halfSat)]
-  let rawTx := Json.mkObj [("vout", .arr #[Json.mkObj [("value", halfSat)]])]
   let checks := [
     ("funded: a change index cannot wrap to 1",
       refused "psbtRequestMismatch" (funded false none (reply answer 5000 500 4294967297))),
@@ -182,8 +182,6 @@ def signerNode : IO Unit := do
       refused "psbtRequestMismatch" (funded false none (reply { answer with locktime := 1 } 5000 500 1))),
     ("create: two 500.5-sat gettxout replies are refused individually",
       isWholeSatError (PsbtCommands.sumInputReplies [.txout txoutHalf, .txout txoutHalf])),
-    ("create: two 500.5-sat getrawtransaction replies are refused individually",
-      isWholeSatError (PsbtCommands.sumInputReplies [.rawTx rawTx 0, .rawTx rawTx 0])),
     ("move: two 500.5-sat inputs are refused individually by MoveUtxos.choose",
       isWholeSatError (MoveUtxos.choose #[(coin 0xa1 0, ⟨500500⟩), (coin 0xa2 1, ⟨500500⟩)] none))]
   for (name, passed) in checks do

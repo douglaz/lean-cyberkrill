@@ -2,6 +2,7 @@
 Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or the
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
+import Bitcoin.Psbt.InspectProofs
 import Cyberkrill.PsbtCommands
 
 namespace Cyberkrill.PsbtCommands
@@ -282,21 +283,26 @@ private theorem inputReplyAmount_whole {reply : InputReply} {a : Amount}
     cases h : unspent.getObjVal? "value" with
     | error err => simp [h, Except.mapError, bind, Except.bind] at ok
     | ok value => exact rpcInputAmount_whole (by simpa [h, Except.mapError, bind, Except.bind] using ok)
-  | rawTx raw vout =>
-    unfold inputReplyAmount requestedValue at ok
-    cases list : raw.getObjValAs? (Array Json) "vout" with
-    | error err => simp [list, Except.mapError, bind, Except.bind] at ok
-    | ok outputs =>
-      cases atIndex : outputs[vout]? with
-      | none =>
-        simp [list, atIndex, Except.mapError, bind, Except.bind,
-          throw, throwThe, MonadExceptOf.throw] at ok
-      | some output =>
-        cases read : output.getObjVal? "value" with
-        | error err => simp [list, atIndex, read, Except.mapError, bind, Except.bind] at ok
-        | ok value =>
-          exact rpcInputAmount_whole
-            (by simpa [list, atIndex, read, Except.mapError, bind, Except.bind] using ok)
+  | rawTx raw input =>
+    cases read : rawOutput raw input <;> simp only [inputReplyAmount, read, Except.map] at ok <;> cases ok
+    simp [Amount.ofSats]
+
+/-- Value and script come from the transaction whose double SHA-256 is the txid the input names, at
+the index it names. -/
+theorem spentOutput_spec {bytes : ByteArray} {input : CoreRpc.Input} {output : TxOutput}
+    (h : spentOutput bytes input = some output) :
+    ∃ previous point, parseTransaction bytes = .ok previous ∧ outpoint input = some point ∧
+      Sha256.sha256d (serializeTransaction previous.transaction) = point.txid ∧
+      previous.transaction.outputs[point.index.toNat]? = some output := by
+  simp only [spentOutput, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨previous, parsed, point, named, spent⟩ := h
+  have found := (Psbt.spentOutput?_eq_some _ _ _).mp spent
+  cases read : parseTransaction bytes with
+  | error => rw [read] at parsed; cases parsed
+  | ok other =>
+    rw [read] at parsed
+    cases parsed
+    exact ⟨previous, point, rfl, named, found⟩
 
 theorem addInputReply_spec (total : Nat) (reply : InputReply) (out : Nat) :
     addInputReply total reply = .ok out ↔

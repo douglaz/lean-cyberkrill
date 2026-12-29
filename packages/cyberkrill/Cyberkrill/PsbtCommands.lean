@@ -351,20 +351,27 @@ def rpcInputAmount (value : Json) : Except Error Amount := do
   let amount ← (CoreRpc.amount value).mapError (fun e => .onchain e.message)
   exactWholeSat amount
 
-/-- Read only the requested array element, matching the command's response
-consumption. The strict CoreRpc.getRawTransaction API remains unchanged. -/
-def requestedValue (raw : Json) (index : Nat) : Except Error Amount := do
-  let invalid := Error.onchain CoreRpc.Error.invalidResult.message
-  let outputs ← (raw.getObjValAs? (Array Json) "vout").mapError (fun _ => invalid)
-  let some output := outputs[index]? | throw invalid
-  let value ← (output.getObjVal? "value").mapError (fun _ => invalid)
-  rpcInputAmount value
+def hexField (raw : Json) : Option ByteArray :=
+  (raw.getObjValAs? String "hex").toOption.bind Hex.decode
 
-/-- One input's Core RPC reply: either `gettxout` (carrying `"value"`) or a fallback
-`getrawtransaction` (carrying `vout[index].value`). -/
+/-- The output an input spends, from a serialized transaction that has the txid it names. -/
+def spentOutput (bytes : ByteArray) (input : CoreRpc.Input) : Option TxOutput := do
+  let previous ← (parseTransaction bytes).toOption
+  let point ← outpoint input
+  Psbt.spentOutput? ⟨point, .empty, 0⟩ previous.transaction
+
+/-- The output an input spends, from a `getrawtransaction` answer: from the serialized transaction, never
+from the decoded fields beside it. -/
+def rawOutput (raw : Json) (input : CoreRpc.Input) : Except Error TxOutput :=
+  match (hexField raw).bind (spentOutput · input) with
+  | some output => .ok output
+  | none => .error (.onchain CoreRpc.Error.invalidResult.message)
+
+/-- What the node says of the coin an input spends: its `gettxout` answer, or its `getrawtransaction`
+answer with the input that names the output. -/
 inductive InputReply where
   | txout (unspent : Json)
-  | rawTx (raw : Json) (vout : Nat)
+  | rawTx (raw : Json) (input : CoreRpc.Input)
 
 /-- Validate each reply before it can enter the input total. -/
 def inputReplyAmount : InputReply → Except Error Amount
@@ -372,7 +379,7 @@ def inputReplyAmount : InputReply → Except Error Amount
     let value ← (unspent.getObjVal? "value").mapError
       (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
     rpcInputAmount value
-  | .rawTx raw vout => requestedValue raw vout
+  | .rawTx raw input => (rawOutput raw input).map fun output => .ofSats output.amount.toNat
 
 /-- Decode one input's Core RPC reply and add its whole-satoshi value to `total`. -/
 def addInputReply (total : Nat) (reply : InputReply) : Except Error Nat := do
@@ -392,7 +399,7 @@ def coin (client : CoreRpc.Client) (input : CoreRpc.Input) : IO (Except Error In
   match ← client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true] with
   | .ok unspent => if (unspent.getObjVal? "value").isOk then return .ok (.txout unspent)
   | .error e => unless e.refused do return .error (.onchain e.message)
-  return (← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true])).map (.rawTx · input.vout)
+  return (← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true])).map (.rawTx · input)
 
 /-- What the node says the inputs are worth together, in whole satoshis. -/
 def inputTotal (client : CoreRpc.Client) (inputs : Array CoreRpc.Input) : IO (Except Error Nat) := do

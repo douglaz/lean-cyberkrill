@@ -41,15 +41,6 @@ def moveBoundaries : IO Unit := do
       (["onchain-move-utxos", "--inputs", "a:0", "--destination", "destination", "--fee", "1sat", "-o", "json"] ++ extra)
     check ("move backend refusal " ++ error) (status == 1 && out.isEmpty && err.startsWith error &&
       (← events.get).isEmpty)
-  for (value, index, expected) in [
-      ("{\"vout\":[{\"n\":9,\"value\":0.00000001},{}]}", 0, some 1000),
-      ("{\"txid\":false,\"vout\":[{}, {\"value\":0.00000002}]}", 1, some 2000),
-      ("{\"vout\":[{}]}", 0, none),
-      ("{\"vout\":[{\"value\":-1}]}", 0, none),
-      ("{\"vout\":[{\"value\":0.000000000001}]}", 0, none),
-      ("{\"vout\":[]}", 0, none)] do
-    let raw ← getOk "move synthetic JSON" (Json.parse value)
-    check "move narrow requested value" ((PsbtCommands.requestedValue raw index).toOption.map (·.msat) == expected)
   for value in ["1,23USD", "1e500USD"] do
     let parsed := parseCommand ["onchain-move-utxos", "--max-amount", value, "--help"]
     check "move malformed fiat before help" (match parsed with | .error (.amount .invalidNumber) => true | _ => false)
@@ -72,8 +63,11 @@ def moveBoundaries : IO Unit := do
     ("vout", .arr #[Json.mkObj [("value", toJson (9 : Nat)), ("scriptPubKey", says "76a9")]])]
   for (name, id, index, expected) in [("own", txid, 0, some (2000, taproot)),
       ("other", String.ofList (List.replicate 64 'a'), 0, none), ("short", txid, 1, none)] do
-    check s!"move {name} previous transaction" (((MoveUtxos.readPrevout { txid := id, vout := index } (.rawTx answer index)).toOption.map
-      fun (amount, prevout) => (amount.msat, prevout.script)) == expected)
+    let reply := .rawTx answer { txid := id, vout := index }
+    check s!"move {name} previous transaction" ((MoveUtxos.readPrevout reply).toOption.map
+      (fun (amount, prevout) => (amount.msat, prevout.script)) == expected)
+    check s!"create {name} previous transaction" ((PsbtCommands.inputReplyAmount reply).toOption.map (·.msat) ==
+      expected.map (·.1))
   -- The first refusal stands unless the second question failed for a reason of its own.
   for (name, second, error) in [
       ("unknown coin", .ok .null, "rpcError:"), ("refused", .error (.rpc (some (-8)) (some "second")), "rpcError:"),
