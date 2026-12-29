@@ -9,7 +9,8 @@ open Lean Cyberkrill JsonText
 
 /-- The schema checks scan the text themselves and take the value from `Lean.Json.parse`, so
 the scanner, the syntax reader and `Lean.Json.parse` must accept the same texts and read a
-string token alike. Only an object with the same key twice is left to `Lean.Json.parse`. -/
+string token alike. Three refusals are left to `Lean.Json.parse`: an object with the same key twice,
+nesting deeper than 10000 levels, and a positive exponent above 100000. -/
 def jsonTextAgreement : IO Unit := do
   let texts := ["0", "-0", "1.5", "1e3", "1E-2", "01", "1.", ".5", "-", "+1", "1e", "true", "nul",
     " [1, [2, {\"a\": null}], \"x\"] ", "[1,]", "[1 2]", "{\"a\":1,\"b\":2}", "{\"a\":1,}", "{a:1}",

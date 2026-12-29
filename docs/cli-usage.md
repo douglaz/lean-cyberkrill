@@ -616,6 +616,14 @@ sent back against what was asked.
 | `augurFeeLimit` | An Augur quote is above 10 sat/vB and above 5 times Bitcoin Core's estimate, or Core has no estimate. See [Augur fee quotes](#augur-fee-quotes). `--allow-high-fee` accepts such a quote. |
 | `unknownInputSize` | `onchain-move-utxos` cannot predict the named input's size for a fee rate. Give the total fee with `--fee`. |
 
+Final sequences and lock time zero have a price on `onchain-create-psbt` and `onchain-move-utxos`:
+
+- The transaction gives **no BIP 125 replacement signal**. When its fee turns out too low, only nodes that
+  replace without a signal take a version with a higher fee.
+- They **cannot spend a coin whose script needs `older()` or `after()`** to be satisfied. That shows only
+  when you sign or finalize. `onchain-create-funded-psbt` has lock time zero too, so `after()` is out of
+  reach there as well, and it asks the wallet for no sequence that `older()` would need.
+
 What `fee_sats` reports (subject to the witness-only and node-value caveat below):
 
 - `onchain-create-psbt`: inputs less outputs, from the PSBT's input values when present, or—since
