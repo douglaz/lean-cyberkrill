@@ -41,11 +41,9 @@ def changeText : Change → String
 
 private def hashTypeText (signature : Signature) : String :=
   let bytes := match signature with | .ecdsa bytes | .schnorr bytes => bytes
-  match bytes.data.back?.getD 0 with
-  | 0x02 => "NONE (0x02)" | 0x03 => "SINGLE (0x03)"
-  | 0x81 => "ALL|ANYONECANPAY (0x81)" | 0x82 => "NONE|ANYONECANPAY (0x82)"
-  | 0x83 => "SINGLE|ANYONECANPAY (0x83)"
-  | other => "0x" ++ Hex.encode ⟨#[other]⟩
+  let type := (bytes.data.back?.getD 0).toUInt32
+  -- DEFAULT is the type of a signature without this byte. A zero byte has no name.
+  if type = 0 then PsbtCli.hashTypeHex type else PsbtCli.hashTypeText type
 
 def refusalText : SignedRefusal → String
   | .changed change => "signedTransactionChanged: " ++ changeText change

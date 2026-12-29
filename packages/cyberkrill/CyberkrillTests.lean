@@ -81,6 +81,7 @@ def main (args : List String) : IO UInt32 := do
       moveBoundaries
       signerDecode
       signerNode
+      signerHashTypes
       signerMove
       checkSignedPublished
       checkSignedChanges
@@ -90,6 +91,7 @@ def main (args : List String) : IO UInt32 := do
       generateInvoiceOrdering
       generateInvoiceVerified
       generateInvoiceComment
+      generateInvoiceSecure
       fetchConfigOrdering
       fetchConfigFederationId
       fetchConfigSecret

@@ -111,7 +111,8 @@ private files.
   in a version 0 PSBT.
 - `onchain-decode-psbt` gives an input a value only when the PSBT justifies it. `total_input_value`
   is `null` when an input has no value, and `fee` is `null` unless every input has one and the
-  inputs cover the outputs. The Reference prints 0 when the outputs exceed the inputs.
+  inputs cover the outputs. The Reference prints 0 when the outputs exceed the inputs. An input that asks
+  for a signature hash type has a `sighash_type`, which the Reference leaves out.
 - **The three commands that create PSBTs check Bitcoin Core's answer** before printing or writing
   anything:
   - `psbtRequestMismatch`: the PSBT is not the transaction asked for. All three require locktime
@@ -119,6 +120,7 @@ private files.
     with final sequences (`0xffffffff`), and the requested outputs.
     `onchain-create-funded-psbt` lets the wallet add inputs and choose sequences, and allows one
     change output at the position Core reports.
+  - `psbtSighashType`: an input asks for a signature of a hash type other than ALL or DEFAULT.
   - `psbtFeeMismatch`: the input values the PSBT carries do not give the fee reported, or a funded
     PSBT lacks an input value.
   - `duplicateInput`: an outpoint given twice, or once and again through a descriptor.
@@ -135,7 +137,12 @@ private files.
   ignores the flag there.
 - `fee_sats` of `onchain-create-psbt` is inputs less outputs, from the PSBT's input values or the
   node's answer for each input. The Reference prints 0, or with `--fee-rate` a prediction the PSBT
-  need not pay. `--fee-rate` is still accepted there and changes nothing.
+  need not pay. `--fee-rate` is still accepted there and changes nothing, with a warning (`feeRateIgnored`).
+- The JSON of `onchain-move-utxos` also has `selected_total_sats` and `output_sats`. With
+  [`--max-amount`](cli-usage.md#moving-coins) the port sends all the coins it took, less the fee, and warns
+  when they are worth more than the value (`maxAmountExceeded`). The Reference sends at most the value and
+  leaves the rest to the miner. A warning also names an output below the default dust limit
+  (`outputBelowDust`).
 - See [Signing](cli-usage.md#signing) for the hand-off to a signer.
 
 ### Lightning and LNURL
@@ -149,6 +156,8 @@ private files.
   User info, IPv6, other IPv4 spellings, non-ASCII and `xn--` hosts are refused with
   `unsupportedUrlForm`, other schemes with `unsupportedScheme`. The same applies to the URL a
   Lightning address turns into.
+- `ln-generate-invoice` asks no `http` URL once a request has gone over HTTPS: a service that names such a
+  callback, or redirects to one, is refused with `lnurlInsecureUrl`. The Reference follows it.
 - `ln-generate-invoice` verifies the service's invoice: its amount must be the one asked for,
   its description hash the SHA-256 of the service's metadata (LUD-06), and it must not have expired more than
   ten minutes ago by this computer's clock. Otherwise it fails with `lnurlInvoiceMismatch`. The Reference

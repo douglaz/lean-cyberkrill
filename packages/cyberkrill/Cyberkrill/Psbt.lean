@@ -49,6 +49,22 @@ private def btc (sats : Nat) : Json :=
   -- JsonNumber stores an exact decimal coefficient and exponent, never Float.
   .num ⟨Int.ofNat sats, 8⟩
 
+/-- A signature hash type in hex, with two digits at least. -/
+def hashTypeHex (type : UInt32) : String :=
+  let digits := Nat.toDigits 16 type.toNat
+  "0x" ++ (if digits.length < 2 then "0" else "") ++ String.ofList digits
+
+/-- The standard name of a signature hash type, for the types that have one. -/
+def hashTypeName (type : UInt32) : Option String :=
+  match type.toNat with
+  | 0x00 => some "DEFAULT" | 0x01 => some "ALL" | 0x02 => some "NONE" | 0x03 => some "SINGLE"
+  | 0x81 => some "ALL|ANYONECANPAY" | 0x82 => some "NONE|ANYONECANPAY"
+  | 0x83 => some "SINGLE|ANYONECANPAY" | _ => none
+
+/-- A signature hash type for a message: its name, if any, and its value. -/
+def hashTypeText (type : UInt32) : String :=
+  ((hashTypeName type).map fun name => s!"{name} ({hashTypeHex type})").getD (hashTypeHex type)
+
 /-- The transaction a PSBT signs, with the fields of each of its inputs. -/
 def inspect (input : String) : Except Error (Transaction × List InputFields) := do
   let decoded ← parse input
@@ -66,6 +82,8 @@ def decode (input : String) (net : Address.Network) : Except Error String := do
       (match inputValue? input fields with
         | some value => [("value_sats", toJson value), ("value_btc", btc value)]
         | none => []) ++
+      (fields.sighashType.map fun type =>
+        [("sighash_type", toJson ((hashTypeName type).getD (hashTypeHex type)))]).getD [] ++
       if fields.partialSigs.isEmpty then [] else [("signatures", toJson fields.partialSigs.length)]))
   let outputs := tx.outputs.toList.zipIdx.map fun (output, index) => Json.mkObj [
     ("index", toJson index), ("value_sats", toJson output.amount.toNat),

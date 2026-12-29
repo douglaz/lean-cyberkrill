@@ -273,6 +273,22 @@ v2_fields_doc = ("PSBT: refused where the Reference accepts: non-canonical Compa
                  "depth, and version 2 fields in a version 0 PSBT")
 fee_doc = ("PSBT: fee is null unless every input has a justified value and the inputs cover the "
            "outputs; among the published valid vectors this changes the fee of \"PSBT with 0 inputs\"")
+sighash_doc = "PSBT: sighash_type for each input that asks for a signature hash type; the Reference leaves it out"
+# The vectors whose inputs ask for a hash type, each input for ALL, with their number of inputs.
+sighash_inputs = {
+    "PSBT with one P2PKH input which has a non-final scriptSig and has a sighash type specified. Outputs are empty": 1,
+    "redeemScript with non-witness UTXO does not match the scriptPubKey": 2,
+    "redeemScript with witness UTXO does not match the scriptPubKey": 2,
+    "witnessScript with witness UTXO does not match the redeemScript": 2}
+
+
+def with_sighash(value, count):
+    """What the Reference decoded, with `sighash_type` ALL added to each of its `count` inputs."""
+    if value[0] != "json" or len(value[1]["inputs"]) != count:
+        return None
+    return ("json", {**value[1], "inputs": [{**i, "sighash_type": "ALL"} for i in value[1]["inputs"]]})
+
+
 for set_name, n in expected.items():
     vectors = sets.get(set_name, [])
     if len(vectors) != n:
@@ -289,9 +305,13 @@ for set_name, n in expected.items():
                     and "fee" in lv[1] and lv[1]["fee"] is None
                     and "fee" in rv[1] and type(rv[1]["fee"]) is int and rv[1]["fee"] == 0):
                 return fee_doc
+            if lc == 0 and rc == 0 and title in sighash_inputs:
+                expected_value = with_sighash(rv, sighash_inputs[title])
+                if expected_value and val_equal(lv, expected_value):
+                    return sighash_doc
             return None
         row("onchain-decode-psbt", f"{set_name}: {title[:60]}", *both(["onchain-decode-psbt", b64]), documented,
-            must_differ=(title == "PSBT with 0 inputs"))
+            must_differ=(title == "PSBT with 0 inputs" or title in sighash_inputs))
 
 # generate-mnemonic: exit status and word count only; nothing it prints is shown or kept.
 def mnemonic(binary, args):

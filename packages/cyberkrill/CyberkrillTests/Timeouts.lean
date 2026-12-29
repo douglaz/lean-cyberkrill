@@ -86,12 +86,15 @@ private def callbackTransfers : IO Unit := withEndpoint true fun endpoint => do
   let callback := fun (delay : String) (timeouts : TimeoutConfig) =>
     let pay : Lightning.LnurlPayRequest :=
       ⟨endpoint.url ++ delay, ⟨10000⟩, ⟨1000⟩, "", "payRequest", none⟩
-    GenerateInvoice.fetchCallback "user@lnurl.invalid" ⟨5000⟩ none pay request timeouts
+    GenerateInvoice.fetchCallback "user@lnurl.invalid" ⟨5000⟩ none pay true request timeouts
   let result ← callback "/delay-50" { connectMs := some 2000, totalMs := some 5000 }
   check "LNURL callback below its limit" (failedWith "malformedResponse: JSON" result)
   let result ← callback "/delay-1500" { connectMs := some 2000, totalMs := some 300 }
   check "LNURL callback above its limit" (failedWith "lnurlTransport: HttpRust.Error.timeout" result)
   check "LNURL callback keeps both limits" ((← seen.get) == #[(2000, 5000), (2000, 300)])
+  -- The endpoint redirects to its own port over plain HTTP. That URL is never asked.
+  let result ← callback "/away" { connectMs := some 2000, totalMs := some 5000 }
+  check "LNURL callback stays on HTTPS" (failedWith "lnurlInsecureUrl:" result && (← seen.get).size == 3)
 
 /-- Left out, a limit is the command's default; set, it is the value. The durations themselves
 are checked by the kernel beside `parseTimeoutMs_spec`. -/

@@ -13,12 +13,32 @@ open Lean
 private def lnurlError (e : Lightning.LnurlError) : Error :=
   .lightning ((reprStr e).replace "Lightning.LnurlError." "")
 
+/-- A URL up to its query, which names neither the scheme nor the host. `Lnurl.parseUrl` takes time quadratic
+in the number of query fields, and a service chooses how many its callback has. -/
+def beforeQuery (url : String) : String := String.ofList (url.toList.takeWhile (· != '?'))
+
+/-- Whether HTTPS has been used once `url` is asked, where `secured` says whether it was before. After an
+HTTPS request a URL with any other scheme is refused: whoever is on the path of a plain request could
+answer it with an invoice of their own. The error names the host alone. -/
+def staysSecure (secured : Bool) (url : String) : Except Error Bool :=
+  match Lightning.Lnurl.parseUrl (beforeQuery url) with
+  | .error e => .error (lnurlError e)
+  | .ok parts =>
+    if parts.scheme = "https" then .ok true
+    else if secured then .error (.lightning
+      s!"lnurlInsecureUrl: After an HTTPS request, {parts.host} is not asked over plain HTTP")
+    else .ok false
+
 /-- reqwest 0.12.28's default policy follows at most ten redirects. Every
 hop uses the supplied capability, retaining its guard, TLS checks and bounds, and has the
-limits to itself: one second to connect and two in all unless the command line chose others. -/
+limits to itself: one second to connect and two in all unless the command line chose others. Before each
+hop `staysSecure` judges its URL, and the answer comes with whether HTTPS has been used. -/
 private def getResponse (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response))
-    (timeouts : TimeoutConfig) (url : String) (remaining : Nat) :
-    IO (Except Error HttpRust.Response) := do
+    (timeouts : TimeoutConfig) (secured : Bool) (url : String) (remaining : Nat) :
+    IO (Except Error (HttpRust.Response × Bool)) := do
+  let secured ← match staysSecure secured url with
+    | .error e => return .error e
+    | .ok secured => pure secured
   let req : HttpRust.Request := {
     url := url
     connectTimeoutMs := timeouts.connect 1000
@@ -35,8 +55,8 @@ private def getResponse (request : HttpRust.Request → IO (Except HttpRust.Erro
       | .ok (some next) =>
         match remaining with
         | 0 => return .error (.lightning "lnurlTransport: redirectLimit")
-        | fuel + 1 => return ← getResponse request timeouts next fuel
-  return .ok response
+        | fuel + 1 => return ← getResponse request timeouts secured next fuel
+  return .ok (response, secured)
 
 /-- Bound token size and exponent magnitude before JSON numeric expansion.
 The lexical pass follows the price parser's string/number separation, without
@@ -81,13 +101,14 @@ private def jsonBounded (body : String) : Bool := Id.run do
 
 /-- HTTP status is intentionally not a JSON success condition. -/
 private def getJson (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response))
-    (timeouts : TimeoutConfig) (url : String) : IO (Except Error Json) := do
-  match ← getResponse request timeouts url 10 with
+    (timeouts : TimeoutConfig) (secured : Bool) (url : String) : IO (Except Error (Json × Bool)) := do
+  match ← getResponse request timeouts secured url 10 with
   | .error e => return .error e
-  | .ok response => return do
+  | .ok (response, secured) => return do
     let some text := String.fromUTF8? response.body | throw (.lightning "malformedResponse: UTF-8")
     unless jsonBounded text do throw (.lightning "malformedResponse: JSON")
-    (Json.parse text).mapError (fun _ => .lightning "malformedResponse: JSON")
+    let value ← (Json.parse text).mapError (fun _ => .lightning "malformedResponse: JSON")
+    return (value, secured)
 
 /-- Seconds by which this computer's clock may be ahead of the service's. -/
 def clockSlack : Nat := 600
@@ -120,9 +141,10 @@ def testNetwork (answer : Json) : Option String :=
   | .ok "bitcoin" | .error _ => none
   | .ok network => some s!"lnurlTestNetwork: The invoice is for {network}, not for mainnet"
 
-/-- Request an invoice after discovery, enforcing the provider's limits before callback IO. -/
+/-- Request an invoice after discovery, enforcing the provider's limits before callback IO. `secured` says
+whether discovery used HTTPS. -/
 def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option String)
-    (pay : Lightning.LnurlPayRequest)
+    (pay : Lightning.LnurlPayRequest) (secured : Bool)
     (request : HttpRust.Request → IO (Except HttpRust.Error HttpRust.Response))
     (timeouts : TimeoutConfig) (warn : String → IO Unit := fun _ => pure ()) : IO (Except Error Json) := do
   if amount.msat < pay.minSendable.msat || amount.msat > pay.maxSendable.msat then
@@ -134,8 +156,8 @@ def fetchCallback (address : String) (amount : Bitcoin.Amount) (comment : Option
         return .error (.lightning s!"Comment length {text.length} exceeds maximum allowed length: {limit}")
   let callback ← match Lightning.Lnurl.callbackUrl pay.callback amount.msat comment with
     | .error e => return .error (lnurlError e) | .ok url => pure url
-  let response ← match ← getJson request timeouts callback with
-    | .error e => return .error e | .ok j => pure j
+  let response ← match ← getJson request timeouts secured callback with
+    | .error e => return .error e | .ok (j, _) => pure j
   let now := (← Std.Time.Timestamp.now).toSecondsSinceUnixEpoch.val.toNat
   let answer := accepted now address amount comment pay response
   if let some text := answer.toOption.bind testNetwork then warn text
@@ -152,10 +174,10 @@ def fetch (address : String) (amount : Bitcoin.Amount) (comment : Option String)
   let url ← match addressUrl address with
     | .error e => return .error e
     | .ok url => pure url
-  let response ← match ← getJson request timeouts url with
-    | .error e => return .error e | .ok j => pure j
+  let (response, secured) ← match ← getJson request timeouts false url with
+    | .error e => return .error e | .ok answer => pure answer
   let pay ← match Lightning.LnurlPayRequest.fromJson response with
     | .error e => return .error (lnurlError e) | .ok pay => pure pay
-  fetchCallback address amount comment pay request timeouts warn
+  fetchCallback address amount comment pay secured request timeouts warn
 
 end Cyberkrill.GenerateInvoice

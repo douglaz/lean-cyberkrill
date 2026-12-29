@@ -236,11 +236,26 @@ def request (net : Address.Network) (inputs : Array CoreRpc.Input)
   if points.length = inputs.size ∧ payments.length = outputs.size then some ⟨points, payments⟩
   else none
 
-/-- The transaction a PSBT from the node signs. The spelling the node sent is checked before the
-parser trims it. -/
+/-- The first input whose hash type field asks the signer for anything but ALL (1) or DEFAULT (0), the
+types that cover the whole transaction: its position and that type. -/
+def openHashType (fields : List Psbt.InputFields) : Option (Nat × UInt32) :=
+  fields.zipIdx.findSome? fun (input, index) =>
+    input.sighashType.bind fun type => if type = 0 ∨ type = 1 then none else some (index, type)
+
+/-- Refuse a PSBT that asks for a signature which leaves part of the transaction open. -/
+def signsAll (fields : List Psbt.InputFields) : Except Error Unit :=
+  match openHashType fields with
+  | none => .ok ()
+  | some (index, type) => .error (.onchain <| s!"psbtSighashType: Input {index} of the node's PSBT asks " ++
+      s!"for a signature of hash type {PsbtCli.hashTypeText type}; only ALL (0x01) and DEFAULT (0x00) are accepted")
+
+/-- The transaction a PSBT from the node signs, when no input asks for a signature that leaves part of it
+open. The spelling the node sent is checked before the parser trims it. -/
 def inspected (psbt : String) : Except Error (Transaction × List Psbt.InputFields) := do
   unless (Base64.decode psbt).isSome do throw (.offline "psbtBase64")
-  PsbtCli.inspect psbt
+  let (tx, fields) ← PsbtCli.inspect psbt
+  signsAll fields
+  return (tx, fields)
 
 /-- Refuse a transaction that is not the one requested. -/
 def matched (mode : Psbt.Mode) (request : Option Psbt.Request) (tx : Transaction) : Except Error Unit :=
@@ -311,6 +326,16 @@ def created (allowHighFee : Bool) (tx : Transaction) (total : Nat) (psbt : Strin
   withinCeiling allowHighFee tx feeSats
   return { psbt, feeSats, changePosition := .null }
 
+/-- The warning for a `--fee-rate` given to `onchain-create-psbt`, with the fee the PSBT pays and about
+what rate that is, rounded to a thousandth. The size takes the outputs as they are and every input as P2WPKH,
+since the inputs' scripts are not always known here. -/
+def feeRateIgnored (tx : Transaction) (feeSats : Nat) : String :=
+  let inputs := List.replicate tx.inputs.size Fee.p2wpkhSize
+  let vbytes := Fee.vbytes (Fee.transactionWeight inputs (tx.outputs.toList.map (·.scriptPubKey.size)))
+  let rate : Amount := ⟨(feeSats * 1000 + vbytes / 2) / vbytes⟩
+  "feeRateIgnored: --fee-rate sets no fee here. The command adds no change, so what the outputs leave is " ++
+    s!"the fee: {feeSats} sat, about {Augur.satText rate} sat/vB at {vbytes} vB if every input is P2WPKH"
+
 def fundedScript (net : Address.Network) : Option String → Except Error (Option ByteArray)
   | none => .ok none
   | some address => (Address.decodeScript net address).map some |>.mapError (fun _ => mismatch)
@@ -351,20 +376,27 @@ def rpcInputAmount (value : Json) : Except Error Amount := do
   let amount ← (CoreRpc.amount value).mapError (fun e => .onchain e.message)
   exactWholeSat amount
 
-/-- Read only the requested array element, matching the command's response
-consumption. The strict CoreRpc.getRawTransaction API remains unchanged. -/
-def requestedValue (raw : Json) (index : Nat) : Except Error Amount := do
-  let invalid := Error.onchain CoreRpc.Error.invalidResult.message
-  let outputs ← (raw.getObjValAs? (Array Json) "vout").mapError (fun _ => invalid)
-  let some output := outputs[index]? | throw invalid
-  let value ← (output.getObjVal? "value").mapError (fun _ => invalid)
-  rpcInputAmount value
+def hexField (raw : Json) : Option ByteArray :=
+  (raw.getObjValAs? String "hex").toOption.bind Hex.decode
 
-/-- One input's Core RPC reply: either `gettxout` (carrying `"value"`) or a fallback
-`getrawtransaction` (carrying `vout[index].value`). -/
+/-- The output an input spends, from a serialized transaction that has the txid it names. -/
+def spentOutput (bytes : ByteArray) (input : CoreRpc.Input) : Option TxOutput := do
+  let previous ← (parseTransaction bytes).toOption
+  let point ← outpoint input
+  Psbt.spentOutput? ⟨point, .empty, 0⟩ previous.transaction
+
+/-- The output an input spends, from a `getrawtransaction` answer: from the serialized transaction, never
+from the decoded fields beside it. -/
+def rawOutput (raw : Json) (input : CoreRpc.Input) : Except Error TxOutput :=
+  match (hexField raw).bind (spentOutput · input) with
+  | some output => .ok output
+  | none => .error (.onchain CoreRpc.Error.invalidResult.message)
+
+/-- What the node says of the coin an input spends: its `gettxout` answer, or its `getrawtransaction`
+answer with the input that names the output. -/
 inductive InputReply where
   | txout (unspent : Json)
-  | rawTx (raw : Json) (vout : Nat)
+  | rawTx (raw : Json) (input : CoreRpc.Input)
 
 /-- Validate each reply before it can enter the input total. -/
 def inputReplyAmount : InputReply → Except Error Amount
@@ -372,7 +404,7 @@ def inputReplyAmount : InputReply → Except Error Amount
     let value ← (unspent.getObjVal? "value").mapError
       (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
     rpcInputAmount value
-  | .rawTx raw vout => requestedValue raw vout
+  | .rawTx raw input => (rawOutput raw input).map fun output => .ofSats output.amount.toNat
 
 /-- Decode one input's Core RPC reply and add its whole-satoshi value to `total`. -/
 def addInputReply (total : Nat) (reply : InputReply) : Except Error Nat := do
@@ -392,7 +424,7 @@ def coin (client : CoreRpc.Client) (input : CoreRpc.Input) : IO (Except Error In
   match ← client.call "gettxout" #[.str input.txid, toJson input.vout, .bool true] with
   | .ok unspent => if (unspent.getObjVal? "value").isOk then return .ok (.txout unspent)
   | .error e => unless e.refused do return .error (.onchain e.message)
-  return (← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true])).map (.rawTx · input.vout)
+  return (← rpc (client.call "getrawtransaction" #[.str input.txid, .bool true])).map (.rawTx · input)
 
 /-- What the node says the inputs are worth together, in whole satoshis. -/
 def inputTotal (client : CoreRpc.Client) (inputs : Array CoreRpc.Input) : IO (Except Error Nat) := do
@@ -443,6 +475,9 @@ def fetch (client : CoreRpc.Client) (args : Args) (outputs : Array (String × Am
         | .ok none => match ← inputTotal client inputs with
           | .error e => return .error e
           | .ok total => pure total
-      return created args.allowHighFee tx total psbt
+      let result := created args.allowHighFee tx total psbt
+      if let (some _, .ok result) := (args.feeRate, result) then
+        client.warn (feeRateIgnored tx result.feeSats)
+      return result
 
 end Cyberkrill.PsbtCommands

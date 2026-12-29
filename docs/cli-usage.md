@@ -156,8 +156,10 @@ in every `<a;b;…>` selector are taken together. With two keys `A` and `B`,
   list the coin with `onchain-list-utxos --addresses` and spend it as `--inputs txid:vout`.
 - `onchain-create-psbt` and `onchain-create-funded-psbt` spend **every** coin found at the addresses of a
   descriptor in `--inputs`. `onchain-create-psbt` adds no change, so each further coin adds its whole value
-  to the fee. Up to `v1.5.0` fewer indexes were searched, so the same request can now take more coins. Name
-  the coins as `txid:vout` to choose them, and check `fee_sats` before you sign.
+  to the fee. `--fee-rate` does not limit that: the command ignores it with a warning on stderr
+  (`feeRateIgnored`) that gives the fee the PSBT pays and an estimate of its rate. Up to `v1.5.0` fewer indexes were
+  searched, so the same request can now take more coins. Name the coins as `txid:vout` to choose them, and
+  check `fee_sats` before you sign.
 - The three commands that create a PSBT also take **unconfirmed** coins of a descriptor, among them coins
   that Core calls unsafe because a stranger sent them and can still replace the payment. A PSBT that spends
   one is worthless if that happens. `onchain-list-utxos` shows only confirmed coins unless you give
@@ -491,6 +493,26 @@ Transport deadlines report `rpcTimeout`, `fmTimeout`, `dcaHistoryTimeout`, or a 
 in the transport error of an invoice request, a price feed or an Augur quote.
 An Augur response with a completed HTTP error status reports that status.
 
+## Moving coins
+
+`onchain-move-utxos` spends the coins named with `--inputs` to one `--destination`. Everything it takes is
+sent, less the fee: there is no change.
+
+**`--max-amount` does not limit what is sent.** Coins are taken largest first until their total reaches the
+value, and the last one is taken whole. So the amount sent can be far above the value: of coins of 5, 0.05
+and 0.05 BTC, `--max-amount 0.1btc` takes the one of 5 BTC and sends all of it. When all the coins together
+are worth less than the value, all are taken. To choose the coins yourself, name them as
+`--inputs txid:vout` and leave the flag out.
+
+The JSON holds `selected_total_sats`, what the coins taken are worth together, and `output_sats`, what the
+destination gets, beside `fee_sats`. Check them before you sign. Two warnings go to stderr, and the command
+goes on:
+
+- `maxAmountExceeded`: the coins taken are worth more than `--max-amount`. It names both amounts.
+- `outputBelowDust`: the output is below the dust limit that Bitcoin Core has by default for the
+  destination's script: 546 sat for P2PKH, 540 for P2SH, 294 for P2WPKH, and 330 for P2WSH and P2TR. Nodes
+  with that setting do not pass the transaction on.
+
 ## Signing
 
 The on-chain commands hold no keys. They build an unsigned PSBT through Bitcoin Core, decode PSBTs
@@ -510,7 +532,10 @@ A hand-off to a signer goes like this:
    `onchain-move-utxos`. Pass `--network` for the network the addresses belong to; it is `mainnet`
    unless given. Save `fee_sats` from the creation JSON along with the PSBT.
 2. **Decode** it with `onchain-decode-psbt` and review `locktime`, the inputs (including each
-   input's `sequence`), outputs and addresses. For a bare PSBT from `onchain-create-psbt` or
+   input's `sequence`), outputs and addresses. An input with a `sighash_type` asks the signer for a signature
+   of that hash type: `DEFAULT`, `ALL`, `NONE` or `SINGLE`, the last three also with `|ANYONECANPAY`, or a
+   number in hex. Any but `DEFAULT` and `ALL` can leave part of the transaction open to change. Without the
+   field the signer uses its default. For a bare PSBT from `onchain-create-psbt` or
    `onchain-move-utxos`, the decoder prints `"fee": null`. Use the saved `fee_sats` in that case.
    When the PSBT carries the input values, read the decoder's `fee` and check that it agrees with
    `fee_sats`.
@@ -581,6 +606,7 @@ sent back against what was asked.
 | Refusal | When |
 |---|---|
 | `psbtRequestMismatch` | All three commands require locktime zero. `onchain-create-psbt` and `onchain-move-utxos` require the requested inputs in order with final sequences (`0xffffffff`) and the requested output scripts and amounts. `onchain-create-funded-psbt` requires distinct outpoints containing every requested input and allows the wallet to choose sequences. It requires the requested outputs and either an integer change position of `-1` for no change or an in-range index identifying the single additional output. When the command chose the change address, that output must pay it. Addresses must belong to the network given by `--network`. |
+| `psbtSighashType` | An input of the PSBT asks the signer for a signature of a hash type other than ALL (`0x01`) or DEFAULT (`0x00`). Such a signature can let others change the transaction. The text names the input, counted from 0, and the type. |
 | `psbtFeeMismatch` | The PSBT carries unjustified input UTXO records (a previous transaction whose hash does not match the outpoint, an out-of-range index, or disagreeing witness and non-witness outputs), carries UTXO records on only some inputs, lacks input values on `onchain-create-funded-psbt`, or has input values that disagree with the reported fee (Core's `fee` for `onchain-create-funded-psbt`, or the selected total for `onchain-move-utxos` when UTXO records are present). |
 | `duplicateInput` | An outpoint is given twice, or once and again through a descriptor in `--inputs`. |
 | `duplicateOutput` | A recipient is given twice in `--outputs`: the same address, or the same script in another spelling, such as bech32 in upper case. Give it once with the total amount. Nothing is asked of Core or of a price feed. |
@@ -590,14 +616,23 @@ sent back against what was asked.
 | `augurFeeLimit` | An Augur quote is above 10 sat/vB and above 5 times Bitcoin Core's estimate, or Core has no estimate. See [Augur fee quotes](#augur-fee-quotes). `--allow-high-fee` accepts such a quote. |
 | `unknownInputSize` | `onchain-move-utxos` cannot predict the named input's size for a fee rate. Give the total fee with `--fee`. |
 
+Final sequences and lock time zero have a price on `onchain-create-psbt` and `onchain-move-utxos`:
+
+- The transaction gives **no BIP 125 replacement signal**. When its fee turns out too low, only nodes that
+  replace without a signal take a version with a higher fee.
+- They **cannot spend a coin whose script needs `older()` or `after()`** to be satisfied. That shows only
+  when you sign or finalize. `onchain-create-funded-psbt` has lock time zero too, so `after()` is out of
+  reach there as well, and it asks the wallet for no sequence that `older()` would need.
+
 What `fee_sats` reports (subject to the witness-only and node-value caveat below):
 
 - `onchain-create-psbt`: inputs less outputs, from the PSBT's input values when present, or—since
   Core's `createpsbt` puts no values in a PSBT—by asking the node what each input is worth:
   `gettxout` for an unspent output, the mempool included, and otherwise `getrawtransaction`,
-  which for a spent output needs a node that indexes transactions (`-txindex`). When the node
-  knows neither, the command fails with the node's error. Each input amount must be in whole
-  satoshis. `--fee-rate` is accepted and changes nothing.
+  which for a spent output needs a node that indexes transactions (`-txindex`). From
+  `getrawtransaction` the value is that of the raw transaction, which must hash to the txid of the input.
+  When the node knows neither, the command fails with the node's error. Each input amount must be in whole
+  satoshis. `--fee-rate` changes nothing and gives the warning `feeRateIgnored`.
 - `onchain-create-funded-psbt`: the fee Core reports, checked against the input values the PSBT
   carries (for a witness-only input, the amount declared in its `witness_utxo` field). One that
   lacks a justified value on any input is refused.
@@ -622,6 +657,14 @@ declared amounts for `fee_sats`, the funded fee check, and the `feeTooHigh` ceil
 With `--fee`, an input of unknown size counts as P2WPKH for this check, and the command skips
 wallet script lookups. For SegWit inputs, a `witness_utxo` amount comes from the PSBT's creator,
 so the signer's own verification and display remain the check that counts.
+
+## Invoices from a Lightning address
+
+`ln-generate-invoice <ADDRESS> <AMOUNT>` looks a Lightning address up over HTTPS and then asks the callback
+URL that the service names for an invoice. Once a request has gone over HTTPS, a callback or a redirect to a
+plain `http://` URL is refused before it is asked, also on the local machine (`lnurlInsecureUrl`; the error
+names the host). Whoever is on the path of a plain request could answer it with an invoice of their own, for
+the same amount and description.
 
 ## HTTPS certificates
 

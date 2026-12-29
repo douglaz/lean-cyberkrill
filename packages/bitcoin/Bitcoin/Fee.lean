@@ -139,4 +139,12 @@ outputs, at its predicted size. -/
 def aboveCeiling (feeSats inputs outputs : Nat) : Bool :=
   feeSats > ceilingRate * vbytes (estimateWeight inputs outputs)
 
+/-- The least a spendable output may pay, in satoshis, for a node with Bitcoin Core's default settings to
+pass its transaction on: 3 sat for each virtual byte of the output and of the input that would spend it. -/
+def dustLimit (scriptPubKey : ByteArray) : Nat :=
+  let input := match Address.fromScript .mainnet scriptPubKey with
+    | .ok (.witness ..) => 67
+    | _ => 148
+  3 * (8 + vectorLength scriptPubKey.size + input)
+
 end Bitcoin.Fee

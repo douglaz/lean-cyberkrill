@@ -75,6 +75,8 @@ reason is one of these.
   outputs; the Reference prints 0 when the outputs exceed the inputs. Among the published BIP174,
   BIP370 and BIP371 valid vectors this changes one output: the fee of "PSBT with 0 inputs" is `null`.
 
+- `onchain-decode-psbt` prints `sighash_type` for an input that asks for a signature hash type. The
+  Reference leaves it out.
 - `onchain-check-signed` is an addition to the Lean CLI. The Reference has no such command.
 
 **Creating PSBTs** (see [Signing](cli-usage.md#signing))
@@ -82,13 +84,17 @@ reason is one of these.
   Bitcoin Core that is not the transaction requested (`psbtRequestMismatch`) or whose own input
   values do not give the fee reported (`psbtFeeMismatch`); a funded PSBT with an input whose value
   it does not carry is refused the same way. The Reference makes neither check.
+- They also refuse a PSBT in which an input asks for a signature of a hash type other than ALL or DEFAULT
+  (`psbtSighashType`). The Reference hands it on.
 - The addresses are read for the network given by `--network`, which the Reference ignores on these
   commands. A regtest, testnet or signet address now needs its `--network`; without it the command
   is refused with `psbtRequestMismatch` after Core has answered.
 - `fee_sats` of `onchain-create-psbt` is inputs less outputs computed from the PSBT's input values
   (when present, trusting `witness_utxo` on witness-only inputs) or from the node's UTXO/transaction
-  lookup. The Reference prints 0, or with `--fee-rate` a prediction that the PSBT need not pay.
-  `--fee-rate` is still accepted there and changes nothing. Outputs worth more than the inputs are
+  lookup. A value from `getrawtransaction` is read from the raw transaction, and an answer whose
+  transaction does not have the txid asked for is refused. The Reference prints 0, or with `--fee-rate` a
+  prediction that the PSBT need not pay. `--fee-rate` is still accepted there and changes nothing, with a
+  warning that gives the fee paid (`feeRateIgnored`). Outputs worth more than the inputs are
   refused with `insufficientFunds`, and an input whose value the node cannot give fails with the
   node's error.
 - An outpoint given twice, or once and again through a descriptor, is refused with
@@ -106,6 +112,12 @@ reason is one of these.
   refuses the node's answer when that transaction does not have the txid asked for. From a node that cannot
   give the transaction, one without `txindex`, it takes them from `gettxout` when the coin is unspent. The
   Reference always needs the previous transaction and uses the value the node decoded.
+- The JSON of `onchain-move-utxos` has two more fields, `selected_total_sats` and `output_sats`. Both
+  programs take coins largest first until `--max-amount` is reached, the last one whole. The port sends all
+  it took, less the fee, and warns when the coins it took are worth more than the value given
+  (`maxAmountExceeded`). The Reference
+  sends at most the value and leaves the rest to the miner as fee. The port also warns when the output is
+  below Bitcoin Core's default dust limit (`outputBelowDust`).
 - When a descriptor in `--inputs` of `onchain-create-funded-psbt` is multipath, change goes to
   [its second branch](cli-usage.md#where-change-goes) or the command is refused. The Reference leaves the
   choice to Core's wallet when it finds no change address. Without a multipath descriptor, both do.
@@ -116,6 +128,8 @@ reason is one of these.
 - URLs may be `http` or `https`, with an ASCII domain name or plain dotted IPv4 address. User info,
   IPv6, other IPv4 spellings, non-ASCII hosts and `xn--` hosts are refused with `unsupportedUrlForm`,
   and other schemes with `unsupportedScheme`.
+- `ln-generate-invoice` refuses a callback or a redirect to an `http` URL once a request has gone over
+  HTTPS, as the first one always does (`lnurlInsecureUrl`). The Reference follows it.
 - `ln-generate-invoice` refuses an invoice that is not for the amount asked, or whose description
   hash is not the SHA-256 of the metadata the service sent, with `lnurlInvoiceMismatch` (LUD-06). So is
   one that expired more than ten minutes ago. The Reference does not make this check. For an invoice of a test
@@ -145,6 +159,8 @@ reason is one of these.
   every descriptor, so it lists only coins the wallet already watched. The port sends the range with
   a ranged descriptor and the label with a single one, and imports each branch of a multipath
   descriptor. When Core refuses, the port warns on stderr with Core's reason (`descriptorNotImported`).
+- `onchain-list-utxos --wallet-file` lists and counts a coin once when the receiving and the change
+  descriptor of the export share its address. The Reference counts it twice.
 - A [multipath descriptor](cli-usage.md#descriptors) is expanded as BIP 389 says: branch by branch, with
   every selector replaced at once, whatever numbers it holds.
 - Listing, change selection, the DCA report and the import all cover indexes 0 to 1000 of a ranged

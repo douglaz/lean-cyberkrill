@@ -75,36 +75,38 @@ example : type_of% @MoveUtxos.computeOutput_spec = (∀ total fee out : Amount,
     MoveUtxos.computeOutput total fee = .ok out ↔
       out.msat + fee.msat = total.msat ∧ 0 < out.msat) := rfl
 
-example : type_of% @MoveUtxos.spentOutput_spec = (∀ {bytes : ByteArray} {input : CoreRpc.Input}
-    {output : TxOutput}, MoveUtxos.spentOutput bytes input = some output →
+example : type_of% @PsbtCommands.spentOutput_spec = (∀ {bytes : ByteArray} {input : CoreRpc.Input}
+    {output : TxOutput}, PsbtCommands.spentOutput bytes input = some output →
     ∃ previous point, parseTransaction bytes = .ok previous ∧
       PsbtCommands.outpoint input = some point ∧
       Sha256.sha256d (serializeTransaction previous.transaction) = point.txid ∧
       previous.transaction.outputs[point.index.toNat]? = some output) := rfl
 
-example : type_of% @MoveUtxos.readPrevout_spec = (∀ (input : CoreRpc.Input)
-    (reply : PsbtCommands.InputReply) (amount : Amount) (script : ByteArray),
-    (∃ address, MoveUtxos.readPrevout input reply = .ok (amount, ⟨script, address⟩)) ↔ match reply with
+example : type_of% @MoveUtxos.readPrevout_spec = (∀ (reply : PsbtCommands.InputReply)
+    (amount : Amount) (script : ByteArray),
+    (∃ address, MoveUtxos.readPrevout reply = .ok (amount, ⟨script, address⟩)) ↔ match reply with
       | .txout unspent => PsbtCommands.inputReplyAmount reply = .ok amount ∧
-          MoveUtxos.hexField (MoveUtxos.scriptField unspent) = some script
-      | .rawTx raw _ => ∃ bytes output, MoveUtxos.hexField raw = some bytes ∧
-          MoveUtxos.spentOutput bytes input = some output ∧
+          PsbtCommands.hexField (MoveUtxos.scriptField unspent) = some script
+      | .rawTx raw input => ∃ bytes output, PsbtCommands.hexField raw = some bytes ∧
+          PsbtCommands.spentOutput bytes input = some output ∧
           amount = Amount.ofSats output.amount.toNat ∧ script = output.scriptPubKey) := rfl
 
 example : type_of% @MoveUtxos.accept_conserves = (∀ {values : Array (CoreRpc.Input × Amount)}
     {maximum feeRate fee : Option Amount} {selection : Array CoreRpc.Input × Amount}
     {weight : Nat} {p : MoveUtxos.Plan} {net : Option Address.Network}
-    {destination : String} {allow : Bool} {psbt : String} {result : PsbtCommands.Result},
+    {destination : String} {allow : Bool} {psbt : String} {result : MoveUtxos.Result},
     MoveUtxos.choose values maximum = .ok selection →
     MoveUtxos.plan selection weight feeRate fee = .ok p →
     MoveUtxos.accept net destination allow p psbt = .ok result →
     ∃ tx fields chosen rest, PsbtCli.inspect psbt = .ok (tx, fields) ∧ result.psbt = psbt ∧
+      PsbtCommands.SignsAll fields ∧
       tx.locktime = 0 ∧ (∀ input ∈ tx.inputs.toList, input.sequence = 0xffffffff) ∧
       chosen.Sublist (MoveUtxos.order values maximum) ∧ (chosen ++ rest).Perm values.toList ∧
       (∀ entry ∈ chosen, entry.2.msat % 1000 = 0) ∧
       chosen.map (fun entry => PsbtCommands.outpoint entry.1) = (Psbt.outpoints tx).map some ∧
       (Psbt.outpoints tx).Nodup ∧ tx.outputs.size = 1 ∧
-      (Psbt.totalOut tx + result.feeSats) * 1000 = MoveUtxos.sum chosen) := rfl
+      (Psbt.totalOut tx + result.feeSats) * 1000 = MoveUtxos.sum chosen ∧
+      result.outputSats = Psbt.totalOut tx ∧ result.selectedSats * 1000 = MoveUtxos.sum chosen) := rfl
 
 /-! ## The invoice `ln-generate-invoice` hands on -/
 
@@ -113,6 +115,12 @@ example : type_of% @GenerateInvoice.verifyInvoice_spec = (∀ (now : Nat) (amoun
       now < parts.timestamp + parts.expiry.toNat + GenerateInvoice.clockSlack ∧
         parts.hrp.amount = some amount ∧
         parts.description = some (.inr (Sha256.sha256String metadata).bytes)) := rfl
+
+example : type_of% @GenerateInvoice.staysSecure_spec = (∀ (secured : Bool) (url : String) (now : Bool),
+    GenerateInvoice.staysSecure secured url = .ok now ↔ ∃ parts,
+      Lightning.Lnurl.parseUrl (GenerateInvoice.beforeQuery url) = .ok parts ∧
+      (parts.scheme = "https" ∧ now = true ∨
+        parts.scheme ≠ "https" ∧ secured = false ∧ now = false)) := rfl
 
 /-! ## Fiat conversion -/
 
@@ -607,11 +615,14 @@ example : type_of% @created_highFee = (∀ (tx : Transaction) (total fee : Nat) 
     (_high : Fee.aboveCeiling fee tx.inputs.size tx.outputs.size = true),
     created false tx total text = .error feeTooHigh) := rfl
 
+example : @SignsAll = fun fields =>
+    ∀ input ∈ fields, ∀ type, input.sighashType = some type → type = 0 ∨ type = 1 := rfl
+
 example : type_of% @exact_spec = (∀ (net : Option Address.Network) (inputs : Array CoreRpc.Input)
     (outputs : Array (String × Amount)) (text : String) (tx : Transaction)
     (fields : List Psbt.InputFields),
     exact net inputs outputs text = .ok (tx, fields) ↔
-      (Base64.decode text).isSome = true ∧ PsbtCli.inspect text = .ok (tx, fields) ∧
+      (Base64.decode text).isSome = true ∧ PsbtCli.inspect text = .ok (tx, fields) ∧ SignsAll fields ∧
       (net.bind (request · inputs outputs)).any (Psbt.matchesRequest .exact · tx) = true) := rfl
 
 example : type_of% @checkedTotalIn?_spec = (∀ (tx : Transaction) (fields : List Psbt.InputFields) (total : Nat),
@@ -631,7 +642,7 @@ example : type_of% @funded_spec = (∀ (net : Option Address.Network) (allow : B
     (_ok : funded net allow inputs outputs change raw = .ok result),
     ∃ tx fields total network req script pos, ∃ idx : Int,
       net = some network ∧ raw.getObjValAs? String "psbt" = .ok result.psbt ∧
-      PsbtCli.inspect result.psbt = .ok (tx, fields) ∧
+      PsbtCli.inspect result.psbt = .ok (tx, fields) ∧ SignsAll fields ∧
       request network inputs outputs = some req ∧ Psbt.totalIn? tx fields = some total ∧
       fundedFee raw = .ok result.feeSats ∧ Psbt.totalOut tx + result.feeSats = total ∧
       result.feeSats ≤ 18446744073709551615 ∧
@@ -649,7 +660,7 @@ example : type_of% @funded_refused = (∀ (net : Option Address.Network) (allow 
     (outputs : Array (String × Amount)) (change : Option String) (raw : Json)
     (_invalid : net = none ∨ ∃ text tx fields,
       raw.getObjValAs? String "psbt" = .ok text ∧ PsbtCli.inspect text = .ok (tx, fields) ∧
-      ((raw.getObjValAs? Int "changepos").isOk = false ∨
+      (¬ SignsAll fields ∨ (raw.getObjValAs? Int "changepos").isOk = false ∨
         (∃ idx : Int, raw.getObjValAs? Int "changepos" = .ok idx ∧ idx ≠ -1 ∧
           (idx < 0 ∨ tx.outputs.size ≤ idx.toNat)) ∨ Psbt.totalIn? tx fields = none ∨
         ∃ total fee, Psbt.totalIn? tx fields = some total ∧ fundedFee raw = .ok fee ∧
@@ -669,7 +680,7 @@ example : @inputReplyAmount = (fun
       let value ← (unspent.getObjVal? "value").mapError
         (fun _ => Error.onchain CoreRpc.Error.invalidResult.message)
       rpcInputAmount value
-    | .rawTx raw vout => requestedValue raw vout) := rfl
+    | .rawTx raw input => (rawOutput raw input).map fun output => .ofSats output.amount.toNat) := rfl
 
 example : type_of% @addInputReply_spec = (∀ (total : Nat) (reply : InputReply) (out : Nat),
     addInputReply total reply = .ok out ↔

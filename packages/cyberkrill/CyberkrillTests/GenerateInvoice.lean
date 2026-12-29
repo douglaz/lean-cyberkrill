@@ -69,9 +69,42 @@ def generateInvoiceComment : IO Unit := do
     asked.set 0
     let result ← GenerateInvoice.fetchCallback "user@example.com" ⟨1⟩ (some comment)
       { callback := "https://wallet.example/", minSendable := ⟨1⟩, maxSendable := ⟨1⟩, metadata := "",
-        tag := "payRequest", commentAllowed := some 3 }
+        tag := "payRequest", commentAllowed := some 3 } true
       (fun _ => do asked.modify (· + 1); return .error (.transport 7 "")) {}
     check s!"LNURL comment of {comment.length} characters" ((← asked.get) == sent &&
       match result with | .error e => (e.message.splitOn error).length == 2 | .ok _ => false)
+
+/-- After an HTTPS request neither a callback nor a redirect goes over plain HTTP, and the refusal names the
+host alone. A service asked over plain HTTP from the start may go on so. The kernel cannot run
+`Lnurl.parseUrl`, so what `staysSecure` lets through and what it refuses is run here. -/
+def generateInvoiceSecure : IO Unit := do
+  let refusal := fun host =>
+    s!"lnurlInsecureUrl: After an HTTPS request, {host} is not asked over plain HTTP: Invalid Lightning input"
+  for (secured, base, location, expected) in [
+      (true, "https", "http://other.example/x?y", Except.error (refusal "other.example")),
+      (true, "https", "http://127.0.0.1:80/x", .error (refusal "127.0.0.1")),
+      (true, "https", "https://other.example/x", .ok true), (true, "https", "//other.example/x", .ok true),
+      (true, "https", "/x", .ok true), (false, "http", "//other.example/x", .ok false),
+      (false, "http", "/x", .ok false), (false, "http", "HTTPS://other.example/x", .ok true)] do
+    let some next ← getOk "redirect" (Lightning.Lnurl.resolveRedirect (base ++ "://wallet.example/a/b") location)
+      | check s!"redirect to {location}" false
+    check s!"after {base}: redirect to {location}" (match GenerateInvoice.staysSecure secured next, expected with
+      | .ok now, .ok later => now == later
+      | .error e, .error message => e.message == message
+      | _, _ => false)
+  -- As many query fields as a reply can hold: takes minutes if the check decodes them.
+  let fields := String.intercalate "&" ((List.range 100000).map fun i => s!"k{i}=v")
+  check "a callback with 100000 query fields" (GenerateInvoice.staysSecure true ("https://a.example/?" ++ fields) matches .ok true)
+  let asked ← IO.mkRef 0
+  for (secured, callback, sent) in [(true, "http://wallet.example/cb", 0), (true, "https://wallet.example/cb", 1),
+      (false, "http://wallet.example/cb", 1)] do
+    asked.set 0
+    let result ← GenerateInvoice.fetchCallback "user@example.com" ⟨1⟩ none
+      { callback, minSendable := ⟨1⟩, maxSendable := ⟨1⟩, metadata := "", tag := "payRequest",
+        commentAllowed := none } secured
+      (fun _ => do asked.modify (· + 1); return .error (.transport 7 "")) {}
+    check s!"callback {callback}, HTTPS before: {secured}" ((← asked.get) == sent && match result with
+      | .error e => if sent == 0 then e.message == refusal "wallet.example" else e.message.startsWith "lnurlTransport"
+      | .ok _ => false)
 
 end CyberkrillTests

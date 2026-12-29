@@ -589,6 +589,11 @@ def Client.watchesEnds (client : Client) (addresses : Array String) : IO (Except
     | .error e => return .error e
   return .ok !addresses.isEmpty
 
+/-- The coins of `known`, then those of `more` whose outpoint is not among them yet, in order. -/
+def appendNew (known more : Array Utxo) : Array Utxo :=
+  more.foldl (fun coins coin =>
+    if coins.any (fun u => u.txid == coin.txid && u.vout == coin.vout) then coins else coins.push coin) known
+
 /-- Import without historical rescan, so older coins are missing until the user runs one. A refused
 import is one warning for the descriptor and the listing continues, but there is none when the wallet
 watches the addresses already: once it has received there, it watches more of them than this asks for,
@@ -617,10 +622,7 @@ def Client.listUnspentForDescriptor (client : Client) (descriptor : String) : IO
     for start in [0:addresses.size:100] do
       match ← client.listUnspent 0 9999999 (some (addresses.extract start (start + 100))) with
       | .error e => return .error e
-      | .ok values =>
-        for value in values do
-          unless result.any (fun u => u.txid == value.txid && u.vout == value.vout) do
-            result := result.push value
+      | .ok values => result := appendNew result values
     if let some reason := refusal then
       unless warned do
         let problem := match ← client.watchesEnds addresses with

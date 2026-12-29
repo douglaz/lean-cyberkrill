@@ -217,6 +217,11 @@ def listWalletFiles (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir
   expectListing ctx "multisignature export lists receiving then change"
     (← ctx.succeeds "list a paid multisignature export" (list multi #[]))
     #[(coins[2]!, 1), (coins[3]!, 1)] (ordered := true)
+  -- Both descriptors of this export are the receiving one, so Core gives its coin twice.
+  let twice := dir / "twice.json"
+  IO.FS.writeFile twice ((← IO.FS.readFile multi).replace (together 1) (together 0))
+  expectListing ctx "a coin of both descriptors of an export is listed and counted once"
+    (← ctx.succeeds "list an export with a shared address" (list twice #[])) #[(coins[2]!, 1)]
   let path := dir / "export-utxos.json"
   let r ← ctx.cyberkrill (list multi #["-o", path.toString])
   ctx.expect "-o with an export prints nothing" (r.exitCode == 0 && r.stdout.isEmpty) r.describe
@@ -593,10 +598,12 @@ def createPsbt (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir fun 
   ctx.expect "create-psbt finds a spent input's value in its transaction"
     ((← nat again "fee_sats") == 2000 &&
       (← node.served).extract before == #["createpsbt", "gettxout", "getrawtransaction"]) again.compress
-  -- --fee-rate changes nothing: the fee reported is still the 1500 sat the outputs leave.
+  -- --fee-rate changes nothing: the fee reported is still the 1500 sat the outputs leave, and a warning
+  -- says so.
   let r ← ctx.cyberkrill (create coins[1]! 39998500 (#["--fee-rate", "2sats"] ++ files))
-  ctx.expect "create-psbt -o and --psbt-output print nothing"
-    (r.exitCode == 0 && r.stdout.isEmpty && r.stderr.isEmpty) r.describe
+  ctx.expect "create-psbt -o and --psbt-output print nothing but the warning about --fee-rate"
+    (r.exitCode == 0 && r.stdout.isEmpty && warns r.stderr "feeRateIgnored" &&
+      (r.stderr.splitOn "1500 sat, about 10.638 sat/vB at 141 vB if every input is P2WPKH").length == 2) r.describe
   let written ← Suite.json "create-psbt output file" (← IO.FS.readFile json)
   let psbt ← str written "psbt"
   ctx.expect "create-psbt files hold the JSON and the bare PSBT"
@@ -811,8 +818,8 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
       (inputs.flatMap (fun coin => #["--inputs", coin.outpoint]) ++ #["--destination", target] ++ more)
   let move := moveTo destination
   let movedTo := fun (target name : String) (given selected : Array Coin) (flags : Array String)
-      (expectedFee : Option Nat) => do
-    let result ← ctx.succeeds name (moveTo target given flags)
+      (expectedFee : Option Nat) (warning : Option String) => do
+    let result ← ctx.succeeds name (moveTo target given flags) warning
     let psbt ← str result "psbt"
     let fee ← nat result "fee_sats"
     let total := selected.foldl (fun sum coin => sum + coin.sats) 0
@@ -820,6 +827,7 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
     ctx.expect s!"{name}: one output of the selected total less the fee"
       (inputs == selected.map (·.outpoint) && outputs == #[(target, total - fee)] &&
         fee > 0 && fee < total && expectedFee.all (· == fee) &&
+        (← nat result "selected_total_sats") == total && (← nat result "output_sats") == total - fee &&
         (← field result "change_position").isNull)
       s!"{result.compress}\n{inputs}\n{outputs}"
     expectMined ctx node name psbt inputs outputs fee
@@ -828,6 +836,10 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
   let rates := #["--fee-rate", "3sats"]
   ctx.refuses "move-utxos above the Taproot fee ceiling"
     (move #[examples[2]!] #["--fee", "990001sats"]) "feeTooHigh"
+  -- The destination is P2WPKH, whose dust limit is 294 sat.
+  for (sats, warning) in [(293, some "outputBelowDust"), (294, none)] do
+    let _ ← ctx.succeeds s!"move-utxos with an output of {sats} sat"
+      (move #[examples[0]!] #["--fee", s!"{1000000 - sats}sats"]) warning
   -- The node's own log shows when the command asks the wallet for a script: with a rate, for a
   -- selected script hash, after every input is fetched and before the PSBT is built.
   let (legacy, nested, unknownCoin) := (examples[0]!, examples[1]!, examples[7]!)
@@ -855,21 +867,21 @@ def moveUtxos (ctx : Context) (node : Node) : IO Unit := do
       ("P2PKH to P2TR", #[examples[4]!], taprootDestination, 3),
       ("2-of-3 P2WSH", #[examples[6]!], destination, 0)] do
     let name := s!"move-utxos by rate, {kind}"
-    let sent ← movedTo target name inputs inputs rates none
+    let sent ← movedTo target name inputs inputs rates none none
     ctx.expect s!"{name}: fee fits Core's measured size" (feeFits sent.fee 3 sent legacySlack)
       s!"fee {sent.fee}, vsize {sent.vsize}"
   let byRate := coins.extract 0 3
-  let sent ← moved "move-utxos --fee-rate" byRate byRate rates none
+  let sent ← moved "move-utxos --fee-rate" byRate byRate rates none none
   ctx.expect "move-utxos --fee-rate predicted the fee for the size Core measured"
     (feeFits sent.fee 3 sent) s!"fee {sent.fee}, vsize {sent.vsize}"
   let byFee := coins.extract 3 5
-  let _ ← moved "move-utxos --fee" byFee byFee #["--fee", "1000sats"] (some 1000)
+  let _ ← moved "move-utxos --fee" byFee byFee #["--fee", "1000sats"] (some 1000) none
   -- Given smallest first, a threshold of 0.4 BTC takes the 0.3 and the 0.2 BTC coins, largest
   -- first. The output is their whole 0.5 BTC less the fee: nothing above the threshold is
   -- left to the miner, and the third coin stays unspent.
   let (small, large, middle) := (coins[5]!, coins[6]!, coins[7]!)
   let sent ← moved "move-utxos --max-amount" #[small, large, middle] #[large, middle]
-    #["--max-amount", "0.4btc", "--fee", "500sats"] (some 500)
+    #["--max-amount", "0.4btc", "--fee", "500sats"] (some 500) (some "maxAmountExceeded")
   let untouched ← node.call none "gettxout" #[small.txid, toString small.vout]
   ctx.expect "move-utxos --max-amount pays the whole selection and leaves the rest unspent"
     (sent.outputs.map (·.sats) == #[50000000 - 500] && !untouched.isEmpty) untouched

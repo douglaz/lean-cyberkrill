@@ -72,6 +72,7 @@ private def refused {α : Type} (code : String) : Except Error α → Bool
 private def feeOf : Except Error PsbtCommands.Result → Option Nat
   | .ok result => some result.feeSats
   | .error _ => none
+private def movedFee (result : Except Error MoveUtxos.Result) : Option Nat := feeOf (result.map (·.toResult))
 private def isWholeSatError {α : Type} : Except Error α → Bool
   | .error .wholeSatRequired => true
   | _ => false
@@ -116,6 +117,12 @@ def signerNode : IO Unit := do
     (feeOf (PsbtCommands.created false honest 2097000 "") == some 2090000 &&
       refused "feeTooHigh" (PsbtCommands.created false honest 2097001 "") &&
       feeOf (PsbtCommands.created true honest 2097001 "") == some 2090001)
+  -- 110 virtual bytes with a P2WPKH output, 122 with a P2TR one.
+  let taproot : TxOutput := ⟨98900, ⟨#[0x51, 0x20] ++ Array.replicate 32 5⟩⟩
+  check "create: the rate beside an ignored --fee-rate uses the outputs' real sizes"
+    (([(pay 98900 5, "10 sat/vB at 110 vB"), (taproot, "9.016 sat/vB at 122 vB")] : List _).all
+      fun (output, text) => ((PsbtCommands.feeRateIgnored
+        ⟨2, #[spend (txid 0xa1) 0], #[output], 0⟩ 1100).splitOn s!"1100 sat, about {text} if").length == 2)
   -- A funded answer: one input and a change output added, at the position the node names.
   let more := (spends.push (spend (txid 0xa3) 0)).map
     fun input => { input with sequence := 0xfffffffd }
@@ -154,14 +161,14 @@ def signerNode : IO Unit := do
   let zeroFee := reply noChange 2000 0 (-1)
   check "funded: an explicit zero fee is accepted" (feeOf (funded false none zeroFee) == some 0)
   let txoutWhole := Json.mkObj [("value", CoreRpc.amountJson ⟨500000⟩)]
-  let rawTxWhole := Json.mkObj [("vout", .arr #[Json.mkObj [("value", CoreRpc.amountJson ⟨501000⟩)]])]
+  let rawTxWhole := Json.mkObj [("hex", .str (Hex.encode (serializeTransaction funding)))]
+  let spent : CoreRpc.Input := { txid := Hex.encode ⟨funding.txid.data.reverse⟩, vout := 0 }
   check "create: whole-satoshi input replies sum cleanly"
-    (match PsbtCommands.sumInputReplies [.txout txoutWhole, .rawTx rawTxWhole 0] with
-      | .ok 1001 => true
+    (match PsbtCommands.sumInputReplies [.txout txoutWhole, .rawTx rawTxWhole spent] with
+      | .ok 5500 => true
       | _ => false)
   let halfSat := CoreRpc.amountJson ⟨500500⟩
   let txoutHalf := Json.mkObj [("value", halfSat)]
-  let rawTx := Json.mkObj [("vout", .arr #[Json.mkObj [("value", halfSat)]])]
   let checks := [
     ("funded: a change index cannot wrap to 1",
       refused "psbtRequestMismatch" (funded false none (reply answer 5000 500 4294967297))),
@@ -182,8 +189,6 @@ def signerNode : IO Unit := do
       refused "psbtRequestMismatch" (funded false none (reply { answer with locktime := 1 } 5000 500 1))),
     ("create: two 500.5-sat gettxout replies are refused individually",
       isWholeSatError (PsbtCommands.sumInputReplies [.txout txoutHalf, .txout txoutHalf])),
-    ("create: two 500.5-sat getrawtransaction replies are refused individually",
-      isWholeSatError (PsbtCommands.sumInputReplies [.rawTx rawTx 0, .rawTx rawTx 0])),
     ("move: two 500.5-sat inputs are refused individually by MoveUtxos.choose",
       isWholeSatError (MoveUtxos.choose #[(coin 0xa1 0, ⟨500500⟩), (coin 0xa2 1, ⟨500500⟩)] none))]
   for (name, passed) in checks do
@@ -228,8 +233,36 @@ def signerMove : IO Unit := do
     let plan ← absoluteMove rich sats
     MoveUtxos.accept (some .regtest) (address 5) allow plan (bare ⟨2, spends, #[pay (2005000 - sats) 5], 0⟩)
   check "move: a fee above 10000 sat/vB is refused unless allowed"
-    (feeOf (costly false 1780000) == some 1780000 && refused "feeTooHigh" (costly false 1780001) &&
-      feeOf (costly true 1780001) == some 1780001)
-  IO.println "move-utxos plan and acceptance: 5/5"
+    (movedFee (costly false 1780000) == some 1780000 && refused "feeTooHigh" (costly false 1780001) &&
+      movedFee (costly true 1780001) == some 1780001)
+  let moved ← getOk "move result" (accept ⟨2, spends, #[pay 7000 5], 0⟩)
+  check "move: the result names the selected total and the output" (moved.json == Json.mkObj [
+    ("psbt", .str moved.psbt), ("fee_sats", 1000), ("change_position", .null),
+    ("selected_total_sats", 8000), ("output_sats", 7000)])
+  IO.println "move-utxos plan and acceptance: 6/6"
+
+/-- The hash type a PSBT asks an input's signer for. All three commands take DEFAULT and ALL alone from a
+node, and the decoder shows any. The first input carries no such field. -/
+def signerHashTypes : IO Unit := do
+  let values := #[(coin 0xa1 0, Amount.ofSats 5000), (coin 0xa2 1, Amount.ofSats 3000)]
+  let (inputs, outputs) := (values.map (·.1), #[(address 5, Amount.ofSats 7000)])
+  let plan ← getOk "hash type plan" (absoluteMove values 1000)
+  for (type, name) in [(0x00, "DEFAULT"), (0x01, "ALL"), (0x02, "NONE"), (0x03, "SINGLE"),
+      (0x81, "ALL|ANYONECANPAY"), (0x82, "NONE|ANYONECANPAY"), (0x83, "SINGLE|ANYONECANPAY"), (0x04, "0x04"),
+      (0x101, "0x101")] do
+    let psbt := psbtText ⟨2, #[spend (txid 0xa1) 0, spend (txid 0xa2) 1], #[pay 7000 5], 0⟩ [[witness (pay 5000 1)],
+      [witness (pay 3000 1), ⟨recordKey KeyType.inSighashType, ⟨#[UInt8.ofNat type, UInt8.ofNat (type / 256), 0, 0]⟩⟩]]
+    let reply := Json.mkObj [("psbt", .str psbt), ("fee", CoreRpc.amountJson (.ofSats 1000)), ("changepos", toJson (-1 : Int))]
+    let judged := [(PsbtCommands.exact (some .regtest) inputs outputs psbt).map fun _ => (),
+      (PsbtCommands.funded (some .regtest) false inputs outputs none reply).map fun _ => (),
+      (MoveUtxos.accept (some .regtest) (address 5) false plan psbt).map fun _ => ()]
+    check s!"hash type {name} from a node" (judged.all fun
+      | .ok _ => type ≤ 1
+      | .error e => 1 < type && e.message.startsWith "psbtSighashType: Input 1 " &&
+          (e.message.splitOn (PsbtCli.hashTypeHex (.ofNat type))).length == 2)
+    let decoded ← getOk "hash type JSON" (Json.parse (← getOk "hash type PSBT" (PsbtCli.decode psbt .regtest)))
+    let shown ← getOk "decoded inputs" (decoded.getObjValAs? (Array Json) "inputs")
+    check s!"hash type {name} decoded"
+      (shown.map (fun input => (input.getObjValAs? String "sighash_type").toOption) == #[none, some name])
 
 end CyberkrillTests

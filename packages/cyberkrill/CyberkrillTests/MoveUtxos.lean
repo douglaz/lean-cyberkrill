@@ -41,15 +41,16 @@ def moveBoundaries : IO Unit := do
       (["onchain-move-utxos", "--inputs", "a:0", "--destination", "destination", "--fee", "1sat", "-o", "json"] ++ extra)
     check ("move backend refusal " ++ error) (status == 1 && out.isEmpty && err.startsWith error &&
       (← events.get).isEmpty)
-  for (value, index, expected) in [
-      ("{\"vout\":[{\"n\":9,\"value\":0.00000001},{}]}", 0, some 1000),
-      ("{\"txid\":false,\"vout\":[{}, {\"value\":0.00000002}]}", 1, some 2000),
-      ("{\"vout\":[{}]}", 0, none),
-      ("{\"vout\":[{\"value\":-1}]}", 0, none),
-      ("{\"vout\":[{\"value\":0.000000000001}]}", 0, none),
-      ("{\"vout\":[]}", 0, none)] do
-    let raw ← getOk "move synthetic JSON" (Json.parse value)
-    check "move narrow requested value" ((PsbtCommands.requestedValue raw index).toOption.map (·.msat) == expected)
+  -- Coins worth 8 sat are above 7 sat, and not above 8.
+  check "move warning above --max-amount" ((MoveUtxos.maxAmountExceeded (some ⟨7000⟩) 8).any
+      (·.startsWith "maxAmountExceeded: The selected coins are worth 8 sat, above the --max-amount of 7 sat") &&
+    (MoveUtxos.maxAmountExceeded (some ⟨8000⟩) 8).isNone && (MoveUtxos.maxAmountExceeded none 8).isNone)
+  let hash := fun size => (⟨Array.replicate size 1⟩ : ByteArray)
+  for (name, script, limit) in [("P2PKH", Address.p2pkhScript (hash 20), 546),
+      ("P2SH", Address.p2shScript (hash 20), 540), ("P2WPKH", Address.witnessScript 0 (hash 20), 294),
+      ("P2WSH", Address.witnessScript 0 (hash 32), 330), ("P2TR", Address.witnessScript 1 (hash 32), 330)] do
+    check s!"move dust limit of {name}" ((MoveUtxos.outputBelowDust script limit).isNone &&
+      (MoveUtxos.outputBelowDust script (limit - 1)).any (·.startsWith "outputBelowDust:"))
   for value in ["1,23USD", "1e500USD"] do
     let parsed := parseCommand ["onchain-move-utxos", "--max-amount", value, "--help"]
     check "move malformed fiat before help" (match parsed with | .error (.amount .invalidNumber) => true | _ => false)
@@ -72,8 +73,11 @@ def moveBoundaries : IO Unit := do
     ("vout", .arr #[Json.mkObj [("value", toJson (9 : Nat)), ("scriptPubKey", says "76a9")]])]
   for (name, id, index, expected) in [("own", txid, 0, some (2000, taproot)),
       ("other", String.ofList (List.replicate 64 'a'), 0, none), ("short", txid, 1, none)] do
-    check s!"move {name} previous transaction" (((MoveUtxos.readPrevout { txid := id, vout := index } (.rawTx answer index)).toOption.map
-      fun (amount, prevout) => (amount.msat, prevout.script)) == expected)
+    let reply := .rawTx answer { txid := id, vout := index }
+    check s!"move {name} previous transaction" ((MoveUtxos.readPrevout reply).toOption.map
+      (fun (amount, prevout) => (amount.msat, prevout.script)) == expected)
+    check s!"create {name} previous transaction" ((PsbtCommands.inputReplyAmount reply).toOption.map (·.msat) ==
+      expected.map (·.1))
   -- The first refusal stands unless the second question failed for a reason of its own.
   for (name, second, error) in [
       ("unknown coin", .ok .null, "rpcError:"), ("refused", .error (.rpc (some (-8)) (some "second")), "rpcError:"),
@@ -83,6 +87,6 @@ def moveBoundaries : IO Unit := do
       | .error e => e.message.startsWith error && (error != "rpcError:" || (e.message.splitOn "first").length == 2) &&
           (e.message.splitOn "gettxout: rpcHttp: HTTP 403").length == (if name == "not allowed" then 2 else 1)
       | .ok _ => false)
-  IO.println "move argument ordering, amount lookup and revealed script checks passed"
+  IO.println "move argument ordering, warnings, amount lookup and revealed script checks passed"
 
 end CyberkrillTests
