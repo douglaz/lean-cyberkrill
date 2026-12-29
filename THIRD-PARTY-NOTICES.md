@@ -20,7 +20,7 @@ own table.
 
 | Archives | Component and version | Licence (SPDX) | Copyright notice | Licence files in the source |
 |---|---|---|---|---|
-| `libInit.a`, `libStd.a`, `libLean.a`, `libleancpp.a`, `libleanrt.a` | [Lean 4](https://github.com/leanprover/lean4) v4.35.0 (`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`) | Apache-2.0 | Per-file headers: Microsoft Corporation, Lean FRO, LLC, and other contributors | `LICENSE` (no `NOTICE` file) |
+| `libInit.a`, `libStd.a`, `libLean.a`, `libleancpp.a`, `libleanrt.a` | [Lean 4](https://github.com/leanprover/lean4) v4.37.1 (`6be762c4573d467cf3159beda61a8e74cc269a36`) | Apache-2.0 | Per-file headers: Microsoft Corporation, Lean FRO, LLC, and other contributors | `LICENSE` (no `NOTICE` file) |
 | inside `libleanrt.a` | [mimalloc](https://github.com/microsoft/mimalloc) v3.4.5, compiled into Lean's runtime (`mimalloc.cpp.o`) | MIT | Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen | `LICENSE` |
 | `libgmp.a` | [GMP](https://gmplib.org) 6.3.0 | LGPL-3.0-or-later OR GPL-2.0-or-later | Per-file headers: Free Software Foundation, Inc. | `COPYING.LESSERv3`, `COPYINGv3`, `COPYINGv2` |
 | `libuv.a` | [libuv](https://github.com/libuv/libuv) 1.52.1 | MIT; `tree.h` BSD-2-Clause; `inet_pton`/`inet_ntop` ISC | Copyright (c) 2015-present libuv project contributors; Copyright Joyent, Inc. and other Node contributors; `tree.h` Niels Provos; `src/inet.c` Internet Systems Consortium, Inc. | `LICENSE`, `LICENSE-extra` |

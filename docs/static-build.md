@@ -2,7 +2,7 @@
 
 ## Building and checking
 
-The flake packages the official Lean v4.35.0 release for `x86_64-linux`, so Nix is the only
+The flake packages the official Lean v4.37.1 release for `x86_64-linux`, so Nix is the only
 requirement. It also builds the Rust static libraries from `rust/Cargo.lock` (`nix build
 .#lck-native`; each crate is a fixed-output fetch, so the build itself is offline), and
 `nix develop` points `LCK_NATIVE_LIB_DIR` at them.
@@ -45,12 +45,12 @@ and the internet, so no check runs it either.
 ### The musl toolchain
 
 The static v1 release needs a Lean toolchain built against musl. `nix build .#lean-musl` builds
-Lean v4.35.0 from source that way, inside the Nix sandbox (`nix/musl/lean-musl.nix`):
+Lean v4.37.1 from source that way, inside the Nix sandbox (`nix/musl/lean-musl.nix`):
 
 ```bash
 nix build -L .#lean-musl
 TOOLCHAIN=$PWD/result
-"$TOOLCHAIN/bin/lean" --version # Lean (version 4.35.0, x86_64-unknown-linux-musl, Release)
+"$TOOLCHAIN/bin/lean" --version # Lean (version 4.37.1, x86_64-unknown-linux-musl, Release)
 # Build statically linked executables inside a Lake package directory:
 cd path/to/lake-package
 LEAN_CC="$TOOLCHAIN/bin/musl-static-cc" "$TOOLCHAIN/bin/lake" build
@@ -62,10 +62,10 @@ It is a package and not a check. `nix flake check` builds `checks.x86_64-linux.d
 The first build compiles Lean from source; subsequent builds reuse the Nix store output. The
 build keeps to the cores Nix allows it.
 
-- **Sources.** Lean at `eb6cafb7290e8bd5f2937522d8d804f58f02bafc` (tag v4.35.0), and the three
+- **Sources.** Lean at `6be762c4573d467cf3159beda61a8e74cc269a36` (tag v4.37.1), and the three
   things Lean's CMake would download, each fetched by hash and put where CMake looks for it:
-  mimalloc v3.4.5, cadical rel-2.1.2 (built with Lean's own `src/cadical.mk`), and the leantar
-  v0.1.20 static musl binary.
+  mimalloc v3.4.5, cadical rel-3.0.1 (built with Lean's own `src/cadical.mk`), and the leantar
+  v0.1.22-pre2 static musl binary.
 - **One CMake patch to Lean.** CMake records GMP, libuv and OpenSSL in the link flags it compiles
   into `leanc` and Lake as the `.so` paths it found. The derivation rewrites those three lines of
   `src/CMakeLists.txt` to `-lgmp`, `-luv` and `-lssl -lcrypto`, which a static link can resolve
@@ -117,7 +117,7 @@ neither script runs in a check.
   The compiler adds `libgcc.a`, `libgcc_eh.a` (which also provides the unwinder Rust's standard
   library calls) and musl's `libc.a` last. The build prints the whole line.
 - **No OpenSSL, no libsecp256k1.** HTTP and TLS are ureq, rustls and ring, all Rust; ring carries
-  its own cryptographic code. Secp256k1 signing uses Rust's k256. Lean 4.35's runtime
+  its own cryptographic code. Secp256k1 signing uses Rust's k256. Lean 4.37's runtime
   hooks for OpenSSL are stubs that call nothing, but its baked link flags still name
   `-lssl -lcrypto`, so `musl-static-cc` keeps nixpkgs' `pkgsStatic.openssl` on the search path for
   the link to resolve them. The link takes no member from either archive.
@@ -166,7 +166,7 @@ for Lean's, by `lean-musl`. [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md
 
 | Archives | From |
 |---|---|
-| `libInit.a`, `libStd.a`, `libLean.a`, `libleancpp.a`, `libleanrt.a` | Lean 4.35.0 |
+| `libInit.a`, `libStd.a`, `libLean.a`, `libleancpp.a`, `libleanrt.a` | Lean 4.37.1 |
 | `libgmp.a` | GMP 6.3.0 |
 | `libuv.a` | libuv 1.52.1 |
 | `liblck_native.a` | The Rust workspace `rust/` (secp256k1 signing over k256, http-rust's crate), built by Rust 1.98.1 with the crates in its `Cargo.lock` and Rust's standard library |
