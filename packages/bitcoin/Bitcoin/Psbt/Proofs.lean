@@ -51,8 +51,9 @@ theorem decodePsbtWith_encode_suffix
   have body : (p.encode ++ extra).drop 5 = p.global.encode ++
       (p.inputs.flatMap KeyValueMap.encode ++ (p.outputs.flatMap KeyValueMap.encode ++ extra)) := by
     simp [Psbt.encode, magicBytes, List.append_assoc]
-  simp [decodePsbtWith, header, body, global, counted, inputs, outputs,
+  simp [decodePsbtWith, decodeBody, header, body, global, counted, inputs, outputs,
     bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+  by_cases empty : extra = [] <;> simp [empty]
 
 theorem Psbt.no_trailing_data {cap : PubkeyCapability} {hashes : PreimageHashes}
     {bytes extra : ByteArray} {p q : Psbt}
@@ -60,7 +61,7 @@ theorem Psbt.no_trailing_data {cap : PubkeyCapability} {hashes : PreimageHashes}
     (second : Psbt.parse cap hashes (bytes ++ extra) = .ok q) : extra = ByteArray.empty := by
   obtain ⟨serialized, formed, decoded, decodes⟩ := Psbt.serialize_parse first
   rw [← serialized] at second
-  unfold Psbt.parse at second
+  rw [Psbt.parse_eq] at second
   have counted := globalCounts_of_decode decodes
   simp only [ByteArray.data_append, Array.toList_append, Psbt.serialize_data,
     decodePsbtWith_encode_suffix globalCounts formed counted] at second

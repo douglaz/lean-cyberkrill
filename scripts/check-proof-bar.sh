@@ -173,6 +173,24 @@ echo '== kernel replay and axioms'
 if (cd packages/cyberkrill && lake check --inadvisably-no-sandbox) > "$work/replay" 2>&1; then
     cat "$work/replay"
     grep -q 'kernel accepts' "$work/replay" || fail 'kernel replay: no verdict in the output'
+    # Lake prints a single comma-separated line, followed by the kernel step.
+    # Reject a split report instead of accepting just the names on its first line.
+    awk '
+        after {
+            if ($0 != "Running Lean default kernel on solution") bad = 1
+            after = 0
+        }
+        /^Uses axioms:/ {
+            found++
+            after = 1
+            if (!sub(/^Uses axioms: /, "")) bad = 1
+            n = split($0, names, ", ")
+            if (!n) bad = 1
+            for (i = 1; i <= n; i++)
+                if (names[i] !~ /^(propext|Classical[.]choice|Quot[.]sound)$/) bad = 1
+        }
+        END { exit (found != 1 || after || bad) }
+    ' "$work/replay" || fail 'kernel replay: missing or unexpected axioms'
 else
     cat "$work/replay"
     fail 'kernel replay'

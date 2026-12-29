@@ -92,30 +92,47 @@ def Psbt.serialize (psbt : Psbt) : ByteArray :=
 
 /-! ## Parsing -/
 
-/-- Read one map. Fuel bounds the record count; every record and the
-separator consume at least one byte. A repeated key is rejected. -/
-def decodeMapFuel : Nat → List UInt8 → Except PsbtError (KeyValueMap × List UInt8)
-  | 0, _ => .error (.decode .truncated)
-  | fuel + 1, bytes => do
+-- Framing errors take precedence over duplicates. Visit keys from the end
+-- so the first duplicate reported is the same one as in the recursive reader.
+def finishMap (rest : List UInt8) : KeyValueMap → Std.HashSet ByteArray → KeyValueMap →
+    Except PsbtError (KeyValueMap × List UInt8)
+  | [], _, records => .ok (records, rest)
+  | r :: rs, seen, records =>
+    if seen.contains r.key then .error (.duplicateKey r.key)
+    else finishMap rest rs (seen.insert r.key) (r :: records)
+
+-- Most maps are empty or have just one record. They need no hash table.
+def checkRecords (rest : List UInt8) (acc : KeyValueMap) :
+    Except PsbtError (KeyValueMap × List UInt8) :=
+  match acc with
+  | [] | [_] => .ok (acc, rest)
+  | _ => finishMap rest acc ∅ []
+
+def readRecords : Nat → KeyValueMap → List UInt8 → Except PsbtError (KeyValueMap × List UInt8)
+  | 0, _, _ => .error (.decode .truncated)
+  | fuel + 1, acc, bytes => do
       let (keyLength, rest) ← liftDecode (readCompactSize bytes)
-      if keyLength = 0 then return ([], rest)
+      if keyLength = 0 then return ← checkRecords rest acc
       let (key, rest) ← liftDecode (takeExact keyLength rest)
       let (value, rest) ← liftDecode (readByteVector rest)
-      let (records, rest) ← decodeMapFuel fuel rest
-      let key : ByteArray := ⟨key.toArray⟩
-      if records.any (fun record => decide (record.key = key)) then
-        throw (.duplicateKey key)
-      return ({ key, value } :: records, rest)
+      readRecords fuel (⟨⟨key.toArray⟩, value⟩ :: acc) rest
+
+/-- Each record and the separator consume at least one byte. -/
+def decodeMapFuel (fuel : Nat) := readRecords fuel []
 
 def decodeMap (bytes : List UInt8) : Except PsbtError (KeyValueMap × List UInt8) :=
   decodeMapFuel (bytes.length + 1) bytes
 
-def decodeMaps : Nat → List UInt8 → Except PsbtError (List KeyValueMap × List UInt8)
-  | 0, bytes => .ok ([], bytes)
-  | count + 1, bytes => do
-      let (map, rest) ← decodeMap bytes
-      let (maps, rest) ← decodeMaps count rest
-      return (map :: maps, rest)
+/-- Measure the remaining input once. This bound suffices for every map. -/
+def decodeMaps (count : Nat) (bytes : List UInt8) : Except PsbtError (List KeyValueMap × List UInt8) :=
+  readCounted (decodeMapFuel (bytes.length + 1)) count bytes
+
+def decodeBody (counts : Nat × Nat) (bytes : List UInt8) :
+    Except PsbtError (List KeyValueMap × List KeyValueMap) := do
+  let (inputs, rest) ← decodeMaps counts.1 bytes
+  let (outputs, rest) ← decodeMaps counts.2 rest
+  if rest ≠ [] then throw .trailingData
+  return (inputs, outputs)
 
 /-- Read the magic, the global map, then as many input and output maps as
 `counts` derives from the global map, and reject trailing bytes. -/
@@ -123,10 +140,8 @@ def decodePsbtWith (counts : KeyValueMap → Except PsbtError (Nat × Nat))
     (bytes : List UInt8) : Except PsbtError Psbt := do
   if bytes.take 5 ≠ magicBytes then throw .magic
   let (global, rest) ← decodeMap (bytes.drop 5)
-  let (inputCount, outputCount) ← counts global
-  let (inputs, rest) ← decodeMaps inputCount rest
-  let (outputs, rest) ← decodeMaps outputCount rest
-  if rest ≠ [] then throw .trailingData
+  let sizes ← counts global
+  let (inputs, outputs) ← decodeBody sizes rest
   return { global, inputs, outputs }
 
 /-! ## Map editing used by the roles -/

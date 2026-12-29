@@ -249,7 +249,7 @@ def dcaCache : IO Unit := do
       IO.FS.writeFile (cacheFile directory "usd" "2024-01-02") text
       let result ← historical context {} "2024-01-02" "usd" (some directory) warn
       check s!"corrupt cache: {message}" ((match result with
-        | .error e => e.message == message
+        | .error e => e.message == message ++ " (" ++ (cacheFile directory "usd" "2024-01-02").toString ++ ")"
         | .ok _ => false) && (← asked.get) == 0)
     IO.FS.writeBinFile (cacheFile directory "usd" "2024-01-02") ⟨#[0x7b, 0xff, 0x7d]⟩
     check "corrupt cache: UTF-8"
@@ -265,6 +265,19 @@ def dcaCache : IO Unit := do
       "dcaCacheWarning: Failed to write cache file\n"])
     check "failed cache rename cleans up temp file"
       ((← (root / "taken").readDir).map (·.fileName) == #["btc_usd_2024-01-03.json"])
+    -- Force a real write failure after exclusive creation. The first candidate name belongs to us.
+    let limited := root / "limited"
+    IO.FS.createDir limited
+    let child ← IO.Process.output { cmd := "sh", args := #["-ec", r#"
+printf keep > "$1/.cyberkrill-$$-0.tmp"
+trap '' XFSZ
+ulimit -f 0
+exec "$0" --write-cache "$1"
+"#, (← IO.appPath).toString, limited.toString] }
+    let #[saved] ← limited.readDir | throw (IO.userError "wrong files after failed cache write")
+    check "failed write removes only its own temporary file"
+      (child.exitCode == 0 && child.stderr == "dcaCacheWarning: Failed to write cache file\n" &&
+        (← IO.FS.readFile saved.path) == "keep")
     -- Numeric-boundary cacheability: a price whose serialized cache entry stays within
     -- JsonBounds round-trips through writeCache/readCache; one whose serialized exponent exceeds
     -- 1024 warns instead of publishing an unreadable cache file that would fail the next run.
@@ -333,6 +346,11 @@ def dcaLookups : IO Unit := withEndpoint false fun endpoint => do
     (← urls.get) == #["/early-hints?date=31-01-2024", "/status-404/final"] && (← sleeps.get) == #[300])
   let _ ← lookup "/early-hints-location" "2024-01-31"
   check "an interim Location is never followed" (!(← urls.get).contains "/stall")
+  for (location, expected) in [("HTTP://other.example:8080/path?q", "dcaHistoryInsecureUrl: other.example"),
+      ("https://other.example/x", "https://other.example/x"), ("//other.example/x", "https://other.example/x"),
+      ("/x", "https://a.example/x")] do
+    check s!"price redirect {location}" (match historyRedirect "https://a.example/" location with
+      | .error e => e.message == expected | .ok next => next == some expected)
   -- Up to ten redirects are followed; the eleventh is refused.
   let result ← lookup "/redirect-3/status-404" "2024-01-31"
   check "three redirects" (noPrice result && (← urls.get) == #["/redirect-3/status-404?date=31-01-2024",

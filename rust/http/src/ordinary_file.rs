@@ -180,7 +180,7 @@ fn has_access_acl(file: &File) -> io::Result<bool> {
 
 struct Temporary {
     path: PathBuf,
-    inode: Option<(u64, u64)>,
+    inode: (u64, u64),
 }
 
 impl Temporary {
@@ -193,9 +193,8 @@ impl Temporary {
             }
             match output(mode).create_new(true).open(&path) {
                 Ok(file) => {
-                    let mut temp = Self { path, inode: None };
                     let metadata = file.metadata()?;
-                    temp.inode = Some((metadata.dev(), metadata.ino()));
+                    let temp = Self { path, inode: (metadata.dev(), metadata.ino()) };
                     return Ok((temp, file));
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -207,16 +206,30 @@ impl Temporary {
 
     fn owns_name(&self) -> io::Result<bool> {
         let current = self.path.symlink_metadata()?;
-        Ok(self.inode == Some((current.dev(), current.ino())))
+        Ok(self.inode == (current.dev(), current.ino()))
     }
 }
 
 impl Drop for Temporary {
     fn drop(&mut self) {
-        if self.inode.is_none() || self.owns_name().unwrap_or(false) {
+        if self.owns_name().unwrap_or(false) {
             let _ = fs::remove_file(&self.path);
         }
     }
+}
+
+/// A cache entry always replaces the destination in one step. Never fall back to a direct write.
+pub fn write_cache(path: &[u8], content: &[u8]) -> io::Result<()> {
+    let target = Path::new(OsStr::from_bytes(path));
+    let parent = target.parent().ok_or_else(changed)?;
+    let (temp, mut file) = Temporary::create(parent, target, 0o666)?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    close(file)?;
+    if !temp.owns_name()? {
+        return Err(changed());
+    }
+    fs::rename(&temp.path, target)
 }
 
 fn cannot_create(error: &io::Error) -> bool {

@@ -42,8 +42,16 @@ def decodeLE : List UInt8 → Nat
 
 /-- Split exactly `count` bytes from the front. -/
 def takeExact (count : Nat) : Decoder (List UInt8) := fun bytes =>
-  if count ≤ bytes.length then .ok (bytes.take count, bytes.drop count)
+  let taken := bytes.take count
+  if count ≤ taken.length then .ok (taken, bytes.drop count)
   else .error .truncated
+
+/-- Measuring only the prefix gives the same split and the same truncation error. -/
+theorem takeExact_eq (count : Nat) (bytes : List UInt8) :
+    takeExact count bytes =
+      if count ≤ bytes.length then .ok (bytes.take count, bytes.drop count)
+      else .error .truncated := by
+  simp [takeExact, show count ≤ min count bytes.length ↔ count ≤ bytes.length by omega]
 
 /-- Read a canonical CompactSize. Wider encodings of values that fit in a
 shorter form are rejected. -/
@@ -82,13 +90,53 @@ def readUInt64 : Decoder UInt64 := fun bytes => do
   let (data, rest) ← takeExact 8 bytes
   return (UInt64.ofNat (decodeLE data), rest)
 
+private def readRev {ε α : Type} (decoder : List UInt8 → Except ε (α × List UInt8)) :
+    Nat → List α → List UInt8 → Except ε (List α × List UInt8)
+  | 0, acc, bytes => .ok (acc.reverse, bytes)
+  | count + 1, acc, bytes => do
+      let (item, rest) ← decoder bytes
+      readRev decoder count (item :: acc) rest
+
+/-- Read a counted vector in wire order, stopping at the first error.
+The same loop reads transaction vectors and lists of PSBT maps. -/
+def readCounted {ε α : Type} (decoder : List UInt8 → Except ε (α × List UInt8))
+    (count : Nat) (bytes : List UInt8) : Except ε (List α × List UInt8) :=
+  readRev decoder count [] bytes
+
+private theorem readRev_cons {ε α : Type} (decoder : List UInt8 → Except ε (α × List UInt8))
+    (count : Nat) (item : α) (acc : List α) (bytes : List UInt8) :
+    readRev decoder count (acc ++ [item]) bytes = (do
+      let (items, rest) ← readRev decoder count acc bytes
+      return (item :: items, rest)) := by
+  induction count generalizing acc bytes with
+  | zero => simp [readRev, bind, Except.bind, pure, Except.pure]
+  | succ count ih =>
+    simp only [readRev, bind, Except.bind]
+    cases decoder bytes with
+    | error => rfl
+    | ok pair => exact ih (pair.1 :: acc) pair.2
+
+theorem readCounted_succ {ε α : Type} (decoder : List UInt8 → Except ε (α × List UInt8))
+    (count : Nat) (bytes : List UInt8) :
+    readCounted decoder (count + 1) bytes = (do
+      let (item, rest) ← decoder bytes
+      let (items, rest) ← readCounted decoder count rest
+      return (item :: items, rest)) := by
+  simp only [readCounted, readRev, bind, Except.bind]
+  cases decoder bytes with
+  | error => rfl
+  | ok pair => exact readRev_cons decoder count pair.1 [] pair.2
+
 /-- Read `count` items with one decoder. -/
-def readMany {α : Type} (decoder : Decoder α) : Nat → Decoder (List α)
-  | 0, bytes => .ok ([], bytes)
-  | count + 1, bytes => do
+def readMany {α : Type} (decoder : Decoder α) (count : Nat) : Decoder (List α) :=
+  readCounted decoder count
+
+theorem readMany_succ {α : Type} (decoder : Decoder α) (count : Nat) (bytes : List UInt8) :
+    readMany decoder (count + 1) bytes = (do
       let (item, rest) ← decoder bytes
       let (items, rest) ← readMany decoder count rest
-      return (item :: items, rest)
+      return (item :: items, rest)) :=
+  readCounted_succ decoder count bytes
 
 /-- Require that a decoder consumes its entire input. -/
 def decodeAll {α : Type} (decoder : Decoder α) (bytes : ByteArray) : Except DecodeError α := do
@@ -194,7 +242,7 @@ theorem unsignedLE_decodeLE (bytes : List UInt8) :
 theorem takeExact_ok {count : Nat} {bytes taken rest : List UInt8}
     (read : takeExact count bytes = .ok (taken, rest)) :
     bytes = taken ++ rest ∧ taken.length = count := by
-  unfold takeExact at read
+  rw [takeExact_eq] at read
   split at read
   · rename_i enough
     simp only [Except.ok.injEq, Prod.mk.injEq] at read

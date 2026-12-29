@@ -40,10 +40,8 @@ private def parseError : PsbtError → Error
   | .invalidUnsignedTransaction reason => .offline ("psbtTransaction:" ++ reason)
 
 /-- Every app consumer uses this boundary, retaining the pure codec's raw keys. -/
-def parse (input : String) : Except Error DecodedPsbt := do
-  let psbt ← (Psbt.parseBase64 pubkeys preimageHashes (FedimintInvite.trimInput input)).mapError parseError
-  let _ ← (psbt.checkBip32SamePoint pubkeys).mapError parseError
-  (psbt.decode pubkeys preimageHashes).mapError parseError
+def parse (input : String) : Except Error DecodedPsbt :=
+  (parseChecked pubkeys preimageHashes (FedimintInvite.trimInput input)).mapError parseError
 
 private def btc (sats : Nat) : Json :=
   -- JsonNumber stores an exact decimal coefficient and exponent, never Float.

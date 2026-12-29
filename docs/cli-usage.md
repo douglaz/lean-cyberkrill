@@ -101,7 +101,8 @@ way Fedimint does not read. An invite with a secret that they wrote must be writ
 so decoding one does not show that it is good. Invites without a secret are not affected.
 
 `fm-fetch-config` sends the invite's secret with every request to a guardian, and `--skip-api-secret` leaves
-it out of an invite you encode. A redirect to another scheme, host or port does not get it. A guardian
+it out of an invite you encode. A redirect to another scheme, host or port does not get it. After HTTPS,
+a redirect to plain HTTP is refused (`fmInsecureUrl`). A guardian
 named by a `ws://` or `http://` address gets it unencrypted, and Fedimint's own client does the same with
 `ws://`. `fm-decode-invite` shows the secret. `fm-fetch-config` does not print it itself, but it prints the
 configuration a guardian returns, and a guardian knows the secret and can put any text there. The errors
@@ -295,10 +296,13 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
   `--rpc-url` defaults to HTTP on the IPv4 loopback address at port 8332.
 - One price for each day comes from CoinGecko's history
   (`https://api.coingecko.com/api/v3/coins/bitcoin/history?date=DD-MM-YYYY`), in `--currency`
-  (default `usd`). Lookups are 300 ms apart and follow at most ten redirects.
+  (default `usd`). Lookups are 300 ms apart and follow at most ten redirects. A redirect from HTTPS
+  to plain HTTP stops the lookup (`dcaHistoryInsecureUrl`).
 - `--cache-dir` keeps each price in `btc_<currency>_<YYYY-MM-DD>.json` with a lowercase currency
   in the filename. An unreadable file, a missing price, or a mismatched date or currency stops
-  the report (`dcaCache`).
+  the report (`dcaCache`). The error names the file. Delete the damaged entry to fetch that price
+  again on the next run. Each entry is synced and closed before it replaces the old file.
+  New entries use the usual file permissions set by your umask.
 - Today's price is required (`dcaCurrentPrice`). A coin whose day has no price keeps `null` for
   `price_at_purchase` and `cost_basis`, with a warning on stderr, and the report still succeeds.
   When CoinGecko answered with an HTTP status that is not a success, the error and the warning name
@@ -665,6 +669,17 @@ URL that the service names for an invoice. Once a request has gone over HTTPS, a
 plain `http://` URL is refused before it is asked, also on the local machine (`lnurlInsecureUrl`; the error
 names the host). Whoever is on the path of a plain request could answer it with an invoice of their own, for
 the same amount and description.
+
+The name before `@` may contain ASCII letters of either case, digits, `-`, `_`, `.` and `+`. It cannot
+be `.` or `..`. Give a domain and optional port after `@`, with no `/`, `?`, `#`, `\`, `%`, whitespace
+or control characters (`malformedAddress`). Do not include spaces around the address. Domain names
+may use either case and end in a dot. Dotted IPv4 addresses also work. For example,
+`Ada+tips@wallet.example:8443` is valid. If a rejected address appears in the output file name,
+the command can refuse the name before looking up the address.
+
+The first reply must have the tag `payRequest` (`lnurlTag`). The callback URL as supplied by the
+service and each redirect's `Location` are limited to 8192 bytes each (`lnurlUrlLimit`). The amount
+and your comment are added afterwards and do not count toward that limit.
 
 ## HTTPS certificates
 

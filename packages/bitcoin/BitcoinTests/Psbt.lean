@@ -162,7 +162,11 @@ private def samePoint (output : Bool) (keys : List ByteArray) (collision : Bool)
     .error (.duplicateBip32Point (if output then "output" else "input") hybridKey compressedKey)
     else .ok ()
   check s!"same point {output}/{keys.length}" (parsed.checkBip32SamePoint testCapability == expected)
-  IO.println s!"same point {output}/{keys.length}: 1/1"
+  let checked := fun (raw : Psbt) => (parseChecked testCapability testHashes raw.toBase64).map (fun _ => ())
+  check "combined point check" (checked p == expected)
+  if collision && !output then
+    let bad := { p with outputs := [[⟨recordKey KeyType.outAmount, .empty⟩], []] }
+    check "later field before point collision" (checked bad == .error (.excludedField "output" KeyType.outAmount))
 
 private def samePointSeparate (output : Bool) : IO Unit := do
   let p ← base
@@ -320,7 +324,34 @@ private def records : IO Unit := do
       [{ key := bytes key, value := none' }]) == some (.decode error))
   IO.println s!"PSBT records: {cases.length + 2}/33"
 
+private def largeReads : IO Unit := do
+  let n := 200000
+  let tx : Transaction := ⟨2, #[⟨⟨⟨Array.replicate 32 0⟩, 0⟩, .empty, 0⟩], #[], 0⟩
+  let witness := serializeWitnessTransaction tx [List.replicate n .empty]
+  let parsed ← getOk "large witness" (parseTransaction witness)
+  check "all witness items" (parsed.witnesses.head!.length == n)
+  let many := { tx with outputs := Array.replicate 50000 ⟨1, .empty⟩ }
+  let parsed ← getOk "many outputs" (parseTransaction (serializeTransaction many))
+  check "all outputs" (parsed.transaction.outputs.size == many.outputs.size)
+  let (maps, rest) ← getOk "many maps" (decodeMaps n (List.replicate n 0))
+  check "all input maps" (maps.length == n && rest.isEmpty)
+  let records := (List.range 30000).map fun i =>
+    Record.mk (recordKey 240 ⟨(unsignedLE 4 i).toArray⟩) .empty
+  let (read, rest) ← getOk "many records" (decodeMap (KeyValueMap.encode records))
+  let fields ← getOk "unknown fields" (decodeInput testCapability testHashes 0 read)
+  check "records in wire order" (rest.isEmpty && fields.unknown == records)
+  let keys := (List.range 60000).map fun i => (⟨(2 :: unsignedLE 32 i).toArray⟩ : ByteArray)
+  let origins := withKeys (← base) false keys
+  check "distinct derivation points" (origins.checkBip32SamePoint testCapability).isOk
+  let tree := Array.replicate 131072 (⟨#[17, 192, 0]⟩ : ByteArray)
+  let leaves ← getOk "complete tree" (decodeTapTree (tree.foldl (· ++ ·) .empty))
+  check "all tree leaves" (leaves.length == tree.size)
+  let origin := ⟨(compactSize 20000).toArray⟩ ++ (⟨Array.replicate (32 * 20000 + 4 * 100001) 0⟩ : ByteArray)
+  let source ← getOk "long origin" (decodeTapKeySource "input" 22 origin)
+  check "hashes and derivation" (source.leafHashes.length == 20000 && source.source.path.length == 100000)
+
 def run : IO Unit := do
+  largeReads
   let actions : List (String × IO Unit) := [
     ("BIP174 valid definition", validDefinition "BIP174 valid" 10 bip174Valid),
     ("BIP174 signer valid definition", validDefinition "BIP174 signer" 4 bip174SignerFailures),
@@ -347,6 +378,10 @@ def run : IO Unit := do
         check s!"invalid base64 bytes {i}"
           (Base64.decode bip174Invalid[i]!.2.2 == some (hex bip174Invalid[i]!.2.1))
       IO.println "invalid base64 bytes: 20/20"),
+    ("duplicate order", do
+      let keys := [1, 2, 1, 2].flatMap fun k => [1, k, 0]
+      check "rightmost duplicate" (decodeMap (keys ++ [0]) == .error (.duplicateKey (bytes [2])))
+      check "framing before duplicates" (decodeMap keys == .error (.decode .truncated))),
     ("exact duplicate", check "exact duplicate" (exactError bip174Invalid 4 (.duplicateKey (hex "00")))),
     ("exact unsigned", check "exact unsigned" (exactError bip174Invalid 2
       (.invalidUnsignedTransaction "scriptSig must be empty"))),

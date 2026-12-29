@@ -3,10 +3,9 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.CoreRpc
-import Bitcoin.Hex
 import Cyberkrill.Fiat
 import Cyberkrill.JsonBounds
-import Lightning.Lnurl.Url
+import Cyberkrill.SecureUrl
 import Std.Time
 
 /-! # `onchain-dca-report`
@@ -240,8 +239,9 @@ def readCache (expectedDate expectedCurrency : String) (path : System.FilePath) 
       let chunk ← handle.read (min 65536 (1048577 - bytes.size)).toUSize
       bytes := bytes ++ chunk
       if chunk.isEmpty || bytes.size > 1048576 then break
-    return cachedPrice expectedDate expectedCurrency bytes
-  catch _ => return .error (failure "dcaCache: read failed")
+    return (cachedPrice expectedDate expectedCurrency bytes).mapError fun e =>
+      failure s!"{e.message} ({path})"
+  catch _ => return .error (failure s!"dcaCache: read failed ({path})")
 
 /-- Compare a read-back price without rounding the difference to a decimal. -/
 def cachePriceClose (price cached : Rat) : Bool :=
@@ -261,27 +261,13 @@ def encodeCache (currency date : String) (price : Rat) : Option ByteArray :=
     ("date", .str date), ("currency", .str currency), ("price", render price)]).pretty.toUTF8
   checkCache currency date price bytes
 
-private def writeAndFlush (handle : IO.FS.Handle) (bytes : ByteArray) : IO Unit := do
-  handle.write bytes
-  handle.flush
-
-private def writeFileAtomic (tmp target : System.FilePath) (bytes : ByteArray) : IO Unit := do
-  let handle ← IO.FS.Handle.mk tmp .writeNew
-  try
-    writeAndFlush handle bytes
-    IO.FS.rename tmp target
-  catch e =>
-    try
-      IO.FS.removeFile tmp
-    catch _ =>
-      pure ()
-    throw e
+/-- Sync and close a new file in the cache directory before renaming it over the target.
+The writer checks the identity of its temporary file before cleanup on failure. -/
+@[extern "lck_write_cache_file"]
+private opaque writeFileAtomic (target : @& String) (bytes : @& ByteArray) : IO Unit
 
 /-- Keep a price for later runs. A cache that cannot be written is a warning, not a failure.
-The serialized bytes are validated with `encodeCache` before publishing via a fresh temporary
-file in the cache directory and `IO.FS.rename` (with best-effort temp-file cleanup on write
-or rename failure), so concurrent readers never observe partial JSON and `cachedPrice` accepts
-the published bytes back (filesystem IO errors on later reads remain possible). -/
+Only bytes accepted back by `cachedPrice` are published. -/
 def writeCache (directory currency date : String) (price : Rat) (warn : String → IO Unit) :
     IO Unit := do
   match encodeCache currency date price with
@@ -291,9 +277,7 @@ def writeCache (directory currency date : String) (price : Rat) (warn : String �
     if !created then warn "dcaCacheWarning: Failed to create cache directory\n"
     else
       try
-        let nonce := Bitcoin.Hex.encode (← IO.getRandomBytes 8)
-        let tmp := System.FilePath.mk directory / s!".btc_{currency.toLower}_{date}.{nonce}.tmp"
-        writeFileAtomic tmp (cacheFile directory currency date) bytes
+        writeFileAtomic (cacheFile directory currency date).toString bytes
       catch _ => warn "dcaCacheWarning: Failed to write cache file\n"
 
 /-- The price of a currency in a history answer, at `market_data.current_price`. -/
@@ -316,6 +300,10 @@ private def transportError : HttpRust.Error → Error
   | .tls .. => failure "dcaHistoryTransport: TLS"
   | .transport .. => failure "dcaHistoryTransport: transfer"
 
+def historyRedirect (base location : String) : Except Error (Option String) :=
+  secureRedirect (fun _ => failure "dcaHistoryTransport: redirect URL")
+    (fun host => failure s!"dcaHistoryInsecureUrl: {host}") base location
+
 /-- One history lookup: the answer after at most ten redirects (301, 302, 303, 307, 308), all
 inside one time limit. Each request gets what is left of it. Only the final response head's
 `Location` is followed. -/
@@ -335,8 +323,8 @@ def historyResponse (context : Context) (timeouts : TimeoutConfig) (url : String
     unless [301, 302, 303, 307, 308].contains response.status.toNat do return .ok response
     let some location := (response.headers.find? (fun h => h.1.toLower == "location")).map (·.2)
       | return .ok response
-    match Lightning.Lnurl.resolveRedirect url location with
-    | .error _ => return .error (failure "dcaHistoryTransport: redirect URL")
+    match historyRedirect url location with
+    | .error e => return .error e
     | .ok none => return .ok response
     | .ok (some next) =>
       if hop == 10 then return .error (failure "dcaHistoryTransport: redirect limit")

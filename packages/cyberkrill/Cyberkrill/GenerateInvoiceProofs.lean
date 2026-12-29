@@ -27,7 +27,7 @@ check of the next URL. -/
 theorem staysSecure_spec (secured : Bool) (url : String) (now : Bool) :
     staysSecure secured url = .ok now ↔ ∃ parts, Lightning.Lnurl.parseUrl (beforeQuery url) = .ok parts ∧
       (parts.scheme = "https" ∧ now = true ∨ parts.scheme ≠ "https" ∧ secured = false ∧ now = false) := by
-  unfold staysSecure
+  unfold staysSecure secureHop
   cases Lightning.Lnurl.parseUrl (beforeQuery url) with
   | error e => simp
   | ok parts => by_cases https : parts.scheme = "https" <;> cases secured <;> cases now <;> simp [https]

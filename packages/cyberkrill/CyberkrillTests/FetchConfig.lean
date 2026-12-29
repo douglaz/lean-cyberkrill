@@ -9,6 +9,17 @@ namespace CyberkrillTests
 open Cyberkrill Lean HttpRustTestSupport
 
 def fetchConfigOrdering : IO Unit := IO.FS.withTempDir fun dir => do
+  for (base, location, expected) in [
+      ("https", "http://other.example:8080/path?q", "fmInsecureUrl: other.example"),
+      ("https", "https://other.example/x", "https://other.example/x"),
+      ("https", "//other.example/x", "https://other.example/x"),
+      ("https", "/x", "https://a.example/x"), ("http", "/x", "http://a.example/x")] do
+    check s!"guardian redirect {location}" (match FetchConfig.configRedirect (base ++ "://a.example/") location with
+      | .error e => e.message == expected | .ok next => next == some expected)
+  let some (some up) := (FetchConfig.configRedirect "http://a.example/" "HTTPS://b.example/").toOption
+    | throw (IO.userError "guardian upgrade")
+  check "a guardian cannot return to HTTP after an upgrade" (up == "https://b.example/" &&
+    (FetchConfig.configRedirect up "http://a.example/" matches .error (.transport "fmInsecureUrl: a.example")))
   let events ← IO.mkRef ([] : List String)
   let services := { productionServices with
     writeOrdinaryFile := fun _ _ _ => events.modify (· ++ ["write"])
@@ -199,6 +210,7 @@ def fetchConfigSecret : IO Unit := withEndpoint false fun endpoint => do
       (code == 1 && err.startsWith "fmAllGuardiansFailed: fmInvalidUrl" && (← seen.get).isEmpty)
   -- The URL of a first request, without and with a secret.
   let requests : List (String × String × Option String) := [
+    ("HTTPS://Guardian.example/a", "https://guardian.example/a", some "https://guardian.example/a"),
     ("wss://Guardian.example/a", "https://guardian.example/a", some "https://guardian.example/a"),
     (" ws://guardian.example:8080/", "http://guardian.example:8080/", some "http://guardian.example:8080/"),
     ("wss://guardian.example:443/#b", "https://guardian.example/", some "https://guardian.example/"),
@@ -216,6 +228,6 @@ def fetchConfigSecret : IO Unit := withEndpoint false fun endpoint => do
         (match FetchConfig.requestUrl address secret (FetchConfig.apiUrl address) with
           | .error (.unsupportedUrlForm _) => true
           | _ => false)
-  IO.println "config API secret and Iroh: 15 fetches, 10 addresses"
+  IO.println "config API secret and Iroh: 15 fetches, 11 addresses"
 
 end CyberkrillTests

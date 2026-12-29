@@ -172,18 +172,11 @@ private def checkValue (scope : String) (keyType : Nat) (valid : Bool) (reason :
     Except PsbtError Unit :=
   if valid then .ok () else .error (.invalidValue scope keyType reason)
 
-private def readUInt32List : Nat → Decoder (List UInt32)
-  | 0, bytes => .ok ([], bytes)
-  | count + 1, bytes => do
-      let (value, rest) ← readUInt32 bytes
-      let (values, rest) ← readUInt32List count rest
-      return (value :: values, rest)
-
 /-- `<4-byte fingerprint> <uint32 path element>*` filling the whole value. -/
 def decodeKeySource (scope : String) (keyType : Nat) (value : ByteArray) :
     Except PsbtError KeySource := do
   checkValue scope keyType (value.size ≥ 4 && value.size % 4 == 0) "invalid key origin length"
-  let path ← exactValue scope keyType (readUInt32List ((value.size - 4) / 4))
+  let path ← exactValue scope keyType (readMany readUInt32 ((value.size - 4) / 4))
     (value.extract 4 value.size)
   return { fingerprint := value.extract 0 4, path }
 
@@ -195,10 +188,10 @@ def decodeTapKeySource (scope : String) (keyType : Nat) (value : ByteArray) :
   let (count, rest) ← match readCompactSize value.data.toList with
     | .ok result => pure result
     | .error _ => throw (.invalidValue scope keyType "malformed leaf hash count")
-  checkValue scope keyType (count * 32 ≤ rest.length) "truncated leaf hashes"
-  let leafHashes := (List.range count).map (fun index =>
-    (⟨(rest.drop (32 * index) |>.take 32).toArray⟩ : ByteArray))
-  let source ← decodeKeySource scope keyType ⟨(rest.drop (32 * count)).toArray⟩
+  let .ok (hashes, rest) := readMany (takeExact 32) count rest
+    | throw (.invalidValue scope keyType "truncated leaf hashes")
+  let leafHashes := hashes.map (fun bytes => (⟨bytes.toArray⟩ : ByteArray))
+  let source ← decodeKeySource scope keyType ⟨rest.toArray⟩
   return { leafHashes, source }
 
 def encodeTapKeySource (source : TapKeySource) : ByteArray :=
@@ -245,19 +238,17 @@ private def readTapTreeLeaf : Decoder TapTreeLeaf := fun bytes => do
   let (script, rest) ← readByteVector rest
   return ({ depth := header[0]!.toNat, leafVersion := header[1]!, script }, rest)
 
-private def readTapTreeLeaves : Nat → Decoder (List TapTreeLeaf)
-  | 0, bytes => if bytes.isEmpty then .ok ([], bytes) else .error .trailingData
-  | fuel + 1, bytes =>
-      if bytes.isEmpty then .ok ([], bytes)
-      else do
-        let (leaf, rest) ← readTapTreeLeaf bytes
-        let (leaves, rest) ← readTapTreeLeaves fuel rest
-        return (leaf :: leaves, rest)
+private def readTapTreeLeaves : Nat → List TapTreeLeaf → Decoder (List TapTreeLeaf)
+  | _, acc, [] => .ok (acc.reverse, [])
+  | 0, _, _ :: _ => .error .trailingData
+  | fuel + 1, acc, bytes@(_ :: _) => do
+    let (leaf, rest) ← readTapTreeLeaf bytes
+    readTapTreeLeaves fuel (leaf :: acc) rest
 
 def decodeTapTree (value : ByteArray) : Except PsbtError (List TapTreeLeaf) := do
   let scope := "output"
   let keyType := KeyType.outTapTree
-  let leaves ← exactValue scope keyType (readTapTreeLeaves value.size) value
+  let leaves ← exactValue scope keyType (readTapTreeLeaves value.size []) value
   checkValue scope keyType (!leaves.isEmpty) "empty Taproot tree"
   checkValue scope keyType (leaves.all (fun leaf => validLeafVersion leaf.leafVersion))
     "invalid leaf version"
@@ -296,7 +287,7 @@ private def keepUnknown (scope : String) (keyType : Nat) (record : Record) (unkn
     let (_, keyData) ← splitKey record.key
     checkKeyData scope keyType (validProprietaryKey keyData) "malformed proprietary key"
     checkKeyData scope keyType (proprietaryKeyLength keyData) "proprietary key data exceeds 1024 bytes"
-  return unknown ++ [record]
+  return record :: unknown
 
 /-! ## Map decoders -/
 
@@ -318,7 +309,7 @@ private def globalStep (fields : GlobalFields) (record : Record) : Except PsbtEr
     let source ← decodeKeySource scope keyType value
     checkValue scope keyType (source.path.length == keyData[4]!.toNat)
       "path length must match the extended key depth"
-    return { fields with xpubs := fields.xpubs ++ [(keyData, source)] }
+    return { fields with xpubs := (keyData, source) :: fields.xpubs }
   else if keyType == KeyType.globalTxVersion then
     noKeyData scope keyType keyData
     return { fields with txVersion := some (← exactValue scope keyType readUInt32 value) }
@@ -345,7 +336,8 @@ def GlobalFields.psbtVersion (fields : GlobalFields) : Nat :=
 
 /-- Decode the global map and apply the version rules. -/
 def decodeGlobal (map : KeyValueMap) : Except PsbtError GlobalFields := do
-  let fields ← map.foldlM globalStep {}
+  let acc ← map.foldlM globalStep {}
+  let fields := { acc with xpubs := acc.xpubs.reverse, unknown := acc.unknown.reverse }
   let scope := "global"
   match fields.psbtVersion with
   | 0 =>
@@ -379,11 +371,70 @@ def globalCounts (map : KeyValueMap) : Except PsbtError (Nat × Nat) := do
 private def v2Only (scope : String) (version keyType : Nat) : Except PsbtError Unit :=
   if version == 2 then .ok () else .error (.excludedField scope keyType)
 
-/-- Decode one input record, updating its typed field. -/
-def inputStep (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat) (fields : InputFields) (record : Record) :
+-- A bad key is a field error. Save the first collision separately so it
+-- cannot mask a field error in this or any later map.
+abbrev PointCheck := Except PsbtError Unit
+private abbrev Seen := Except PsbtError (Std.HashMap ByteArray ByteArray)
+
+private def readKey (cap : PubkeyCapability) (scope : String) (derivation : Nat)
+    (record : Record) : Except PsbtError (Nat × ByteArray × Option ByteArray) := do
+  let (kind, raw) ← splitKey record.key
+  if kind != derivation then return (kind, raw, none)
+  let some point := cap.compressPubkey raw
+    | throw (.invalidKey scope kind "invalid public key")
+  return (kind, raw, some point)
+
+private def remember (scope : String) (raw : ByteArray) (point : Option ByteArray) (seen : Seen) : Seen :=
+  seen.bind fun table => do
+    let some point := point | return table
+    match table[point]? with
+    | some first => .error (.duplicateBip32Point scope first raw)
+    | none => .ok (table.insert point raw)
+
+def checkMap (cap : PubkeyCapability) (scope : String) (derivation : Nat) :
+    KeyValueMap → Seen → PointCheck
+  | _, .error e => .error e
+  | [], .ok _ => .ok ()
+  | record :: rest, .ok table => do
+    let (_, raw, point) ← readKey cap scope derivation record
+    checkMap cap scope derivation rest (remember scope raw point (.ok table))
+
+private abbrev FieldStep (α : Type) := α → Record → Nat → ByteArray → Except PsbtError α
+
+private def readFields {α : Type} (cap : PubkeyCapability) (scope : String) (derivation : Nat)
+    (step : FieldStep α) : KeyValueMap → α → Seen → Except PsbtError (α × PointCheck)
+  | [], fields, seen => .ok (fields, seen.map fun _ => ())
+  | record :: rest, fields, seen => do
+    let (kind, raw, point) ← readKey cap scope derivation record
+    readFields cap scope derivation step rest (← step fields record kind raw)
+      (remember scope raw point seen)
+
+private theorem readFields_check {α : Type} (cap : PubkeyCapability) (scope : String)
+    (derivation : Nat) (step : FieldStep α) (map : KeyValueMap) (fields : α)
+    (seen : Seen) (result : α × PointCheck)
+    (h : readFields cap scope derivation step map fields seen = .ok result) :
+    result.2 = checkMap cap scope derivation map seen := by
+  induction map generalizing fields seen with
+  | nil =>
+    cases h
+    cases seen <;> rfl
+  | cons r rs ih =>
+    simp only [readFields, bind, Except.bind] at h
+    split at h
+    · contradiction
+    · rename_i key hk
+      split at h
+      · contradiction
+      · rename_i fields' _
+        rw [ih fields' _ h]
+        cases seen with
+        | ok => simp [checkMap, hk, bind, Except.bind]
+        | error => cases rs <;> rfl
+
+private def inputStepRev (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat)
+    (fields : InputFields) (record : Record) (keyType : Nat) (keyData : ByteArray) :
     Except PsbtError InputFields := do
   let scope := "input"
-  let (keyType, keyData) ← splitKey record.key
   let value := record.value
   if keyType == KeyType.inNonWitnessUtxo then
     noKeyData scope keyType keyData
@@ -399,7 +450,7 @@ def inputStep (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat)
     checkValue scope keyType (!value.isEmpty) "empty ECDSA signature"
     checkValue scope keyType (standardEcdsaSighash value[value.size - 1]!) "non-standard ECDSA sighash type"
     checkValue scope keyType (cap.isValidDerSignature (value.extract 0 (value.size - 1))) "invalid DER signature"
-    return { fields with partialSigs := fields.partialSigs ++ [(keyData, value)] }
+    return { fields with partialSigs := (keyData, value) :: fields.partialSigs }
   else if keyType == KeyType.inSighashType then
     noKeyData scope keyType keyData
     return { fields with sighashType := some (← exactValue scope keyType readUInt32 value) }
@@ -410,9 +461,8 @@ def inputStep (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat)
     noKeyData scope keyType keyData
     return { fields with witnessScript := some value }
   else if keyType == KeyType.inBip32Derivation then
-    checkKeyData scope keyType (cap.compressPubkey keyData).isSome "invalid public key"
     let source ← decodeKeySource scope keyType value
-    return { fields with bip32Derivation := fields.bip32Derivation ++ [(keyData, source)] }
+    return { fields with bip32Derivation := (keyData, source) :: fields.bip32Derivation }
   else if keyType == KeyType.inFinalScriptSig then
     noKeyData scope keyType keyData
     return { fields with finalScriptSig := some value }
@@ -424,14 +474,14 @@ def inputStep (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat)
     let size := if keyType == KeyType.inRipemd160 || keyType == KeyType.inHash160 then 20 else 32
     checkKeyData scope keyType (keyData.size == size) "invalid hash length"
     checkValue scope keyType (preimageHash hashes keyType value == keyData) "preimage does not match hash"
-    let entry := [(keyData, value)]
+    let entry := (keyData, value)
     if keyType == KeyType.inRipemd160 then
-      return { fields with ripemd160Preimages := fields.ripemd160Preimages ++ entry }
+      return { fields with ripemd160Preimages := entry :: fields.ripemd160Preimages }
     else if keyType == KeyType.inSha256 then
-      return { fields with sha256Preimages := fields.sha256Preimages ++ entry }
+      return { fields with sha256Preimages := entry :: fields.sha256Preimages }
     else if keyType == KeyType.inHash160 then
-      return { fields with hash160Preimages := fields.hash160Preimages ++ entry }
-    else return { fields with hash256Preimages := fields.hash256Preimages ++ entry }
+      return { fields with hash160Preimages := entry :: fields.hash160Preimages }
+    else return { fields with hash256Preimages := entry :: fields.hash256Preimages }
   else if keyType == KeyType.inPreviousTxid then
     v2Only scope version keyType
     noKeyData scope keyType keyData
@@ -468,22 +518,22 @@ def inputStep (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat)
     checkKeyData scope keyType (cap.isValidXOnlyPubkey (keyData.extract 0 32)) "invalid x-only public key"
     checkValue scope keyType (validSchnorrSignature value) "signature must be 64 or 65 bytes"
     checkValue scope keyType (validTapSighash value) "non-standard Taproot sighash type"
-    return { fields with tapScriptSigs := fields.tapScriptSigs ++
-      [((keyData.extract 0 32, keyData.extract 32 64), value)] }
+    return { fields with tapScriptSigs :=
+      ((keyData.extract 0 32, keyData.extract 32 64), value) :: fields.tapScriptSigs }
   else if keyType == KeyType.inTapLeafScript then
     checkKeyData scope keyType (validControlBlockSize keyData.size) "invalid control block size"
     checkValue scope keyType (value.size ≥ 1) "missing leaf version"
     checkKeyData scope keyType (validLeafVersion (keyData[0]! &&& 0xfe)) "invalid control block leaf version"
     checkValue scope keyType (validLeafVersion value[value.size - 1]!) "invalid leaf version"
     checkKeyData scope keyType (cap.isValidXOnlyPubkey (keyData.extract 1 33)) "invalid control block internal key"
-    return { fields with tapLeafScripts := fields.tapLeafScripts ++
-      [{ controlBlock := keyData, script := value.extract 0 (value.size - 1),
-         leafVersion := value[value.size - 1]! }] }
+    return { fields with tapLeafScripts :=
+      { controlBlock := keyData, script := value.extract 0 (value.size - 1),
+        leafVersion := value[value.size - 1]! } :: fields.tapLeafScripts }
   else if keyType == KeyType.inTapBip32Derivation then
     checkKeyData scope keyType (keyData.size == 32) "key must be x-only"
     checkKeyData scope keyType (cap.isValidXOnlyPubkey keyData) "invalid x-only public key"
     let source ← decodeTapKeySource scope keyType value
-    return { fields with tapBip32Derivation := fields.tapBip32Derivation ++ [(keyData, source)] }
+    return { fields with tapBip32Derivation := (keyData, source) :: fields.tapBip32Derivation }
   else if keyType == KeyType.inTapInternalKey then
     noKeyData scope keyType keyData
     checkValue scope keyType (value.size == 32) "internal key must be x-only"
@@ -495,17 +545,49 @@ def inputStep (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat)
     return { fields with tapMerkleRoot := some value }
   else return { fields with unknown := ← keepUnknown scope keyType record fields.unknown }
 
-def decodeInput (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat) (map : KeyValueMap) : Except PsbtError InputFields := do
-  let fields ← map.foldlM (inputStep cap hashes version) {}
+private def InputFields.reverseLists (f : InputFields) : InputFields :=
+  { f with
+    partialSigs := f.partialSigs.reverse, bip32Derivation := f.bip32Derivation.reverse,
+    ripemd160Preimages := f.ripemd160Preimages.reverse, sha256Preimages := f.sha256Preimages.reverse,
+    hash160Preimages := f.hash160Preimages.reverse, hash256Preimages := f.hash256Preimages.reverse,
+    tapScriptSigs := f.tapScriptSigs.reverse, tapLeafScripts := f.tapLeafScripts.reverse,
+    tapBip32Derivation := f.tapBip32Derivation.reverse, unknown := f.unknown.reverse }
+
+/-- Append one input record to fields in wire order. -/
+def inputStep (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat)
+    (fields : InputFields) (record : Record) : Except PsbtError InputFields := do
+  let (kind, raw, _) ← readKey cap "input" KeyType.inBip32Derivation record
+  return (← inputStepRev cap hashes version fields.reverseLists record kind raw).reverseLists
+
+def inputFields (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat) (map : KeyValueMap) :
+    Except PsbtError (InputFields × PointCheck) := do
+  let (fields, points) ← readFields cap "input" KeyType.inBip32Derivation
+    (inputStepRev cap hashes version) map {} (.ok ∅)
   if version == 2 then
     if fields.previousTxid.isNone then throw (.missingField "input" KeyType.inPreviousTxid)
     if fields.outputIndex.isNone then throw (.missingField "input" KeyType.inOutputIndex)
-  return fields
+  return (fields.reverseLists, points)
 
-private def outputStep (cap : PubkeyCapability) (version : Nat) (fields : OutputFields) (record : Record) :
-    Except PsbtError OutputFields := do
+theorem inputFields_check (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat)
+    (map : KeyValueMap) (result : InputFields × PointCheck)
+    (h : inputFields cap hashes version map = .ok result) :
+    result.2 = checkMap cap "input" KeyType.inBip32Derivation map (.ok ∅) := by
+  simp only [inputFields, bind, Except.bind, pure, Except.pure] at h
+  split at h
+  · contradiction
+  · rename_i pair read
+    have checked := readFields_check _ _ _ _ _ _ _ pair read
+    simp only [throw, throwThe, MonadExceptOf.throw] at h
+    repeat' split at h
+    all_goals cases h <;> exact checked
+
+def decodeInput (cap : PubkeyCapability) (hashes : PreimageHashes) (version : Nat) (map : KeyValueMap) :
+    Except PsbtError InputFields := do
+  return (← inputFields cap hashes version map).1
+
+private def outputStep (cap : PubkeyCapability) (version : Nat) (fields : OutputFields)
+    (record : Record) (keyType : Nat) (keyData : ByteArray) : Except PsbtError OutputFields := do
   let scope := "output"
-  let (keyType, keyData) ← splitKey record.key
   let value := record.value
   if keyType == KeyType.outRedeemScript then
     noKeyData scope keyType keyData
@@ -514,9 +596,8 @@ private def outputStep (cap : PubkeyCapability) (version : Nat) (fields : Output
     noKeyData scope keyType keyData
     return { fields with witnessScript := some value }
   else if keyType == KeyType.outBip32Derivation then
-    checkKeyData scope keyType (cap.compressPubkey keyData).isSome "invalid public key"
     let source ← decodeKeySource scope keyType value
-    return { fields with bip32Derivation := fields.bip32Derivation ++ [(keyData, source)] }
+    return { fields with bip32Derivation := (keyData, source) :: fields.bip32Derivation }
   else if keyType == KeyType.outAmount then
     v2Only scope version keyType
     noKeyData scope keyType keyData
@@ -537,15 +618,37 @@ private def outputStep (cap : PubkeyCapability) (version : Nat) (fields : Output
     checkKeyData scope keyType (keyData.size == 32) "key must be x-only"
     checkKeyData scope keyType (cap.isValidXOnlyPubkey keyData) "invalid x-only public key"
     let source ← decodeTapKeySource scope keyType value
-    return { fields with tapBip32Derivation := fields.tapBip32Derivation ++ [(keyData, source)] }
+    return { fields with tapBip32Derivation := (keyData, source) :: fields.tapBip32Derivation }
   else return { fields with unknown := ← keepUnknown scope keyType record fields.unknown }
 
-def decodeOutput (cap : PubkeyCapability) (version : Nat) (map : KeyValueMap) : Except PsbtError OutputFields := do
-  let fields ← map.foldlM (outputStep cap version) {}
+def outputFields (cap : PubkeyCapability) (version : Nat) (map : KeyValueMap) :
+    Except PsbtError (OutputFields × PointCheck) := do
+  let (fields, points) ← readFields cap "output" KeyType.outBip32Derivation
+    (outputStep cap version) map {} (.ok ∅)
   if version == 2 then
     if fields.amount.isNone then throw (.missingField "output" KeyType.outAmount)
     if fields.script.isNone then throw (.missingField "output" KeyType.outScript)
-  return fields
+  return ({ fields with
+    bip32Derivation := fields.bip32Derivation.reverse,
+    tapBip32Derivation := fields.tapBip32Derivation.reverse, unknown := fields.unknown.reverse },
+    points)
+
+theorem outputFields_check (cap : PubkeyCapability) (version : Nat)
+    (map : KeyValueMap) (result : OutputFields × PointCheck)
+    (h : outputFields cap version map = .ok result) :
+    result.2 = checkMap cap "output" KeyType.outBip32Derivation map (.ok ∅) := by
+  simp only [outputFields, bind, Except.bind, pure, Except.pure] at h
+  split at h
+  · contradiction
+  · rename_i pair read
+    have checked := readFields_check _ _ _ _ _ _ _ pair read
+    simp only [throw, throwThe, MonadExceptOf.throw] at h
+    repeat' split at h
+    all_goals cases h <;> exact checked
+
+def decodeOutput (cap : PubkeyCapability) (version : Nat) (map : KeyValueMap) :
+    Except PsbtError OutputFields := do
+  return (← outputFields cap version map).1
 
 /-! ## Whole-PSBT decoding -/
 
@@ -555,22 +658,43 @@ structure DecodedPsbt where
   outputs : List OutputFields
   deriving Repr, Inhabited
 
-/-- Decode every map and check that the stored map counts match the global
-fields. -/
-def Psbt.decode (cap : PubkeyCapability) (hashes : PreimageHashes) (psbt : Psbt) : Except PsbtError DecodedPsbt := do
-  let global ← decodeGlobal psbt.global
+structure Validated where
+  decoded : DecodedPsbt
+  inputChecks : List PointCheck
+  outputChecks : List PointCheck
+
+def validateMaps (cap : PubkeyCapability) (hashes : PreimageHashes) (global : GlobalFields)
+    (psbt : Psbt) : Except PsbtError Validated := do
   if global.counts ≠ (psbt.inputs.length, psbt.outputs.length) then throw .mapCount
   for (xpub, _) in global.xpubs do
     checkKeyData "global" KeyType.globalXpub (cap.isValidPubkey (xpub.extract 45 78)) "invalid extended key point"
-  let inputs ← psbt.inputs.mapM (decodeInput cap hashes global.psbtVersion)
-  let outputs ← psbt.outputs.mapM (decodeOutput cap global.psbtVersion)
-  return { global, inputs, outputs }
+  let inputs ← psbt.inputs.mapM (inputFields cap hashes global.psbtVersion)
+  let outputs ← psbt.outputs.mapM (outputFields cap global.psbtVersion)
+  return {
+    decoded := ⟨global, inputs.map Prod.fst, outputs.map Prod.fst⟩,
+    inputChecks := inputs.map Prod.snd, outputChecks := outputs.map Prod.snd }
+
+/-- Decode every map and check the map counts against the global fields. -/
+def Psbt.decode (cap : PubkeyCapability) (hashes : PreimageHashes) (psbt : Psbt) :
+    Except PsbtError DecodedPsbt := do
+  let global ← decodeGlobal psbt.global
+  return (← validateMaps cap hashes global psbt).decoded
+
+/-- Retain the global fields used to determine the map counts. -/
+def parseFields (cap : PubkeyCapability) (hashes : PreimageHashes) (bytes : ByteArray) :
+    Except PsbtError (Psbt × Validated) := do
+  let data := bytes.data.toList
+  if data.take 5 ≠ magicBytes then throw .magic
+  let (global, rest) ← decodeMap (data.drop 5)
+  let fields ← decodeGlobal global
+  let (inputs, outputs) ← decodeBody fields.counts rest
+  let raw : Psbt := { global, inputs, outputs }
+  return (raw, ← validateMaps cap hashes fields raw)
 
 /-- Parse and fully validate binary PSBT bytes. -/
-def Psbt.parse (cap : PubkeyCapability) (hashes : PreimageHashes) (bytes : ByteArray) : Except PsbtError Psbt := do
-  let psbt ← decodePsbtWith globalCounts bytes.data.toList
-  let _ ← psbt.decode cap hashes
-  return psbt
+def Psbt.parse (cap : PubkeyCapability) (hashes : PreimageHashes) (bytes : ByteArray) :
+    Except PsbtError Psbt := do
+  return (← parseFields cap hashes bytes).1
 
 /-- Parse the BIP174 Base64 text form. -/
 def Psbt.parseBase64 (cap : PubkeyCapability) (hashes : PreimageHashes) (text : String) : Except PsbtError Psbt :=

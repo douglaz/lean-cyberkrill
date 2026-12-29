@@ -42,7 +42,7 @@ theorem readMany_readByteVector (items : List ByteArray)
   induction items with
   | nil => rfl
   | cons item items ih =>
-    simp only [List.length_cons, List.flatMap_cons, List.append_assoc, readMany,
+    simp only [List.length_cons, List.flatMap_cons, List.append_assoc, readMany_succ,
       readByteVector_encode (bounded item (by simp)), bind, Except.bind,
       ih (fun other member => bounded other (by simp [member]))]
     rfl
