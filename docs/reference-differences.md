@@ -147,6 +147,8 @@ reason is one of these.
   every descriptor, so it lists only coins the wallet already watched. The port sends the range with
   a ranged descriptor and the label with a single one, and imports each branch of a multipath
   descriptor. When Core refuses, the port warns on stderr with Core's reason (`descriptorNotImported`).
+- `onchain-list-utxos --wallet-file` lists and counts a coin once when the receiving and the change
+  descriptor of the export share its address. The Reference counts it twice.
 - A [multipath descriptor](cli-usage.md#descriptors) is expanded as BIP 389 says: branch by branch, with
   every selector replaced at once, whatever numbers it holds.
 - Listing, change selection, the DCA report and the import all cover indexes 0 to 1000 of a ranged

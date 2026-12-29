@@ -217,6 +217,11 @@ def listWalletFiles (ctx : Context) (node : Node) : IO Unit := IO.FS.withTempDir
   expectListing ctx "multisignature export lists receiving then change"
     (← ctx.succeeds "list a paid multisignature export" (list multi #[]))
     #[(coins[2]!, 1), (coins[3]!, 1)] (ordered := true)
+  -- Both descriptors of this export are the receiving one, so Core gives its coin twice.
+  let twice := dir / "twice.json"
+  IO.FS.writeFile twice ((← IO.FS.readFile multi).replace (together 1) (together 0))
+  expectListing ctx "a coin of both descriptors of an export is listed and counted once"
+    (← ctx.succeeds "list an export with a shared address" (list twice #[])) #[(coins[2]!, 1)]
   let path := dir / "export-utxos.json"
   let r ← ctx.cyberkrill (list multi #["-o", path.toString])
   ctx.expect "-o with an export prints nothing" (r.exitCode == 0 && r.stdout.isEmpty) r.describe

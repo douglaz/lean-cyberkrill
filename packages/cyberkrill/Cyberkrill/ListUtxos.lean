@@ -61,7 +61,8 @@ def summarize (values : Array Utxo) (bounds : Option (Nat × Nat)) : Except Core
     ("total_count", toJson outputs.size)]
 
 /-- All composed calls retain the supplied client's authentication and limits.
-Wallet halves concatenate without deduplicating across the two invocations. -/
+The coins of a wallet's receiving descriptor come first, then those of its change descriptor. A coin at
+an address that both have is listed once. -/
 def fetch (client : Client) (args : Args) (wallet : Option Frozenkrill.Wallet) : IO (Except CoreRpc.Error Json) := do
   let values ← match args.descriptor, args.addresses, wallet with
     | some descriptor, _, _ => client.listUnspentForDescriptor descriptor
@@ -72,7 +73,7 @@ def fetch (client : Client) (args : Args) (wallet : Option Frozenkrill.Wallet) :
         | .ok values => pure values
       match ← client.listUnspentForDescriptor wallet.change with
       | .error e => pure (.error e)
-      | .ok change => pure (.ok (receiving ++ change))
+      | .ok change => pure (.ok (appendNew receiving change))
     | _, _, _ => pure (.error .invalidResult)
   return values.bind fun values => summarize values
     (if args.addresses.isSome then none else some (args.minConf, args.maxConf))

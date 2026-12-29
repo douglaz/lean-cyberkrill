@@ -98,6 +98,10 @@ def listBoundaries : IO Unit := IO.FS.withTempDir fun dir => do
     | _ => check "list attached value followed by help" false
   for name in ["MAINNET", "Bitcoin", "testnet", "SIGNET", "regtest"] do
     check "list network names" (ListUtxos.networkValid name)
+  -- The second list has an address of the first, so a coin of it comes twice.
+  let coin := fun (txid : String) (vout : Nat) => ({ txid, vout, amount := ⟨1000⟩, raw := .null } : CoreRpc.Utxo)
+  check "list a coin of both descriptors once" ((CoreRpc.appendNew #[coin "a" 0, coin "b" 1]
+    #[coin "b" 1, coin "a" 1, coin "b" 0]).map (fun u => (u.txid, u.vout)) == #[("a", 0), ("b", 1), ("a", 1), ("b", 0)])
   check "list address split" (ListUtxos.splitAddresses " , a, b ,," == #["a", "b"])
   match parseCommand ["--help"] with
   | .ok (.help text) => check "list truthful root help" ((text.splitOn "onchain-list-utxos").length > 1)
