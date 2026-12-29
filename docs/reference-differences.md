@@ -130,7 +130,8 @@ reason is one of these.
   and other schemes with `unsupportedScheme`.
 - `ln-generate-invoice` keeps the name in a single path segment. It accepts ASCII letters, digits
   and `-_.+` before `@`, except for the names `.` and `..`. It refuses `/`, `?`, `#`, `\`, `%`, whitespace
-  and control characters in the domain and optional port (`malformedAddress`).
+  and control characters in the domain and optional port (`malformedAddress`). Surrounding spaces
+  are refused too. A rejected address loses the exemption from the output file name check.
 - `ln-generate-invoice` refuses a discovery tag other than `payRequest` (`lnurlTag`) and any callback
   URL or redirect `Location` longer than 8192 bytes (`lnurlUrlLimit`). The limit applies before
   adding the amount and comment.
@@ -176,8 +177,8 @@ reason is one of these.
   as a JSON-RPC server, so the Reference fails on them. When a guardian answers with an error status
   or as a JSON-RPC server, the port asks it for `client_config` by JSON-RPC over HTTP(S) and reads
   guardian names and the consensus version from that reply.
-- `fm-fetch-config` refuses a redirect from HTTPS to plain HTTP (`fmInsecureUrl`). A guardian
-  reached over `ws://` or `http://` can still use HTTP until the first HTTPS request.
+- `fm-fetch-config` refuses a redirect from HTTPS to plain HTTP (`fmInsecureUrl`). Each new
+  request to a guardian starts again at its own address, over plain HTTP for `ws://` and `http://`.
 - When the invite holds an API secret, `fm-fetch-config` sends it to the guardian as Fedimint's own client
   does, as `Authorization: Basic` credentials with the user name `fedimint`. A redirect to another
   scheme, host or port drops it for good. The Reference never sends it, so a federation that needs one

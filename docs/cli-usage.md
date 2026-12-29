@@ -302,6 +302,7 @@ cyberkrill onchain-dca-report --descriptor 'wpkh([fingerprint/84h/0h/0h]xpub…/
   in the filename. An unreadable file, a missing price, or a mismatched date or currency stops
   the report (`dcaCache`). The error names the file. Delete the damaged entry to fetch that price
   again on the next run. Each entry is synced and closed before it replaces the old file.
+  New entries use the usual file permissions set by your umask.
 - Today's price is required (`dcaCurrentPrice`). A coin whose day has no price keeps `null` for
   `price_at_purchase` and `cost_basis`, with a warning on stderr, and the report still succeeds.
   When CoinGecko answered with an HTTP status that is not a success, the error and the warning name
@@ -671,7 +672,10 @@ the same amount and description.
 
 The name before `@` may contain ASCII letters of either case, digits, `-`, `_`, `.` and `+`. It cannot
 be `.` or `..`. Give a domain and optional port after `@`, with no `/`, `?`, `#`, `\`, `%`, whitespace
-or control characters (`malformedAddress`). For example, `Ada+tips@wallet.example:8443` is valid.
+or control characters (`malformedAddress`). Do not include spaces around the address. Domain names
+may use either case and end in a dot. Dotted IPv4 addresses also work. For example,
+`Ada+tips@wallet.example:8443` is valid. If a rejected address appears in the output file name,
+the command can refuse the name before looking up the address.
 
 The first reply must have the tag `payRequest` (`lnurlTag`). The callback URL as supplied by the
 service and each redirect's `Location` are limited to 8192 bytes each (`lnurlUrlLimit`). The amount

@@ -150,6 +150,21 @@ pub unsafe extern "C" fn lck_rs_private_file_write(path: LckBytes, content: LckB
     .unwrap_or(libc::EIO)
 }
 
+/// Publishes a price cache entry. Returns zero on success.
+///
+/// # Safety
+/// Both slices must be readable for the call.
+#[no_mangle]
+pub unsafe extern "C" fn lck_rs_cache_file_write(path: LckBytes, content: LckBytes) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller guarantees readable slices.
+        let (path, content) = unsafe { (path.as_slice(), content.as_slice()) };
+        ordinary_file::write_cache(path, content)
+            .map_or_else(|error| error.raw_os_error().unwrap_or(libc::EIO), |()| 0)
+    }))
+    .unwrap_or(libc::EIO)
+}
+
 /// Writes ordinary output. `inputs` holds the paths the command read, separated by NUL bytes. A file
 /// created for a `secret` has mode 0600.
 /// Returns 0, -1 when the output file is one of them and stays as it is, or an errno value.

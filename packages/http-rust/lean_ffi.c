@@ -37,6 +37,7 @@ extern void lck_rs_http_perform(const struct lck_http_request *request,
 extern void lck_rs_http_response_free(struct lck_http_response *response);
 extern int lck_rs_ordinary_file_write(struct lck_bytes path, struct lck_bytes content,
                                       struct lck_bytes inputs, bool secret);
+extern int lck_rs_cache_file_write(struct lck_bytes path, struct lck_bytes content);
 extern int lck_rs_private_file_write(struct lck_bytes path, struct lck_bytes content);
 
 /* The bytes of a Lean string, without its terminating NUL. */
@@ -80,6 +81,12 @@ LEAN_EXPORT lean_obj_res lck_http_request(uint8_t post, b_lean_obj_arg url,
     lean_ctor_set_uint32(result, 2 * sizeof(void *) + 4, response.status);
     lck_rs_http_response_free(&response);
     return lean_io_result_mk_ok(result);
+}
+
+LEAN_EXPORT lean_obj_res lck_write_cache_file(b_lean_obj_arg path, b_lean_obj_arg content) {
+    int error = lck_rs_cache_file_write(string_bytes(path), array_bytes(content));
+    if (error != 0) return lean_io_result_mk_error(lean_decode_io_error(error, path));
+    return lean_io_result_mk_ok(lean_box(0));
 }
 
 LEAN_EXPORT lean_obj_res lck_write_private_file(b_lean_obj_arg path, b_lean_obj_arg content) {

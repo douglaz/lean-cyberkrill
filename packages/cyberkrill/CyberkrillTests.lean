@@ -39,6 +39,8 @@ private def supervisedTimeoutTransfers : IO Unit := do
 def main (args : List String) : IO UInt32 := do
   try
     match args with
+    | ["--write-cache", dir] =>
+      Cyberkrill.DcaReport.writeCache dir "usd" "2024-01-01" 42 IO.eprint
     | ["--private-output", path] => return ← privateOutputChild path
     | ["--ordinary-output", path] => return ← ordinaryOutputChild path
     | "--command" :: args => return ← Cyberkrill.runWith Cyberkrill.version Cyberkrill.productionServices args

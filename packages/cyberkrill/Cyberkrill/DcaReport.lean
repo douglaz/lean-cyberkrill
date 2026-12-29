@@ -3,11 +3,9 @@ Copyright (c) 2026 lean-cyberkrill developers. Released under the MIT License or
 Apache License 2.0, at your option; see LICENSE-MIT and LICENSE-APACHE.
 -/
 import Cyberkrill.CoreRpc
-import Bitcoin.Hex
 import Cyberkrill.Fiat
 import Cyberkrill.JsonBounds
 import Cyberkrill.SecureUrl
-import Cyberkrill.PrivateOutput
 import Std.Time
 
 /-! # `onchain-dca-report`
@@ -263,21 +261,13 @@ def encodeCache (currency date : String) (price : Rat) : Option ByteArray :=
     ("date", .str date), ("currency", .str currency), ("price", render price)]).pretty.toUTF8
   checkCache currency date price bytes
 
-private def writeFileAtomic (tmp target : System.FilePath) (bytes : ByteArray) : IO Unit := do
-  let some text := String.fromUTF8? bytes | throw (IO.userError "invalid cache text")
-  -- Create exclusively, sync and check close before the name becomes visible.
-  writePrivateFile tmp.toString text
-  try
-    IO.FS.rename tmp target
-  catch e =>
-    try IO.FS.removeFile tmp catch _ => pure ()
-    throw e
+/-- Sync and close a new file in the cache directory before renaming it over the target.
+The writer checks the identity of its temporary file before cleanup on failure. -/
+@[extern "lck_write_cache_file"]
+private opaque writeFileAtomic (target : @& String) (bytes : @& ByteArray) : IO Unit
 
 /-- Keep a price for later runs. A cache that cannot be written is a warning, not a failure.
-The serialized bytes are validated with `encodeCache` before publishing via a fresh temporary
-file in the cache directory and `IO.FS.rename` (with best-effort temp-file cleanup on
-rename failure), so concurrent readers never observe partial JSON and `cachedPrice` accepts
-the published bytes back (filesystem IO errors on later reads remain possible). -/
+Only bytes accepted back by `cachedPrice` are published. -/
 def writeCache (directory currency date : String) (price : Rat) (warn : String → IO Unit) :
     IO Unit := do
   match encodeCache currency date price with
@@ -287,9 +277,7 @@ def writeCache (directory currency date : String) (price : Rat) (warn : String �
     if !created then warn "dcaCacheWarning: Failed to create cache directory\n"
     else
       try
-        let nonce := Bitcoin.Hex.encode (← IO.getRandomBytes 8)
-        let tmp := System.FilePath.mk directory / s!".btc_{currency.toLower}_{date}.{nonce}.tmp"
-        writeFileAtomic tmp (cacheFile directory currency date) bytes
+        writeFileAtomic (cacheFile directory currency date).toString bytes
       catch _ => warn "dcaCacheWarning: Failed to write cache file\n"
 
 /-- The price of a currency in a history answer, at `market_data.current_price`. -/

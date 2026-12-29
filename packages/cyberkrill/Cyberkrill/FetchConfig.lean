@@ -205,8 +205,8 @@ def redirected (withSecret : Bool) (req : HttpRust.Request) (status : Nat) (next
     url := next
     method := if toGet then .get else req.method
     body := if toGet then none else req.body
-    headers := if withSecret || previous.startsWith "https://" && next.startsWith "http://" then fields
-      else fields.push ("Referer", referer) }
+    -- configRedirect has already refused any step from HTTPS to HTTP.
+    headers := if withSecret then fields else fields.push ("Referer", referer) }
 
 def configRedirect (base location : String) : Except FetchError (Option String) :=
   secureRedirect urlError (fun host => .transport s!"fmInsecureUrl: {host}") base location

@@ -265,6 +265,19 @@ def dcaCache : IO Unit := do
       "dcaCacheWarning: Failed to write cache file\n"])
     check "failed cache rename cleans up temp file"
       ((← (root / "taken").readDir).map (·.fileName) == #["btc_usd_2024-01-03.json"])
+    -- Force a real write failure after exclusive creation. The first candidate name belongs to us.
+    let limited := root / "limited"
+    IO.FS.createDir limited
+    let child ← IO.Process.output { cmd := "sh", args := #["-ec", r#"
+printf keep > "$1/.cyberkrill-$$-0.tmp"
+trap '' XFSZ
+ulimit -f 0
+exec "$0" --write-cache "$1"
+"#, (← IO.appPath).toString, limited.toString] }
+    let #[saved] ← limited.readDir | throw (IO.userError "wrong files after failed cache write")
+    check "failed write removes only its own temporary file"
+      (child.exitCode == 0 && child.stderr == "dcaCacheWarning: Failed to write cache file\n" &&
+        (← IO.FS.readFile saved.path) == "keep")
     -- Numeric-boundary cacheability: a price whose serialized cache entry stays within
     -- JsonBounds round-trips through writeCache/readCache; one whose serialized exponent exceeds
     -- 1024 warns instead of publishing an unreadable cache file that would fail the next run.

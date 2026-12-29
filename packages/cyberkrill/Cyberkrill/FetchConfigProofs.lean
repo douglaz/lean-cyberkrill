@@ -511,7 +511,7 @@ theorem redirected_authorization (withSecret : Bool) (req : HttpRust.Request) (s
 /-- When the first request carried the API secret, no redirect sends a `Referer`. -/
 theorem redirected_referer (req : HttpRust.Request) (status : Nat) (next : String) :
     (redirected true req status next).headers.filter (·.1.toLower == "referer") = #[] := by
-  simp only [redirected, Bool.true_or, ↓reduceIte, Array.filter_filter, Array.filter_eq_empty_iff]
+  simp only [redirected, ↓reduceIte, Array.filter_filter, Array.filter_eq_empty_iff]
   intro h _
   cases same : h.1.toLower == "referer" <;> simp_all
 

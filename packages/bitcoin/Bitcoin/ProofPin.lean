@@ -11,6 +11,7 @@ import Bitcoin.Bech32Codec
 import Bitcoin.ConvertBits
 import Bitcoin.Address
 import Bitcoin.Psbt.Proofs
+import Bitcoin.Psbt.SamePoint
 import Bitcoin.Psbt.InspectProofs
 import Bitcoin.Psbt.SignedProofs
 import Bitcoin.TransactionProofs
@@ -150,6 +151,12 @@ example : type_of% @Psbt.Psbt.no_trailing_data = (∀ {cap : Psbt.PubkeyCapabili
     {hashes : Psbt.PreimageHashes} {bytes extra : ByteArray} {p q : Psbt.Psbt},
     Psbt.Psbt.parse cap hashes bytes = .ok p → Psbt.Psbt.parse cap hashes (bytes ++ extra) = .ok q →
       extra = ByteArray.empty) := rfl
+
+example : type_of% @Psbt.parseChecked_eq = (∀ (cap : Psbt.PubkeyCapability)
+    (hashes : Psbt.PreimageHashes) (text : String), Psbt.parseChecked cap hashes text = (do
+      let p ← Psbt.Psbt.parseBase64 cap hashes text
+      p.checkBip32SamePoint cap
+      p.decode cap hashes)) := rfl
 
 /-! ## PSBT inspection -/
 
