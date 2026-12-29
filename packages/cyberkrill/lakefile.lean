@@ -7,7 +7,7 @@ open Lake DSL
 open System (FilePath)
 
 package cyberkrill where
-  version := v!"1.7.0"
+  version := v!"1.8.0"
   description := "cyberkrill command-line tool"
   license := "MIT OR Apache-2.0"
   licenseFiles := #["../../LICENSE-MIT", "../../LICENSE-APACHE"]
