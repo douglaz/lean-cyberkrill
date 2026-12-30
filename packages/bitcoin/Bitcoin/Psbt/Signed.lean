@@ -68,22 +68,23 @@ def Signature.coversAll : Signature → Bool
   | .ecdsa bytes => bytes.data.back? == some 1
   | .schnorr bytes => bytes.size == 64 || bytes.size == 65 && bytes.data.back? == some 1
 
-/-- Each opcode's data, empty for one that pushes none. A push that runs past the end stops the walk.
-`fuel` bounds the opcodes read. -/
-private def pushes : Nat → List UInt8 → List ByteArray
-  | fuel + 1, op :: rest =>
+/-- The data of each opcode that pushes any, after the reversed `acc`. A push that runs past the end
+stops the walk. `fuel` bounds the opcodes read. A loop, since a script can hold millions of them. -/
+private def pushes : Nat → List ByteArray → List UInt8 → List ByteArray
+  | fuel + 1, acc, op :: rest =>
     -- OP_PUSHDATA1, 2 and 4 give the length in the bytes that follow; below them the opcode is it.
     let width := match op with | 0x4c => 1 | 0x4d => 2 | 0x4e => 4 | _ => 0
     let length := if width ≠ 0 then CompactSize.decodeLE (rest.take width)
       else if op.toNat < 0x4c then op.toNat else 0
     let rest := rest.drop width
     let data := rest.take length
-    if data.length < length then [] else ⟨data.toArray⟩ :: pushes fuel (rest.drop length)
-  | _, _ => []
+    if data.length < length then acc.reverse
+    else pushes fuel (if data.isEmpty then acc else ⟨data.toArray⟩ :: acc) (rest.drop length)
+  | _, acc, _ => acc.reverse
 
 /-- The data a script pushes, in order. -/
 def dataPushes (script : ByteArray) : List ByteArray :=
-  (pushes script.size script.data.toList).filter (!·.isEmpty)
+  pushes script.size [] script.data.toList
 
 /-- A Taproot output: `OP_1` and a 32-byte push. -/
 def isTaproot (script : ByteArray) : Bool :=

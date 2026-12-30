@@ -350,8 +350,20 @@ private def largeReads : IO Unit := do
   let source ← getOk "long origin" (decodeTapKeySource "input" 22 origin)
   check "hashes and derivation" (source.leafHashes.length == 20000 && source.source.path.length == 100000)
 
+/-- Run in a process with an 8 MiB stack, where a walk that keeps one call per item aborts. -/
+def longWalks : IO Unit := do
+  let n := 1000000
+  let script : ByteArray := ⟨#[2, 7, 8] ++ Array.replicate n 0x51 ++ #[0x4c, 1, 9, 3, 1]⟩
+  check "a million opcodes" (dataPushes script == [hex "0708", hex "09"])
+  check "a million values" (sumAll (List.replicate n (some 2)) == some (2 * n))
+
 def run : IO Unit := do
   largeReads
+  let child ← IO.Process.output {
+    cmd := (← IO.appPath).toString
+    args := #["--long-walks"]
+    env := #[("LEAN_STACK_SIZE_KB", some "8192")] }
+  check s!"long walks on a small stack: {child.stderr}" (child.exitCode == 0)
   let actions : List (String × IO Unit) := [
     ("BIP174 valid definition", validDefinition "BIP174 valid" 10 bip174Valid),
     ("BIP174 signer valid definition", validDefinition "BIP174 signer" 4 bip174SignerFailures),

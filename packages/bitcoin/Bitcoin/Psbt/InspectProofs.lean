@@ -57,11 +57,23 @@ theorem inputValue?_witnessUtxo (input : TxInput) (fields : InputFields)
   rw [absent]
   cases fields.witnessUtxo <;> rfl
 
+private theorem sumFrom_eq (start : Nat) (values : List (Option Nat)) :
+    sumFrom start values = (sumAll values).map (start + ·) := by
+  unfold sumAll
+  induction values generalizing start with
+  | nil => rfl
+  | cons value rest ih =>
+    cases value with
+    | none => rfl
+    | some value =>
+      rw [sumFrom, sumFrom, ih (start + value), ih (0 + value), Option.map_map]
+      exact congrArg (Option.map · _) (funext fun total => by simp only [Function.comp]; omega)
+
 theorem sumAll_eq_some (values : List (Option Nat)) (total : Nat) :
     sumAll values = some total ↔ ∃ known : List Nat, values = known.map some ∧ total = known.sum := by
   induction values generalizing total with
   | nil =>
-    simp only [sumAll, Option.some.injEq]
+    simp only [sumAll, sumFrom, Option.some.injEq]
     constructor
     · rintro rfl
       exact ⟨[], rfl, rfl⟩
@@ -70,11 +82,12 @@ theorem sumAll_eq_some (values : List (Option Nat)) (total : Nat) :
   | cons value rest ih =>
     cases value with
     | none =>
-      simp only [sumAll, reduceCtorEq, false_iff]
+      simp only [sumAll, sumFrom, reduceCtorEq, false_iff]
       rintro ⟨known, shape, _⟩
       cases known <;> simp at shape
     | some value =>
-      simp only [sumAll, Option.map_eq_some_iff, ih]
+      rw [sumAll, sumFrom, sumFrom_eq, Nat.zero_add]
+      simp only [Option.map_eq_some_iff, ih]
       constructor
       · rintro ⟨_, ⟨known, rfl, rfl⟩, rfl⟩
         exact ⟨value :: known, by simp⟩

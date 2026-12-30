@@ -158,6 +158,22 @@ example : type_of% @Psbt.parseChecked_eq = (∀ (cap : Psbt.PubkeyCapability)
       p.checkBip32SamePoint cap
       p.decode cap hashes)) := rfl
 
+/-! ## Reading loops
+
+These equations, with an empty result for a count of zero, determine each loop on every input. -/
+
+example : type_of% @CompactSize.readMany_succ = (∀ {α : Type} (decoder : CompactSize.Decoder α)
+    (count : Nat) (bytes : List UInt8), CompactSize.readMany decoder (count + 1) bytes = (do
+      let (item, rest) ← decoder bytes
+      let (items, rest) ← CompactSize.readMany decoder count rest
+      return (item :: items, rest))) := rfl
+
+example : type_of% @Psbt.decodeMaps_succ = (∀ (count : Nat) (bytes : List UInt8),
+    Psbt.decodeMaps (count + 1) bytes = (do
+      let (map, rest) ← Psbt.decodeMap bytes
+      let (maps, rest) ← Psbt.decodeMaps count rest
+      return (map :: maps, rest))) := rfl
+
 /-! ## PSBT inspection -/
 
 example : @Psbt.inputValues = fun tx inputs =>

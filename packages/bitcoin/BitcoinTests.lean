@@ -303,7 +303,8 @@ private def addressTests : IO Unit := do
 
 end BitcoinTests
 
-def main : IO Unit := do
+def main (args : List String) : IO Unit := do
+  if args == ["--long-walks"] then return ← BitcoinTests.PsbtTests.longWalks
   BitcoinTests.hexTests
   BitcoinTests.compactTests
   BitcoinTests.amountTests
