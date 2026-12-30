@@ -37,11 +37,14 @@ def inputValue? (input : TxInput) (fields : InputFields) : Option Nat :=
 def inputValues (tx : Transaction) (inputs : List InputFields) : List (Option Nat) :=
   List.zipWith inputValue? tx.inputs.toList inputs
 
-/-- The sum of the values, when every one is present. -/
-def sumAll : List (Option Nat) → Option Nat
-  | [] => some 0
+/-- `total` and the sum of the values, when every one is present. -/
+def sumFrom (total : Nat) : List (Option Nat) → Option Nat
+  | [] => some total
   | none :: _ => none
-  | some value :: rest => (sumAll rest).map (value + ·)
+  | some value :: rest => sumFrom (total + value) rest
+
+/-- The sum of the values, when every one is present. -/
+def sumAll (values : List (Option Nat)) : Option Nat := sumFrom 0 values
 
 /-- The satoshis the inputs spend: present only when each input has its own fields and a
 justified value. The sum is exact, with no 64-bit reduction. -/

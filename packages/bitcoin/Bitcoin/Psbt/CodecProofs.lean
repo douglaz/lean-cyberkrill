@@ -281,6 +281,71 @@ theorem decodeMap_ok {bytes rest : List UInt8} {map : KeyValueMap}
     (read : decodeMap bytes = .ok (map, rest)) : bytes = map.encode ++ rest ∧ map.WellFormed :=
   decodeMapFuel_ok read
 
+private theorem bind_congr_ok {ε α β : Type} {x : Except ε α} {f g : α → Except ε β}
+    (same : ∀ a, x = .ok a → f a = g a) : x >>= f = x >>= g := by
+  cases x with
+  | error => rfl
+  | ok a => exact same a rfl
+
+/-- Fuel above the input length is never used up, because each record takes at least one byte. -/
+private theorem decodeMapFuel_enough (fuel₁ fuel₂ : Nat) (bytes : List UInt8)
+    (enough₁ : bytes.length < fuel₁) (enough₂ : bytes.length < fuel₂) :
+    decodeMapFuel fuel₁ bytes = decodeMapFuel fuel₂ bytes := by
+  induction fuel₁ generalizing fuel₂ bytes with
+  | zero => omega
+  | succ fuel₁ ih =>
+    cases fuel₂ with
+    | zero => omega
+    | succ fuel₂ =>
+      rewrite [decodeMapFuel_succ, decodeMapFuel_succ]
+      refine bind_congr_ok fun (keyLength, afterLength) lengthRead => ?_
+      have lengths := congrArg List.length (readCompactSize_ok (liftDecode_eq_ok lengthRead)).1
+      have prefixed := List.length_pos_iff.mpr (compactSize_ne_nil keyLength)
+      rewrite [List.length_append] at lengths
+      dsimp only
+      split
+      · rfl
+      · refine bind_congr_ok fun (key, afterKey) keyRead => ?_
+        have keyLengths := congrArg List.length (takeExact_ok (liftDecode_eq_ok keyRead)).1
+        rewrite [List.length_append] at keyLengths
+        dsimp only
+        refine bind_congr_ok fun (value, afterValue) valueRead => ?_
+        have valueLengths := congrArg List.length (readByteVector_ok (liftDecode_eq_ok valueRead)).1
+        rewrite [List.length_append] at valueLengths
+        dsimp only
+        rewrite [ih fuel₂ afterValue (by omega) (by omega)]
+        rfl
+
+private theorem readCounted_enough (count fuel₁ fuel₂ : Nat) (bytes : List UInt8)
+    (enough₁ : bytes.length < fuel₁) (enough₂ : bytes.length < fuel₂) :
+    readCounted (decodeMapFuel fuel₁) count bytes = readCounted (decodeMapFuel fuel₂) count bytes := by
+  induction count generalizing bytes with
+  | zero => rfl
+  | succ count ih =>
+    rewrite [readCounted_succ, readCounted_succ, decodeMapFuel_enough fuel₁ fuel₂ bytes enough₁ enough₂]
+    refine bind_congr_ok fun (map, rest) read => ?_
+    have lengths := congrArg List.length (decodeMapFuel_ok read).1
+    rewrite [List.length_append] at lengths
+    dsimp only
+    rewrite [ih rest (by omega) (by omega)]
+    rfl
+
+/-- Reading a list of maps is reading the first with `decodeMap`, then the others, for every input
+and with the same first error. The loop measures the input only once. -/
+theorem decodeMaps_succ (count : Nat) (bytes : List UInt8) :
+    decodeMaps (count + 1) bytes = (do
+      let (map, rest) ← decodeMap bytes
+      let (maps, rest) ← decodeMaps count rest
+      return (map :: maps, rest)) := by
+  unfold decodeMaps
+  rewrite [readCounted_succ]
+  refine bind_congr_ok fun (map, rest) read => ?_
+  have lengths := congrArg List.length (decodeMapFuel_ok read).1
+  rewrite [List.length_append] at lengths
+  dsimp only
+  rewrite [readCounted_enough count (bytes.length + 1) (rest.length + 1) rest (by omega) (by omega)]
+  rfl
+
 theorem decodeMaps_ok {count : Nat} {bytes rest : List UInt8} {maps : List KeyValueMap}
     (read : decodeMaps count bytes = .ok (maps, rest)) :
     bytes = maps.flatMap KeyValueMap.encode ++ rest ∧ maps.length = count ∧
